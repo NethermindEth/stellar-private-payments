@@ -1180,6 +1180,7 @@ mod tests {
     fn distinct_config() -> ContractConfig {
         serde_json::from_value(json!({
             "network": "test",
+            "networkPassphrase": "Test SDF Network ; September 2015",
             "kdf_domain": "tests",
             "deployer": "GDEPLOYER",
             "admin": "GADMIN",
