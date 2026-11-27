@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, anyhow, bail};
 use blake2::{Blake2b512, Digest as _};
 use clap::{ArgAction, Parser, Subcommand};
-use sha2::{Digest, Sha256};
+use lock::CircuitLock;
 use std::{
     ffi::OsString,
     fs,
@@ -62,21 +62,32 @@ impl SetupArgs {
     /// Checks the ptau file is pinned, resolves the circuit path and checks
     /// the circuit against the lock.
     fn resolve(&self) -> Result<PathBuf> {
+        self.check_ptau()?;
+        let circuit = resolve_circuits(&self.circuits)?;
+        self.lock()?.check(&circuit)?;
+        Ok(circuit)
+    }
+
+    /// Checks the ptau file is one of the pinned Hermez files, unless
+    /// `--allow-unpinned-ptau` is set.
+    fn check_ptau(&self) -> Result<()> {
         assert_readable_file(&self.ptau, "ptau")?;
         if self.allow_unpinned_ptau {
             println!("[warn] ptau hash not checked; use this only for test ceremonies");
-        } else {
-            assert_ptau_pinned(&self.ptau)?;
+            return Ok(());
         }
-        let circuit = resolve_circuits(&self.circuits)?;
-        let lock = match &self.circuits_lock {
+        assert_ptau_pinned(&self.ptau)
+    }
+
+    /// Loads the circuit lock from `--circuits-lock` or the workspace default.
+    fn lock(&self) -> Result<CircuitLock> {
+        let path = match &self.circuits_lock {
             Some(path) => path.clone(),
             None => workspace_root()
                 .context("pass --circuits-lock explicitly")?
                 .join(DEFAULT_CIRCUITS_LOCK),
         };
-        assert_circuit_locked(&circuit, &lock)?;
-        Ok(circuit)
+        CircuitLock::load(&path)
     }
 }
 
@@ -625,37 +636,6 @@ fn assert_ptau_pinned(ptau: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Checks that the `.r1cs` sha256 matches the hash the lock records for its
-/// file stem.
-fn assert_circuit_locked(r1cs: &Path, lock: &Path) -> Result<()> {
-    let json = fs::read_to_string(lock)
-        .with_context(|| format!("failed to read circuit lock {}", lock.display()))?;
-    let entries: serde_json::Value = serde_json::from_str(&json)
-        .with_context(|| format!("failed to parse circuit lock {}", lock.display()))?;
-    let stem = r1cs
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .ok_or_else(|| anyhow!("invalid circuit file name: {}", r1cs.display()))?;
-    let want = entries[stem]["r1cs"].as_str().ok_or_else(|| {
-        anyhow!(
-            "circuit lock {} has no r1cs hash for `{stem}`",
-            lock.display()
-        )
-    })?;
-
-    let bytes =
-        fs::read(r1cs).with_context(|| format!("failed to read circuit {}", r1cs.display()))?;
-    let got = hex::encode(Sha256::digest(&bytes));
-    if got != want {
-        bail!(
-            "circuit {} does not match {}: expected sha256 {want}, got {got}",
-            r1cs.display(),
-            lock.display()
-        );
-    }
-    Ok(())
-}
-
 /// Generates contribution entropy with OS CSPRNG and returns hex-encoded
 /// material wrapped in zeroizing storage.
 fn generate_entropy_hex() -> Result<Zeroizing<String>> {
@@ -723,6 +703,7 @@ fn validate_beacon_hash(value: &str) -> Result<()> {
 }
 
 mod export_deployment;
+mod lock;
 mod zkey;
 
 /// Prints contributor guidance after a ceremony step.
@@ -738,6 +719,7 @@ fn print_next_steps(zkey_path: &Path, actions: &[&str]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
     use std::{
         fs,
         sync::{Arc, Mutex},
