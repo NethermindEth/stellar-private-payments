@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, anyhow, bail};
 use blake2::{Blake2b512, Digest as _};
-use bundle::{CircuitEntry, Manifest, WorkDir, is_bundle};
+use bundle::{Beacon, CircuitEntry, Manifest, WorkDir, is_bundle};
 use clap::{ArgAction, Parser, Subcommand};
 use lock::CircuitLock;
 use std::{
@@ -163,7 +163,8 @@ struct ContributeArgs {
 /// Finalize command arguments.
 #[derive(Debug, clap::Args)]
 struct FinalizeArgs {
-    /// Input zkey to finalize.
+    /// Input zkey to finalize, or a `.tar` bundle to finalize every circuit
+    /// in it.
     #[arg(short = 'z', long = "zkey")]
     zkey: PathBuf,
     #[command(flatten)]
@@ -177,9 +178,10 @@ struct FinalizeArgs {
     /// Output directory.
     #[arg(short = 'd', long = "out-dir")]
     out_dir: PathBuf,
-    /// Output basename.
-    #[arg(long = "basename", default_value = "circuit")]
-    basename: String,
+    /// Output basename, `circuit` if omitted. Not accepted in batch mode,
+    /// where outputs are named after each circuit.
+    #[arg(long = "basename")]
+    basename: Option<String>,
     /// Overwrite outputs if they exist.
     #[arg(long = "force", action = ArgAction::SetTrue)]
     force: bool,
@@ -291,7 +293,10 @@ fn init_batch(args: CeremonyArgs, runner: &dyn CommandRunner) -> Result<()> {
     assert_output_allowed(&args.output, args.force)?;
     let (lock, circuits) = args.setup.resolve_batch()?;
     let ptau = &args.setup.ptau;
-    let work = WorkDir::open(&args.output, &bundle::run_source("init", ptau, &lock)?)?;
+    let work = WorkDir::open(
+        args.output.with_extension("work"),
+        &bundle::run_source("init", ptau, &lock)?,
+    )?;
 
     let mut entries = BTreeMap::new();
     for (stem, r1cs) in &circuits {
@@ -318,6 +323,7 @@ fn init_batch(args: CeremonyArgs, runner: &dyn CommandRunner) -> Result<()> {
         name: None,
         previous: None,
         circuits: entries,
+        beacon: None,
     };
     let manifest_hash = bundle::write_bundle(&args.output, &manifest, &work.output())?;
     work.remove()?;
@@ -384,7 +390,10 @@ fn contribute_batch(args: ContributeArgs, runner: &dyn CommandRunner) -> Result<
 
     let input_hash = bundle::sha256_file(&args.zkey)?;
     let source = format!("{input_hash} by {}", args.name);
-    let work = WorkDir::open(&args.output, &bundle::run_source(&source, ptau, &lock)?)?;
+    let work = WorkDir::open(
+        args.output.with_extension("work"),
+        &bundle::run_source(&source, ptau, &lock)?,
+    )?;
     let input = bundle::read_bundle(&args.zkey, &lock, &work.input())?;
     let round = input
         .manifest
@@ -420,6 +429,7 @@ fn contribute_batch(args: ContributeArgs, runner: &dyn CommandRunner) -> Result<
         name: Some(args.name.clone()),
         previous: Some(input.manifest_hash),
         circuits: entries,
+        beacon: None,
     };
     let manifest_hash = bundle::write_bundle(&args.output, &manifest, &work.output())?;
     work.remove()?;
@@ -460,40 +470,32 @@ fn snarkjs_contribute(
 
 /// Finalizes ceremony artifacts in one compact command.
 fn finalize(args: FinalizeArgs, runner: &dyn CommandRunner) -> Result<()> {
+    if is_bundle(&args.zkey) {
+        return finalize_batch(args, runner);
+    }
+
     assert_readable_file(&args.zkey, "input zkey")?;
     assert_dir_exists(&args.out_dir)?;
     let circuit = args.setup.resolve()?;
 
-    let final_zkey = args.out_dir.join(format!("{}_final.zkey", args.basename));
-    let vkey_json = args
-        .out_dir
-        .join(format!("{}_verification_key.json", args.basename));
+    let basename = args.basename.as_deref().unwrap_or("circuit");
+    let final_zkey = args.out_dir.join(final_zkey_name(basename));
+    let vkey_json = args.out_dir.join(vkey_name(basename));
     assert_output_allowed(&final_zkey, args.force)?;
     assert_output_allowed(&vkey_json, args.force)?;
 
     validate_beacon_hash(&args.beacon_hash)?;
 
     produce_verified(runner, &circuit, &args.setup.ptau, &final_zkey, |zkey| {
-        let cmd = vec![
-            OsString::from("zkey"),
-            OsString::from("beacon"),
-            args.zkey.as_os_str().to_owned(),
-            zkey.as_os_str().to_owned(),
-            OsString::from(args.beacon_hash.clone()),
-            OsString::from(args.beacon_power.to_string()),
-            OsString::from("-n=Final Beacon phase2"),
-        ];
-        runner.run("snarkjs", &cmd)
+        snarkjs_beacon(
+            runner,
+            &args.zkey,
+            zkey,
+            &args.beacon_hash,
+            args.beacon_power,
+        )
     })?;
-
-    let export_vkey_cmd = vec![
-        OsString::from("zkey"),
-        OsString::from("export"),
-        OsString::from("verificationkey"),
-        final_zkey.as_os_str().to_owned(),
-        vkey_json.as_os_str().to_owned(),
-    ];
-    runner.run("snarkjs", &export_vkey_cmd)?;
+    export_vkey(runner, &final_zkey, &vkey_json)?;
 
     print_next_steps(
         &final_zkey,
@@ -504,6 +506,142 @@ fn finalize(args: FinalizeArgs, runner: &dyn CommandRunner) -> Result<()> {
     );
 
     Ok(())
+}
+
+/// Applies the beacon to every circuit in the bundle. The final zkeys,
+/// verification keys and the final round's manifest are moved into the
+/// output directory only once every circuit is done.
+fn finalize_batch(args: FinalizeArgs, runner: &dyn CommandRunner) -> Result<()> {
+    if args.basename.is_some() {
+        bail!(
+            "--basename does not apply to a batch finalize; outputs are named after each circuit"
+        );
+    }
+    assert_readable_file(&args.zkey, "input bundle")?;
+    assert_dir_exists(&args.out_dir)?;
+    validate_beacon_hash(&args.beacon_hash)?;
+    let (lock, circuits) = args.setup.resolve_batch()?;
+    let ptau = &args.setup.ptau;
+
+    let mut outputs = vec![String::from(bundle::MANIFEST_NAME)];
+    for (stem, _) in &circuits {
+        outputs.push(final_zkey_name(stem));
+        outputs.push(vkey_name(stem));
+    }
+    for name in &outputs {
+        assert_output_allowed(&args.out_dir.join(name), args.force)?;
+    }
+
+    let input_hash = bundle::sha256_file(&args.zkey)?;
+    let source = format!(
+        "{input_hash} beacon {} {}",
+        args.beacon_hash, args.beacon_power
+    );
+    let work = WorkDir::open(
+        args.out_dir.join("finalize.work"),
+        &bundle::run_source(&source, ptau, &lock)?,
+    )?;
+    let input = bundle::read_bundle(&args.zkey, &lock, &work.input())?;
+    let round = input
+        .manifest
+        .round
+        .checked_add(1)
+        .context("bundle round number overflows")?;
+
+    let mut entries = BTreeMap::new();
+    for (stem, r1cs) in &circuits {
+        let previous = work.input().join(bundle::zkey_name(stem));
+        let final_zkey = work.output().join(final_zkey_name(stem));
+        if final_zkey.is_file() {
+            println!("[info] {stem}: beacon already applied, skipping");
+        } else {
+            println!("[info] {stem}: applying beacon");
+            produce_verified(runner, r1cs, ptau, &final_zkey, |out| {
+                snarkjs_beacon(runner, &previous, out, &args.beacon_hash, args.beacon_power)
+            })?;
+        }
+        export_vkey(runner, &final_zkey, &work.output().join(vkey_name(stem)))?;
+        entries.insert(
+            stem.clone(),
+            CircuitEntry {
+                r1cs: lock.r1cs_hash(stem)?.to_owned(),
+                zkey: bundle::sha256_file(&final_zkey)?,
+            },
+        );
+    }
+
+    let manifest = Manifest {
+        round,
+        name: None,
+        previous: Some(input.manifest_hash),
+        circuits: entries,
+        beacon: Some(Beacon {
+            hash: args.beacon_hash.clone(),
+            power: args.beacon_power,
+        }),
+    };
+    let (json, manifest_hash) = bundle::encode_manifest(&manifest)?;
+    fs::write(work.output().join(bundle::MANIFEST_NAME), json)
+        .context("failed to write the final manifest")?;
+    for name in &outputs {
+        let to = args.out_dir.join(name);
+        fs::rename(work.output().join(name), &to)
+            .with_context(|| format!("failed to move {}", to.display()))?;
+    }
+    work.remove()?;
+
+    println!("[info] manifest sha256: {manifest_hash}");
+    print_next_steps(
+        &args.out_dir,
+        &[
+            "Publish the final zkeys, verification keys and ceremony.json for public audit.",
+            "ceremony.json records the beacon parameters (hash + power).",
+        ],
+    );
+
+    Ok(())
+}
+
+/// Name of the finalized zkey for `basename`.
+fn final_zkey_name(basename: &str) -> String {
+    format!("{basename}_final.zkey")
+}
+
+/// Name of the exported verification key for `basename`.
+fn vkey_name(basename: &str) -> String {
+    format!("{basename}_verification_key.json")
+}
+
+/// Applies the public beacon to `input`, writing the final zkey to `output`.
+fn snarkjs_beacon(
+    runner: &dyn CommandRunner,
+    input: &Path,
+    output: &Path,
+    beacon_hash: &str,
+    beacon_power: u32,
+) -> Result<()> {
+    let cmd = vec![
+        OsString::from("zkey"),
+        OsString::from("beacon"),
+        input.as_os_str().to_owned(),
+        output.as_os_str().to_owned(),
+        OsString::from(beacon_hash),
+        OsString::from(beacon_power.to_string()),
+        OsString::from("-n=Final Beacon phase2"),
+    ];
+    runner.run("snarkjs", &cmd)
+}
+
+/// Exports the snarkjs verification key of `zkey` to `json`.
+fn export_vkey(runner: &dyn CommandRunner, zkey: &Path, json: &Path) -> Result<()> {
+    let cmd = vec![
+        OsString::from("zkey"),
+        OsString::from("export"),
+        OsString::from("verificationkey"),
+        zkey.as_os_str().to_owned(),
+        json.as_os_str().to_owned(),
+    ];
+    runner.run("snarkjs", &cmd)
 }
 
 /// Converts a final snarkjs zkey into the deployment artifacts used by this
@@ -1087,7 +1225,7 @@ mod tests {
                     beacon_hash: String::from("0123456789abcdef0123456789abcdef"),
                     beacon_power: 10,
                     out_dir: out_dir.clone(),
-                    basename: String::from("demo"),
+                    basename: Some(String::from("demo")),
                     force: false,
                 }),
             },
@@ -1490,6 +1628,143 @@ mod tests {
         .ok_or_else(|| anyhow!("expected output error"))?;
 
         assert!(err.to_string().contains("both --zkey and --output"));
+        assert!(runner.calls()?.is_empty());
+        Ok(())
+    }
+
+    const BEACON: &str = "0123456789abcdef0123456789abcdef";
+
+    fn run_batch_finalize(
+        setup: SetupArgs,
+        zkey: &Path,
+        out_dir: &Path,
+        basename: Option<&str>,
+        runner: &MockRunner,
+    ) -> Result<()> {
+        execute(
+            Cli {
+                command: Commands::Finalize(FinalizeArgs {
+                    zkey: zkey.to_path_buf(),
+                    setup,
+                    beacon_hash: String::from(BEACON),
+                    beacon_power: 10,
+                    out_dir: out_dir.to_path_buf(),
+                    basename: basename.map(str::to_owned),
+                    force: false,
+                }),
+            },
+            runner,
+        )
+    }
+
+    /// Runs init and one contribution, returning the round 1 bundle.
+    fn batch_round1(temp: &Path, setup: &SetupArgs) -> Result<PathBuf> {
+        let round0 = temp.join("round_0000.tar");
+        let round1 = temp.join("round_0001.tar");
+        let runner = MockRunner::default();
+        run_batch_init(setup.clone(), &round0, &runner)?;
+        run_batch_contribute(setup.clone(), &round0, &round1, "alice", &runner)?;
+        Ok(round1)
+    }
+
+    #[test]
+    fn batch_finalize_writes_every_circuit() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let setup = batch_setup(temp.path())?;
+        let round1 = batch_round1(temp.path(), &setup)?;
+        let out_dir = temp.path().join("final");
+        fs::create_dir(&out_dir)?;
+        let runner = MockRunner::default();
+
+        run_batch_finalize(setup, &round1, &out_dir, None, &runner)?;
+
+        let mut written: Vec<String> = fs::read_dir(&out_dir)?
+            .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+            .collect::<Result<_>>()?;
+        written.sort();
+        assert_eq!(
+            written,
+            [
+                "alpha_final.zkey",
+                "alpha_verification_key.json",
+                "beta_final.zkey",
+                "beta_verification_key.json",
+                "ceremony.json",
+            ]
+        );
+
+        let manifest: Manifest = serde_json::from_slice(&fs::read(out_dir.join("ceremony.json"))?)?;
+        let round1_manifest = &bundle_contents(&round1)?["ceremony.json"];
+        assert_eq!(manifest.round, 2);
+        assert_eq!(manifest.name, None);
+        assert_eq!(
+            manifest.previous,
+            Some(hex::encode(Sha256::digest(round1_manifest)))
+        );
+        assert_eq!(
+            manifest.beacon,
+            Some(Beacon {
+                hash: String::from(BEACON),
+                power: 10,
+            })
+        );
+        for stem in ["alpha", "beta"] {
+            let zkey = bundle::sha256_file(&out_dir.join(format!("{stem}_final.zkey")))?;
+            assert_eq!(manifest.circuits[stem].zkey, zkey);
+        }
+
+        let calls = runner.calls()?;
+        assert_eq!(
+            calls.iter().filter(|c| c.contains("zkey beacon")).count(),
+            2
+        );
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|c| c.contains("export verificationkey"))
+                .count(),
+            2
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn batch_finalize_refuses_existing_output() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let setup = batch_setup(temp.path())?;
+        let round1 = batch_round1(temp.path(), &setup)?;
+        let out_dir = temp.path().join("final");
+        fs::create_dir(&out_dir)?;
+        fs::write(
+            out_dir.join("beta_verification_key.json"),
+            "earlier ceremony",
+        )?;
+        let runner = MockRunner::default();
+
+        let err = run_batch_finalize(setup, &round1, &out_dir, None, &runner)
+            .err()
+            .ok_or_else(|| anyhow!("expected overwrite error"))?;
+
+        assert!(err.to_string().contains("refusing to overwrite"));
+        assert!(runner.calls()?.is_empty());
+        assert!(!out_dir.join("finalize.work").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn batch_finalize_rejects_basename() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let setup = batch_setup(temp.path())?;
+        let round1 = batch_round1(temp.path(), &setup)?;
+        let out_dir = temp.path().join("final");
+        fs::create_dir(&out_dir)?;
+        let runner = MockRunner::default();
+
+        let err = run_batch_finalize(setup, &round1, &out_dir, Some("demo"), &runner)
+            .err()
+            .ok_or_else(|| anyhow!("expected basename error"))?;
+
+        assert!(err.to_string().contains("--basename"));
         assert!(runner.calls()?.is_empty());
         Ok(())
     }

@@ -28,6 +28,17 @@ pub(crate) struct Manifest {
     /// sha256 of the previous round's manifest.
     pub(crate) previous: Option<String>,
     pub(crate) circuits: BTreeMap<String, CircuitEntry>,
+    /// Beacon applied by `finalize`, absent from contribution rounds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) beacon: Option<Beacon>,
+}
+
+/// Public beacon parameters of the final round.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Beacon {
+    pub(crate) hash: String,
+    pub(crate) power: u32,
 }
 
 /// Hashes binding one circuit's zkey to its `.r1cs`.
@@ -74,13 +85,20 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Encodes a manifest as it is stored on disk, returning the bytes and their
+/// sha256.
+pub(crate) fn encode_manifest(manifest: &Manifest) -> Result<(Vec<u8>, String)> {
+    let mut json = serde_json::to_vec_pretty(manifest).context("failed to encode manifest")?;
+    json.push(b'\n');
+    let hash = hex::encode(Sha256::digest(&json));
+    Ok((json, hash))
+}
+
 /// Writes the manifest and every circuit's zkey from `zkeys` into the tar at
 /// `output`, and returns the manifest sha256. The tar is built under a
 /// temporary name and renamed once complete.
 pub(crate) fn write_bundle(output: &Path, manifest: &Manifest, zkeys: &Path) -> Result<String> {
-    let mut json = serde_json::to_vec_pretty(manifest).context("failed to encode manifest")?;
-    json.push(b'\n');
-    let manifest_hash = hex::encode(Sha256::digest(&json));
+    let (json, manifest_hash) = encode_manifest(manifest)?;
 
     let partial = with_suffix(output, ".partial");
     let result = build_tar(&partial, &json, manifest, zkeys).and_then(|()| {
@@ -220,18 +238,17 @@ pub(crate) fn run_source(input: &str, ptau: &Path, lock: &CircuitLock) -> Result
     Ok(source)
 }
 
-/// Directory next to a bundle's output where per-circuit zkeys are produced.
-/// A zkey only appears in `output/` once verified, so a rerun of the same
-/// batch skips circuits that are already there.
+/// Directory where a batch produces its per-circuit zkeys. A zkey only
+/// appears in `output/` once verified, so a rerun of the same batch skips
+/// circuits that are already there.
 pub(crate) struct WorkDir {
     root: PathBuf,
 }
 
 impl WorkDir {
-    /// Opens the work directory for `output`, resuming it if a previous run
-    /// with the same `source` left it behind.
-    pub(crate) fn open(output: &Path, source: &str) -> Result<Self> {
-        let root = output.with_extension("work");
+    /// Opens the work directory at `root`, resuming it if a previous run with
+    /// the same `source` left it behind.
+    pub(crate) fn open(root: PathBuf, source: &str) -> Result<Self> {
         let marker = root.join("source");
         if root.exists() {
             let existing = fs::read_to_string(&marker)
@@ -323,6 +340,7 @@ pub(crate) mod tests {
             name: None,
             previous: None,
             circuits,
+            beacon: None,
         }
     }
 
