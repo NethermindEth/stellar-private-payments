@@ -143,12 +143,13 @@ struct CeremonyArgs {
 /// Contribution command arguments.
 #[derive(Debug, clap::Args)]
 struct ContributeArgs {
-    /// Input zkey to contribute to.
+    /// Input zkey to contribute to, or a `.tar` bundle to contribute to every
+    /// circuit in it.
     #[arg(short = 'z', long = "zkey")]
     zkey: PathBuf,
     #[command(flatten)]
     setup: SetupArgs,
-    /// Output zkey path with your contribution.
+    /// Output zkey path with your contribution, a `.tar` bundle in batch mode.
     #[arg(short = 'o', long = "output")]
     output: PathBuf,
     /// Contributor name recorded in the transcript.
@@ -342,8 +343,13 @@ fn groth16_setup(runner: &dyn CommandRunner, r1cs: &Path, ptau: &Path, zkey: &Pa
     runner.run("snarkjs", &cmd)
 }
 
-/// Runs contribution and immediate verification.
+/// Runs contribution and immediate verification, for every circuit in the
+/// bundle when given bundles.
 fn contribute(args: ContributeArgs, runner: &dyn CommandRunner) -> Result<()> {
+    if is_bundle(&args.zkey) || is_bundle(&args.output) {
+        return contribute_batch(args, runner);
+    }
+
     assert_readable_file(&args.zkey, "input zkey")?;
     let circuit = args.setup.resolve()?;
     assert_output_allowed(&args.output, args.force)?;
@@ -351,18 +357,7 @@ fn contribute(args: ContributeArgs, runner: &dyn CommandRunner) -> Result<()> {
     verify_zkey(runner, &circuit, &args.setup.ptau, &args.zkey)?;
 
     produce_verified(runner, &circuit, &args.setup.ptau, &args.output, |zkey| {
-        let entropy = generate_entropy_hex()?;
-        let entropy_flag = Zeroizing::new(format!("-e={}", entropy.as_str()));
-        let cmd = vec![
-            OsString::from("zkey"),
-            OsString::from("contribute"),
-            args.zkey.as_os_str().to_owned(),
-            zkey.as_os_str().to_owned(),
-            OsString::from(format!("--name={}", args.name)),
-            OsString::from("-v"),
-            OsString::from(entropy_flag.as_str()),
-        ];
-        runner.run("snarkjs", &cmd)
+        snarkjs_contribute(runner, &args.zkey, zkey, &args.name)
     })?;
 
     print_next_steps(
@@ -374,6 +369,93 @@ fn contribute(args: ContributeArgs, runner: &dyn CommandRunner) -> Result<()> {
     );
 
     Ok(())
+}
+
+/// Contributes to every circuit in the input bundle and writes the next
+/// round as a bundle.
+fn contribute_batch(args: ContributeArgs, runner: &dyn CommandRunner) -> Result<()> {
+    if !is_bundle(&args.zkey) || !is_bundle(&args.output) {
+        bail!("a batch contribution takes a .tar bundle as both --zkey and --output");
+    }
+    assert_readable_file(&args.zkey, "input bundle")?;
+    assert_output_allowed(&args.output, args.force)?;
+    let (lock, circuits) = args.setup.resolve_batch()?;
+    let ptau = &args.setup.ptau;
+
+    let input_hash = bundle::sha256_file(&args.zkey)?;
+    let source = format!("{input_hash} by {}", args.name);
+    let work = WorkDir::open(&args.output, &bundle::run_source(&source, ptau, &lock)?)?;
+    let input = bundle::read_bundle(&args.zkey, &lock, &work.input())?;
+    let round = input
+        .manifest
+        .round
+        .checked_add(1)
+        .context("bundle round number overflows")?;
+
+    let mut entries = BTreeMap::new();
+    for (stem, r1cs) in &circuits {
+        let name = bundle::zkey_name(stem);
+        let previous = work.input().join(&name);
+        let zkey = work.output().join(&name);
+        if zkey.is_file() {
+            println!("[info] {stem}: already contributed, skipping");
+        } else {
+            println!("[info] {stem}: contributing");
+            verify_zkey(runner, r1cs, ptau, &previous)?;
+            produce_verified(runner, r1cs, ptau, &zkey, |out| {
+                snarkjs_contribute(runner, &previous, out, &args.name)
+            })?;
+        }
+        entries.insert(
+            stem.clone(),
+            CircuitEntry {
+                r1cs: lock.r1cs_hash(stem)?.to_owned(),
+                zkey: bundle::sha256_file(&zkey)?,
+            },
+        );
+    }
+
+    let manifest = Manifest {
+        round,
+        name: Some(args.name.clone()),
+        previous: Some(input.manifest_hash),
+        circuits: entries,
+    };
+    let manifest_hash = bundle::write_bundle(&args.output, &manifest, &work.output())?;
+    work.remove()?;
+
+    println!("[info] manifest sha256: {manifest_hash}");
+    print_next_steps(
+        &args.output,
+        &[
+            "Send only the contributed bundle to the ceremony coordinator.",
+            "Publish the manifest sha256 above as your contribution attestation.",
+            "Entropy is generated per circuit with OS CSPRNG and never printed.",
+        ],
+    );
+
+    Ok(())
+}
+
+/// Adds a contribution to `input` with fresh entropy, writing it to `output`.
+fn snarkjs_contribute(
+    runner: &dyn CommandRunner,
+    input: &Path,
+    output: &Path,
+    name: &str,
+) -> Result<()> {
+    let entropy = generate_entropy_hex()?;
+    let entropy_flag = Zeroizing::new(format!("-e={}", entropy.as_str()));
+    let cmd = vec![
+        OsString::from("zkey"),
+        OsString::from("contribute"),
+        input.as_os_str().to_owned(),
+        output.as_os_str().to_owned(),
+        OsString::from(format!("--name={name}")),
+        OsString::from("-v"),
+        OsString::from(entropy_flag.as_str()),
+    ];
+    runner.run("snarkjs", &cmd)
 }
 
 /// Finalizes ceremony artifacts in one compact command.
@@ -856,8 +938,10 @@ mod tests {
             if args.get(1).is_some_and(|v| v == "setup") {
                 touch(&PathBuf::from(args[4].clone()))?;
             }
+            // The zkey holds the entropy, so tests can tell contributions
+            // apart and check the entropy never reaches the logs.
             if args.get(1).is_some_and(|v| v == "contribute") {
-                touch(&PathBuf::from(args[3].clone()))?;
+                fs::write(PathBuf::from(args[3].clone()), args[6].as_encoded_bytes())?;
             }
             if args.get(1).is_some_and(|v| v == "beacon") {
                 touch(&PathBuf::from(args[3].clone()))?;
@@ -1284,6 +1368,129 @@ mod tests {
         assert!(err.to_string().contains("does not match"));
         assert!(runner.calls()?.is_empty());
         assert!(!temp.path().join("round_0000.work").exists());
+        Ok(())
+    }
+
+    fn run_batch_contribute(
+        setup: SetupArgs,
+        zkey: &Path,
+        output: &Path,
+        name: &str,
+        runner: &MockRunner,
+    ) -> Result<()> {
+        execute(
+            Cli {
+                command: Commands::Contribute(ContributeArgs {
+                    zkey: zkey.to_path_buf(),
+                    setup,
+                    output: output.to_path_buf(),
+                    name: name.to_owned(),
+                    force: false,
+                }),
+            },
+            runner,
+        )
+    }
+
+    #[test]
+    fn batch_contribute_chains_rounds() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let setup = batch_setup(temp.path())?;
+        let round = |n: u32| temp.path().join(format!("round_{n:04}.tar"));
+        let runner = MockRunner::default();
+
+        run_batch_init(setup.clone(), &round(0), &runner)?;
+        run_batch_contribute(setup.clone(), &round(0), &round(1), "alice", &runner)?;
+        run_batch_contribute(setup, &round(1), &round(2), "bob", &runner)?;
+
+        let round1 = bundle_contents(&round(1))?;
+        let round2 = bundle_contents(&round(2))?;
+        let manifest: Manifest = serde_json::from_slice(&round2["ceremony.json"])?;
+        assert_eq!(manifest.round, 2);
+        assert_eq!(manifest.name.as_deref(), Some("bob"));
+        assert_eq!(
+            manifest.previous,
+            Some(hex::encode(Sha256::digest(&round1["ceremony.json"])))
+        );
+        assert_ne!(round2["alpha.zkey"], round2["beta.zkey"]);
+
+        let calls = runner.calls()?;
+        let contributions: Vec<&String> = calls
+            .iter()
+            .filter(|c| c.contains("zkey contribute"))
+            .collect();
+        assert_eq!(contributions.len(), 4);
+        assert!(contributions.iter().all(|c| c.contains("-e=[REDACTED]")));
+        for zkey in [&round2["alpha.zkey"], &round2["beta.zkey"]] {
+            let entropy = String::from_utf8_lossy(zkey);
+            assert!(!calls.iter().any(|c| c.contains(entropy.as_ref())));
+        }
+        // init verifies 2 zkeys, each contribution verifies 2 inputs and 2 outputs.
+        assert_eq!(
+            calls.iter().filter(|c| c.contains("zkey verify")).count(),
+            10
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn batch_contribute_rejects_tampered_bundle() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let setup = batch_setup(temp.path())?;
+        let round0 = temp.path().join("round_0000.tar");
+        run_batch_init(setup.clone(), &round0, &MockRunner::default())?;
+
+        let contents = bundle_contents(&round0)?;
+        let tampered = temp.path().join("tampered.tar");
+        bundle::tests::raw_tar(
+            &tampered,
+            &[
+                (
+                    "ceremony.json",
+                    tar::EntryType::Regular,
+                    &contents["ceremony.json"],
+                ),
+                (
+                    "alpha.zkey",
+                    tar::EntryType::Regular,
+                    &contents["alpha.zkey"],
+                ),
+                ("beta.zkey", tar::EntryType::Regular, b"swapped zkey"),
+            ],
+        )?;
+        let output = temp.path().join("round_0001.tar");
+        let runner = MockRunner::default();
+
+        let err = run_batch_contribute(setup, &tampered, &output, "mallory", &runner)
+            .err()
+            .ok_or_else(|| anyhow!("expected tampered bundle error"))?;
+
+        assert!(err.to_string().contains("the bundle manifest records"));
+        assert!(runner.calls()?.is_empty());
+        assert!(!output.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn batch_contribute_requires_bundle_output() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let setup = batch_setup(temp.path())?;
+        let round0 = temp.path().join("round_0000.tar");
+        run_batch_init(setup.clone(), &round0, &MockRunner::default())?;
+        let runner = MockRunner::default();
+
+        let err = run_batch_contribute(
+            setup,
+            &round0,
+            &temp.path().join("round_0001.zkey"),
+            "alice",
+            &runner,
+        )
+        .err()
+        .ok_or_else(|| anyhow!("expected output error"))?;
+
+        assert!(err.to_string().contains("both --zkey and --output"));
+        assert!(runner.calls()?.is_empty());
         Ok(())
     }
 
