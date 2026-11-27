@@ -2,9 +2,11 @@
 
 use anyhow::{Context, Result, anyhow, bail};
 use blake2::{Blake2b512, Digest as _};
+use bundle::{CircuitEntry, Manifest, WorkDir, is_bundle};
 use clap::{ArgAction, Parser, Subcommand};
 use lock::CircuitLock;
 use std::{
+    collections::BTreeMap,
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
@@ -42,7 +44,8 @@ enum Commands {
 #[derive(Clone, Debug, clap::Args)]
 struct SetupArgs {
     /// Path to the `.r1cs` file. If omitted, auto-discovers the compiled
-    /// `policy_tx_2_2_AB.r1cs` from the Cargo build output directory.
+    /// `policy_tx_2_2_AB.r1cs` from the Cargo build output directory. In batch
+    /// mode, a directory holding `<stem>.r1cs` for every circuit in the lock.
     #[arg(short = 'c', long = "circuit")]
     circuits: Option<PathBuf>,
     /// Powers of Tau file.
@@ -66,6 +69,38 @@ impl SetupArgs {
         let circuit = resolve_circuits(&self.circuits)?;
         self.lock()?.check(&circuit)?;
         Ok(circuit)
+    }
+
+    /// Checks the ptau once and every circuit in the lock, returning each
+    /// stem with its `.r1cs` path.
+    fn resolve_batch(&self) -> Result<(CircuitLock, Vec<(String, PathBuf)>)> {
+        self.check_ptau()?;
+        let dir = match &self.circuits {
+            Some(dir) => {
+                assert_dir_exists(dir)?;
+                dir.clone()
+            }
+            None => workspace_root()?.join(CIRCUITS_ARTIFACTS_DIR),
+        };
+        let lock = self.lock()?;
+        let circuits = lock
+            .stems()
+            .map(|stem| {
+                let r1cs = dir.join(format!("{stem}.r1cs"));
+                assert_readable_file(&r1cs, "circuit")?;
+                lock.check(&r1cs)?;
+                Ok((stem.to_owned(), r1cs))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        if circuits.is_empty() {
+            bail!("the circuit lock holds no circuits");
+        }
+        println!(
+            "[info] batch of {} circuits from {}",
+            circuits.len(),
+            dir.display()
+        );
+        Ok((lock, circuits))
     }
 
     /// Checks the ptau file is one of the pinned Hermez files, unless
@@ -96,7 +131,8 @@ impl SetupArgs {
 struct CeremonyArgs {
     #[command(flatten)]
     setup: SetupArgs,
-    /// Output zkey path.
+    /// Output zkey path, or a `.tar` bundle to set up every circuit in the
+    /// lock.
     #[arg(short = 'o', long = "output")]
     output: PathBuf,
     /// Overwrite output if it exists.
@@ -227,20 +263,18 @@ fn execute(cli: Cli, runner: &dyn CommandRunner) -> Result<()> {
     }
 }
 
-/// Runs setup initialization for the selected circuit.
+/// Runs setup initialization for the selected circuit, or for every circuit
+/// in the lock when the output is a bundle.
 fn init(args: CeremonyArgs, runner: &dyn CommandRunner) -> Result<()> {
+    if is_bundle(&args.output) {
+        return init_batch(args, runner);
+    }
+
     let circuit = args.setup.resolve()?;
     assert_output_allowed(&args.output, args.force)?;
 
     produce_verified(runner, &circuit, &args.setup.ptau, &args.output, |zkey| {
-        let cmd = vec![
-            OsString::from("groth16"),
-            OsString::from("setup"),
-            circuit.as_os_str().to_owned(),
-            args.setup.ptau.as_os_str().to_owned(),
-            zkey.as_os_str().to_owned(),
-        ];
-        runner.run("snarkjs", &cmd)
+        groth16_setup(runner, &circuit, &args.setup.ptau, zkey)
     })?;
 
     print_next_steps(
@@ -249,6 +283,63 @@ fn init(args: CeremonyArgs, runner: &dyn CommandRunner) -> Result<()> {
     );
 
     Ok(())
+}
+
+/// Sets up every circuit in the lock and writes round 0 as a bundle.
+fn init_batch(args: CeremonyArgs, runner: &dyn CommandRunner) -> Result<()> {
+    assert_output_allowed(&args.output, args.force)?;
+    let (lock, circuits) = args.setup.resolve_batch()?;
+    let ptau = &args.setup.ptau;
+    let work = WorkDir::open(&args.output, &bundle::run_source("init", ptau, &lock)?)?;
+
+    let mut entries = BTreeMap::new();
+    for (stem, r1cs) in &circuits {
+        let zkey = work.output().join(bundle::zkey_name(stem));
+        if zkey.is_file() {
+            println!("[info] {stem}: already set up, skipping");
+        } else {
+            println!("[info] {stem}: setting up");
+            produce_verified(runner, r1cs, ptau, &zkey, |out| {
+                groth16_setup(runner, r1cs, ptau, out)
+            })?;
+        }
+        entries.insert(
+            stem.clone(),
+            CircuitEntry {
+                r1cs: lock.r1cs_hash(stem)?.to_owned(),
+                zkey: bundle::sha256_file(&zkey)?,
+            },
+        );
+    }
+
+    let manifest = Manifest {
+        round: 0,
+        name: None,
+        previous: None,
+        circuits: entries,
+    };
+    let manifest_hash = bundle::write_bundle(&args.output, &manifest, &work.output())?;
+    work.remove()?;
+
+    println!("[info] manifest sha256: {manifest_hash}");
+    print_next_steps(
+        &args.output,
+        &["Share the bundle with the first contributor to begin the ceremony."],
+    );
+
+    Ok(())
+}
+
+/// Creates the initial zkey for a circuit with `snarkjs groth16 setup`.
+fn groth16_setup(runner: &dyn CommandRunner, r1cs: &Path, ptau: &Path, zkey: &Path) -> Result<()> {
+    let cmd = vec![
+        OsString::from("groth16"),
+        OsString::from("setup"),
+        r1cs.as_os_str().to_owned(),
+        ptau.as_os_str().to_owned(),
+        zkey.as_os_str().to_owned(),
+    ];
+    runner.run("snarkjs", &cmd)
 }
 
 /// Runs contribution and immediate verification.
@@ -509,11 +600,13 @@ fn workspace_root() -> Result<PathBuf> {
     }
 }
 
+/// Where `make circuits` writes compiled circuits, relative to the workspace
+/// root.
+const CIRCUITS_ARTIFACTS_DIR: &str = "target/circuits-artifacts";
+
 /// Searches `target/circuits-artifacts/` for a compiled `.r1cs` file.
 fn discover_r1cs(name: &str) -> Result<PathBuf> {
-    let path = workspace_root()?
-        .join("target/circuits-artifacts")
-        .join(name);
+    let path = workspace_root()?.join(CIRCUITS_ARTIFACTS_DIR).join(name);
     if path.is_file() {
         return Ok(path);
     }
@@ -702,6 +795,7 @@ fn validate_beacon_hash(value: &str) -> Result<()> {
     Ok(())
 }
 
+mod bundle;
 mod export_deployment;
 mod lock;
 mod zkey;
@@ -729,6 +823,8 @@ mod tests {
     struct MockRunner {
         calls: Arc<Mutex<Vec<String>>>,
         fail_verify: bool,
+        /// Fails any command whose logged form contains this text.
+        fail_on: Option<&'static str>,
     }
 
     impl MockRunner {
@@ -744,10 +840,14 @@ mod tests {
     impl CommandRunner for MockRunner {
         fn run(&self, program: &str, args: &[OsString]) -> Result<()> {
             let entry = format_command(program, args);
+            let fail = self.fail_on.is_some_and(|text| entry.contains(text));
             self.calls
                 .lock()
                 .map_err(|_| anyhow!("failed to lock mock runner"))?
                 .push(entry);
+            if fail {
+                bail!("mock command failure");
+            }
 
             if self.fail_verify && args.get(1).is_some_and(|v| v == "verify") {
                 bail!("mock zkey verify failure");
@@ -1023,6 +1123,167 @@ mod tests {
         assert!(err.to_string().contains("failed to parse snarkjs zkey"));
         assert!(calls.is_empty());
         assert_eq!(written, 0);
+        Ok(())
+    }
+
+    /// Creates two locked circuits `alpha` and `beta` in an `r1cs/` dir, a
+    /// lock that also carries the non-circuit `version` and `meta` entries,
+    /// and a placeholder ptau.
+    fn batch_setup(temp: &Path) -> Result<SetupArgs> {
+        let dir = temp.join("r1cs");
+        fs::create_dir_all(&dir)?;
+        let mut entries = vec![
+            String::from(r#""version": "0.7""#),
+            String::from(r#""meta": {"commit": "abc"}"#),
+        ];
+        for stem in ["alpha", "beta"] {
+            fs::write(dir.join(format!("{stem}.r1cs")), stem)?;
+            let hash = hex::encode(Sha256::digest(stem));
+            entries.push(format!(
+                r#""{stem}": {{"setup": "local", "r1cs": "{hash}"}}"#
+            ));
+        }
+        let lock = temp.join("circuits.json");
+        fs::write(&lock, format!("{{{}}}", entries.join(", ")))?;
+        let ptau = temp.join("powers.ptau");
+        fs::write(&ptau, "ptau")?;
+        Ok(SetupArgs {
+            circuits: Some(dir),
+            ptau,
+            circuits_lock: Some(lock),
+            allow_unpinned_ptau: true,
+        })
+    }
+
+    fn run_batch_init(setup: SetupArgs, output: &Path, runner: &MockRunner) -> Result<()> {
+        execute(
+            Cli {
+                command: Commands::Init(CeremonyArgs {
+                    setup,
+                    output: output.to_path_buf(),
+                    force: false,
+                }),
+            },
+            runner,
+        )
+    }
+
+    /// Reads every entry of a bundle into memory, keyed by name.
+    fn bundle_contents(path: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
+        let mut archive = tar::Archive::new(fs::File::open(path)?);
+        let mut contents = BTreeMap::new();
+        for entry in archive.entries()? {
+            let mut entry = entry?;
+            let name = entry.path()?.to_string_lossy().into_owned();
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut entry, &mut bytes)?;
+            contents.insert(name, bytes);
+        }
+        Ok(contents)
+    }
+
+    #[test]
+    fn batch_init_bundles_every_locked_circuit() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let setup = batch_setup(temp.path())?;
+        let output = temp.path().join("round_0000.tar");
+        let runner = MockRunner::default();
+
+        run_batch_init(setup, &output, &runner)?;
+
+        let contents = bundle_contents(&output)?;
+        let names: Vec<&str> = contents.keys().map(String::as_str).collect();
+        assert_eq!(names, ["alpha.zkey", "beta.zkey", "ceremony.json"]);
+
+        let manifest: Manifest = serde_json::from_slice(&contents["ceremony.json"])?;
+        assert_eq!(manifest.round, 0);
+        assert_eq!(manifest.name, None);
+        assert_eq!(manifest.previous, None);
+        let zkey = hex::encode(Sha256::digest("mock-zkey-content"));
+        for stem in ["alpha", "beta"] {
+            let entry = &manifest.circuits[stem];
+            assert_eq!(entry.r1cs, hex::encode(Sha256::digest(stem)));
+            assert_eq!(entry.zkey, zkey);
+        }
+        assert_eq!(manifest.circuits.len(), 2);
+
+        let calls = runner.calls()?;
+        assert_eq!(
+            calls.iter().filter(|c| c.contains("groth16 setup")).count(),
+            2
+        );
+        assert_eq!(
+            calls.iter().filter(|c| c.contains("zkey verify")).count(),
+            2
+        );
+        assert!(!temp.path().join("round_0000.work").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn batch_init_resumes_after_failure() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let setup = batch_setup(temp.path())?;
+        let output = temp.path().join("round_0000.tar");
+        let failing = MockRunner {
+            fail_on: Some("beta.unverified.zkey"),
+            ..MockRunner::default()
+        };
+
+        assert!(run_batch_init(setup.clone(), &output, &failing).is_err());
+        assert!(!output.exists());
+        let work = temp.path().join("round_0000.work/output");
+        assert!(work.join("alpha.zkey").exists());
+        assert!(!work.join("beta.unverified.zkey").exists());
+
+        let runner = MockRunner::default();
+        run_batch_init(setup, &output, &runner)?;
+
+        let calls = runner.calls()?;
+        assert!(!calls.iter().any(|c| c.contains("alpha")));
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.contains("groth16 setup") && c.contains("beta"))
+        );
+        assert_eq!(bundle_contents(&output)?.len(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn batch_init_rejects_work_dir_from_other_run() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let setup = batch_setup(temp.path())?;
+        let output = temp.path().join("round_0000.tar");
+        let work = temp.path().join("round_0000.work");
+        fs::create_dir_all(work.join("output"))?;
+        fs::write(work.join("source"), "input other\n")?;
+        let runner = MockRunner::default();
+
+        let err = run_batch_init(setup, &output, &runner)
+            .err()
+            .ok_or_else(|| anyhow!("expected work dir error"))?;
+
+        assert!(err.to_string().contains("different inputs"));
+        assert!(runner.calls()?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn batch_init_checks_every_circuit_before_running() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let setup = batch_setup(temp.path())?;
+        fs::write(temp.path().join("r1cs/beta.r1cs"), "modified")?;
+        let output = temp.path().join("round_0000.tar");
+        let runner = MockRunner::default();
+
+        let err = run_batch_init(setup, &output, &runner)
+            .err()
+            .ok_or_else(|| anyhow!("expected lock error"))?;
+
+        assert!(err.to_string().contains("does not match"));
+        assert!(runner.calls()?.is_empty());
+        assert!(!temp.path().join("round_0000.work").exists());
         Ok(())
     }
 

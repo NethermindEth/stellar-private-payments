@@ -958,9 +958,11 @@ dependencies = [
  "getrandom 0.2.17",
  "hex",
  "num-traits",
+ "serde",
  "serde_json",
  "sha2 0.11.0",
  "shlex",
+ "tar",
  "tempfile",
  "zeroize",
 ]

@@ -38,6 +38,11 @@ impl CircuitLock {
         })
     }
 
+    /// Circuit stems in the lock, in sorted order.
+    pub(crate) fn stems(&self) -> impl Iterator<Item = &str> {
+        self.r1cs.keys().map(String::as_str)
+    }
+
     /// Returns the r1cs sha256 the lock records for `stem`.
     pub(crate) fn r1cs_hash(&self, stem: &str) -> Result<&str> {
         self.r1cs.get(stem).map(String::as_str).ok_or_else(|| {
