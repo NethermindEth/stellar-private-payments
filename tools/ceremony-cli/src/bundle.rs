@@ -191,39 +191,57 @@ pub(crate) fn read_bundle(path: &Path, lock: &CircuitLock, dest: &Path) -> Resul
         bail!("bundle {} has no `{missing}`", path.display());
     }
 
-    let json = fs::read(dest.join(MANIFEST_NAME)).context("failed to read bundle manifest")?;
-    let manifest: Manifest =
-        serde_json::from_slice(&json).context("failed to parse bundle manifest")?;
+    let (manifest, manifest_hash) = load_manifest(&dest.join(MANIFEST_NAME))?;
+    check_manifest(&manifest, lock, |stem| dest.join(zkey_name(stem)))?;
+    Ok(Bundle {
+        manifest,
+        manifest_hash,
+    })
+}
+
+/// Reads a manifest, returning it with its sha256.
+pub(crate) fn load_manifest(path: &Path) -> Result<(Manifest, String)> {
+    let json = fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
+    let manifest = serde_json::from_slice(&json)
+        .with_context(|| format!("failed to parse {}", path.display()))?;
+    Ok((manifest, hex::encode(Sha256::digest(&json))))
+}
+
+/// Checks that the manifest lists exactly the circuits in the lock with the
+/// lock's r1cs hashes, and that each zkey, found with `zkey_path`, has the
+/// hash the manifest records.
+pub(crate) fn check_manifest(
+    manifest: &Manifest,
+    lock: &CircuitLock,
+    zkey_path: impl Fn(&str) -> PathBuf,
+) -> Result<()> {
     if !manifest
         .circuits
         .keys()
         .map(String::as_str)
         .eq(lock.stems())
     {
-        bail!("bundle manifest does not list the circuits in the lock");
+        bail!("manifest does not list the circuits in the lock");
     }
     for (stem, entry) in &manifest.circuits {
         let want = lock.r1cs_hash(stem)?;
         if entry.r1cs != want {
             bail!(
-                "bundle manifest records r1cs {} for `{stem}`, the lock has {want}",
+                "manifest records r1cs {} for `{stem}`, the lock has {want}",
                 entry.r1cs
             );
         }
-        let got = sha256_file(&dest.join(zkey_name(stem)))?;
+        let zkey = zkey_path(stem);
+        let got = sha256_file(&zkey)?;
         if got != entry.zkey {
             bail!(
-                "`{}` has sha256 {got}, the bundle manifest records {}",
-                zkey_name(stem),
+                "{} has sha256 {got}, the manifest records {}",
+                zkey.display(),
                 entry.zkey
             );
         }
     }
-
-    Ok(Bundle {
-        manifest,
-        manifest_hash: hex::encode(Sha256::digest(&json)),
-    })
+    Ok(())
 }
 
 /// Describes the inputs of a batch run, so a work directory is only resumed
@@ -498,7 +516,7 @@ pub(crate) mod tests {
             ("alpha.zkey", FILE, b"za"),
             ("beta.zkey", FILE, b"tampered"),
         ])?;
-        assert!(err.contains("the bundle manifest records"), "{err}");
+        assert!(err.contains("the manifest records"), "{err}");
         Ok(())
     }
 

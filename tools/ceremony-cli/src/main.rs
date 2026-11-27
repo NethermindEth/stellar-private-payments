@@ -190,7 +190,8 @@ struct FinalizeArgs {
 /// Export deployment key artifacts from a final ceremony `.zkey`.
 #[derive(Debug, clap::Args)]
 struct ExportDeploymentArgs {
-    /// Final ceremony zkey.
+    /// Final ceremony zkey, or the output directory of a batch `finalize` to
+    /// export every circuit in the lock.
     #[arg(short = 'z', long = "zkey")]
     zkey: PathBuf,
     #[command(flatten)]
@@ -198,9 +199,10 @@ struct ExportDeploymentArgs {
     /// Output directory for generated files.
     #[arg(short = 'o', long = "out-dir")]
     out_dir: PathBuf,
-    /// Basename used for output files.
-    #[arg(long = "basename", default_value = "policy_tx_2_2_AB")]
-    basename: String,
+    /// Basename used for output files, `policy_tx_2_2_AB` if omitted. Not
+    /// accepted in batch mode, where outputs are named after each circuit.
+    #[arg(long = "basename")]
+    basename: Option<String>,
     /// Overwrite existing outputs.
     #[arg(long = "force", action = ArgAction::SetTrue)]
     force: bool,
@@ -1297,7 +1299,7 @@ mod tests {
                     zkey,
                     setup,
                     out_dir: out_dir.clone(),
-                    basename: String::from("demo"),
+                    basename: Some(String::from("demo")),
                     force: false,
                 }),
             },
@@ -1603,7 +1605,7 @@ mod tests {
             .err()
             .ok_or_else(|| anyhow!("expected tampered bundle error"))?;
 
-        assert!(err.to_string().contains("the bundle manifest records"));
+        assert!(err.to_string().contains("the manifest records"));
         assert!(runner.calls()?.is_empty());
         assert!(!output.exists());
         Ok(())
@@ -1766,6 +1768,137 @@ mod tests {
 
         assert!(err.to_string().contains("--basename"));
         assert!(runner.calls()?.is_empty());
+        Ok(())
+    }
+
+    /// Writes a batch `finalize` output for `alpha` and `beta`, with
+    /// parseable final zkeys and a manifest that has `beacon`.
+    fn final_dir(temp: &Path, beacon: Option<Beacon>) -> Result<PathBuf> {
+        let dir = temp.join("final");
+        fs::create_dir(&dir)?;
+        let zkey = zkey::tests::valid_zkey();
+        let mut circuits = BTreeMap::new();
+        for stem in ["alpha", "beta"] {
+            fs::write(dir.join(final_zkey_name(stem)), &zkey)?;
+            circuits.insert(
+                stem.to_owned(),
+                CircuitEntry {
+                    r1cs: hex::encode(Sha256::digest(stem)),
+                    zkey: hex::encode(Sha256::digest(&zkey)),
+                },
+            );
+        }
+        let manifest = Manifest {
+            round: 2,
+            name: None,
+            previous: Some(String::from("00")),
+            circuits,
+            beacon,
+        };
+        fs::write(
+            dir.join(bundle::MANIFEST_NAME),
+            bundle::encode_manifest(&manifest)?.0,
+        )?;
+        Ok(dir)
+    }
+
+    fn beacon() -> Option<Beacon> {
+        Some(Beacon {
+            hash: String::from(BEACON),
+            power: 10,
+        })
+    }
+
+    /// Runs a batch export of `final_dir` into a new `keys/` dir and returns
+    /// the result, the runner calls and the sorted names of written files.
+    fn run_batch_export(
+        temp: &Path,
+        setup: SetupArgs,
+        final_dir: &Path,
+    ) -> Result<(Result<()>, Vec<String>, Vec<String>)> {
+        let out_dir = temp.join("keys");
+        fs::create_dir(&out_dir)?;
+        let runner = MockRunner::default();
+        let result = execute(
+            Cli {
+                command: Commands::ExportDeployment(ExportDeploymentArgs {
+                    zkey: final_dir.to_path_buf(),
+                    setup,
+                    out_dir: out_dir.clone(),
+                    basename: None,
+                    force: false,
+                }),
+            },
+            &runner,
+        );
+        let mut written: Vec<String> = fs::read_dir(&out_dir)?
+            .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+            .collect::<Result<_>>()?;
+        written.sort();
+        Ok((result, runner.calls()?, written))
+    }
+
+    #[test]
+    fn batch_export_writes_every_circuit() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let setup = batch_setup(temp.path())?;
+        let final_dir = final_dir(temp.path(), beacon())?;
+
+        let (result, calls, written) = run_batch_export(temp.path(), setup, &final_dir)?;
+
+        result?;
+        assert_eq!(
+            written,
+            [
+                "alpha_proving_key.bin",
+                "alpha_vk.json",
+                "alpha_vk_const.rs",
+                "alpha_vk_soroban.bin",
+                "beta_proving_key.bin",
+                "beta_vk.json",
+                "beta_vk_const.rs",
+                "beta_vk_soroban.bin",
+            ]
+        );
+        assert_eq!(
+            calls.iter().filter(|c| c.contains("zkey verify")).count(),
+            2
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn batch_export_rejects_zkey_not_matching_manifest() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let setup = batch_setup(temp.path())?;
+        let final_dir = final_dir(temp.path(), beacon())?;
+        fs::write(final_dir.join("beta_final.zkey"), "swapped zkey")?;
+
+        let (result, calls, written) = run_batch_export(temp.path(), setup, &final_dir)?;
+
+        let err = result
+            .err()
+            .ok_or_else(|| anyhow!("expected manifest error"))?;
+        assert!(err.to_string().contains("the manifest records"));
+        assert!(calls.is_empty());
+        assert!(written.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn batch_export_requires_finalized_manifest() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let setup = batch_setup(temp.path())?;
+        let final_dir = final_dir(temp.path(), None)?;
+
+        let (result, calls, written) = run_batch_export(temp.path(), setup, &final_dir)?;
+
+        let err = result
+            .err()
+            .ok_or_else(|| anyhow!("expected beacon error"))?;
+        assert!(err.to_string().contains("no beacon"));
+        assert!(calls.is_empty());
+        assert!(written.is_empty());
         Ok(())
     }
 
