@@ -5,8 +5,8 @@
 
 use crate::{
     CommandRunner, ExportDeploymentArgs, assert_dir_exists, assert_output_allowed,
-    assert_readable_file, bundle, final_zkey_name, reject_basename_in_batch, verify_zkey,
-    zkey::read_zkey,
+    assert_readable_file, bundle, circuit_stem, final_zkey_name, reject_basename_in_batch,
+    verify_zkey, zkey::read_zkey,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use ark_bn254::Bn254;
@@ -17,8 +17,6 @@ use std::{
     io::BufReader,
     path::{Path, PathBuf},
 };
-
-const DEFAULT_BASENAME: &str = "policy_tx_2_2_AB";
 
 pub(crate) fn export_deployment(
     args: ExportDeploymentArgs,
@@ -32,7 +30,10 @@ pub(crate) fn export_deployment(
     assert_dir_exists(&args.out_dir)?;
     let circuit = args.setup.resolve()?;
 
-    let basename = args.basename.as_deref().unwrap_or(DEFAULT_BASENAME);
+    let basename = match &args.basename {
+        Some(basename) => basename.as_str(),
+        None => circuit_stem(&circuit)?,
+    };
     let outputs = Outputs::new(&args.out_dir, basename);
     outputs.check_allowed(args.force)?;
     export_one(runner, &args.zkey, &circuit, &args.setup.ptau, &outputs)?;

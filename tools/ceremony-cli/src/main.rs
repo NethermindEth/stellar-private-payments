@@ -181,8 +181,8 @@ struct FinalizeArgs {
     /// Output directory.
     #[arg(short = 'd', long = "out-dir")]
     out_dir: PathBuf,
-    /// Output basename, `circuit` if omitted. Not accepted in batch mode,
-    /// where outputs are named after each circuit.
+    /// Output basename, the circuit's file stem if omitted. Not accepted in
+    /// batch mode, where outputs are named after each circuit.
     #[arg(long = "basename")]
     basename: Option<String>,
     /// Overwrite outputs if they exist.
@@ -202,8 +202,8 @@ struct ExportDeploymentArgs {
     /// Output directory for generated files.
     #[arg(short = 'o', long = "out-dir")]
     out_dir: PathBuf,
-    /// Basename used for output files, `policy_tx_2_2_AB` if omitted. Not
-    /// accepted in batch mode, where outputs are named after each circuit.
+    /// Basename used for output files, the circuit's file stem if omitted.
+    /// Not accepted in batch mode, where outputs are named after each circuit.
     #[arg(long = "basename")]
     basename: Option<String>,
     /// Overwrite existing outputs.
@@ -438,7 +438,10 @@ fn finalize(args: FinalizeArgs, runner: &dyn CommandRunner) -> Result<()> {
     assert_dir_exists(&args.out_dir)?;
     let circuit = args.setup.resolve()?;
 
-    let basename = args.basename.as_deref().unwrap_or("circuit");
+    let basename = match &args.basename {
+        Some(basename) => basename.as_str(),
+        None => circuit_stem(&circuit)?,
+    };
     let final_zkey = args.out_dir.join(final_zkey_name(basename));
     let vkey_json = args.out_dir.join(vkey_name(basename));
     assert_output_allowed(&final_zkey, args.force)?;
@@ -540,6 +543,12 @@ fn reject_basename_in_batch(basename: Option<&String>) -> Result<()> {
         bail!("--basename is not accepted in batch mode; outputs are named after each circuit");
     }
     Ok(())
+}
+
+pub(crate) fn circuit_stem(r1cs: &Path) -> Result<&str> {
+    r1cs.file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| anyhow!("invalid circuit file name: {}", r1cs.display()))
 }
 
 fn final_zkey_name(basename: &str) -> String {
@@ -1069,7 +1078,7 @@ mod tests {
     /// Creates placeholder circuit and ptau files, a circuit lock pinning the
     /// circuit, and an empty output dir.
     fn setup_files(temp: &Path) -> Result<(SetupArgs, PathBuf)> {
-        let circuit = temp.join("circuit.r1cs");
+        let circuit = temp.join("demo.r1cs");
         let ptau = temp.join("powers.ptau");
         let lock = temp.join("circuits.json");
         let out_dir = temp.join("out");
@@ -1077,7 +1086,7 @@ mod tests {
         fs::write(&circuit, "circuit")?;
         fs::write(&ptau, "ptau")?;
         let hash = sha256_hex(b"circuit");
-        fs::write(&lock, format!(r#"{{"circuit": {{"r1cs": "{hash}"}}}}"#))?;
+        fs::write(&lock, format!(r#"{{"demo": {{"r1cs": "{hash}"}}}}"#))?;
         let setup = SetupArgs {
             circuits: Some(circuit),
             ptau,
@@ -1199,7 +1208,7 @@ mod tests {
                     beacon_hash: String::from("0123456789abcdef0123456789abcdef"),
                     beacon_power: 10,
                     out_dir: out_dir.clone(),
-                    basename: Some(String::from("demo")),
+                    basename: None,
                     force: false,
                 }),
             },
@@ -1255,11 +1264,11 @@ mod tests {
     }
 
     /// Runs `export-deployment` on a zkey with the given contents and returns
-    /// the result, the runner calls, and the number of files written.
+    /// the result, the runner calls, and the files written.
     fn run_export(
         zkey_bytes: &[u8],
         runner: &MockRunner,
-    ) -> Result<(Result<()>, Vec<String>, usize)> {
+    ) -> Result<(Result<()>, Vec<String>, Vec<String>)> {
         let temp = tempfile::tempdir()?;
         let (setup, out_dir) = setup_files(temp.path())?;
         let zkey = temp.path().join("final.zkey");
@@ -1271,14 +1280,13 @@ mod tests {
                     zkey,
                     setup,
                     out_dir: out_dir.clone(),
-                    basename: Some(String::from("demo")),
+                    basename: None,
                     force: false,
                 }),
             },
             runner,
         );
-        let written = fs::read_dir(&out_dir)?.count();
-        Ok((result, runner.calls()?, written))
+        Ok((result, runner.calls()?, file_names(&out_dir)?))
     }
 
     #[test]
@@ -1288,7 +1296,15 @@ mod tests {
 
         result?;
         assert!(calls.iter().any(|line| line.contains("zkey verify")));
-        assert_eq!(written, 4);
+        assert_eq!(
+            written,
+            [
+                "demo_proving_key.bin",
+                "demo_vk.json",
+                "demo_vk_const.rs",
+                "demo_vk_soroban.bin"
+            ]
+        );
         Ok(())
     }
 
@@ -1302,7 +1318,7 @@ mod tests {
 
         expect_err(result, "mock command failure")?;
         assert!(calls.iter().any(|line| line.contains("zkey verify")));
-        assert_eq!(written, 0);
+        assert!(written.is_empty());
         Ok(())
     }
 
@@ -1315,7 +1331,7 @@ mod tests {
             .ok_or_else(|| anyhow!("expected parse error"))?;
         assert!(err.to_string().contains("failed to parse snarkjs zkey"));
         assert!(calls.is_empty());
-        assert_eq!(written, 0);
+        assert!(written.is_empty());
         Ok(())
     }
 
@@ -1573,6 +1589,24 @@ mod tests {
         expect_err(result, "the manifest records")?;
         assert!(runner.calls()?.is_empty());
         assert!(!output.exists());
+        assert!(!temp.path().join("round_0001.work").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn batch_contribute_rejects_zkey_named_as_bundle() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let setup = batch_setup(temp.path())?;
+        let input = temp.path().join("alpha.tar");
+        fs::write(&input, [0xff; 1024])?;
+        let output = temp.path().join("round_0001.tar");
+        let runner = MockRunner::default();
+
+        let result = run_batch_contribute(setup, &input, &output, "alice", &runner);
+
+        expect_err(result, "is not a valid ceremony bundle")?;
+        assert!(runner.calls()?.is_empty());
+        assert!(!temp.path().join("round_0001.work").exists());
         Ok(())
     }
 

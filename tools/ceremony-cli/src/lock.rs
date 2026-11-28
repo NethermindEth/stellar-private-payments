@@ -1,6 +1,6 @@
 //! Circuit lock (`circuits.json`) pinning the `.r1cs` sha256 of every circuit.
 
-use crate::sha256_file;
+use crate::{circuit_stem, sha256_file};
 use anyhow::{Context, Result, anyhow, bail};
 use std::{
     collections::BTreeMap,
@@ -52,11 +52,7 @@ impl CircuitLock {
 
     /// Checks the `.r1cs` against the hash recorded for its file stem.
     pub(crate) fn check(&self, r1cs: &Path) -> Result<()> {
-        let stem = r1cs
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .ok_or_else(|| anyhow!("invalid circuit file name: {}", r1cs.display()))?;
-        let want = self.r1cs_hash(stem)?;
+        let want = self.r1cs_hash(circuit_stem(r1cs)?)?;
 
         let got = sha256_file(r1cs)?;
         if got != want {

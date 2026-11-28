@@ -142,7 +142,7 @@ pub(crate) fn read_bundle(path: &Path, lock: &CircuitLock, dest: &Path) -> Resul
     let mut seen = BTreeSet::new();
     for entry in entries {
         let mut entry =
-            entry.with_context(|| format!("failed to read bundle {}", path.display()))?;
+            entry.with_context(|| format!("{} is not a valid ceremony bundle", path.display()))?;
         let name = entry
             .path()
             .context("invalid bundle entry name")?
@@ -228,9 +228,16 @@ pub(crate) fn open_round(
     lock: &CircuitLock,
 ) -> Result<(WorkDir, Bundle)> {
     let source = format!("{} {tag}", sha256_file(input)?);
+    let resuming = root.exists();
     let work = WorkDir::open(root, &source, ptau, lock)?;
-    let bundle = read_bundle(input, lock, &work.input)?;
-    Ok((work, bundle))
+    match read_bundle(input, lock, &work.input) {
+        Ok(bundle) => Ok((work, bundle)),
+        Err(err) if resuming => Err(err),
+        Err(err) => {
+            work.remove()?;
+            Err(err)
+        }
+    }
 }
 
 /// A zkey only appears in `output` once verified, so a rerun over the same

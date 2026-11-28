@@ -101,8 +101,7 @@ ceremony-cli finalize \
   --ptau powersOfTau28_hez_final_16.ptau \
   --beacon-hash $BEACON_HASH \
   --beacon-power 10 \
-  --out-dir ./artifacts \
-  --basename circuit
+  --out-dir ./artifacts
 ```
 
 This executes:
@@ -113,8 +112,10 @@ This executes:
 
 Outputs:
 
-- `artifacts/circuit_final.zkey`
-- `artifacts/circuit_verification_key.json`
+- `artifacts/policy_tx_2_2_AB_final.zkey`
+- `artifacts/policy_tx_2_2_AB_verification_key.json`
+
+Outputs are named after the `.r1cs` file; `--basename` overrides that.
 
 Publish these with the ceremony transcript and beacon parameters.
 
@@ -124,10 +125,9 @@ If you want the web prover and deployment files to use the final ceremony key ma
 
 ```bash
 ceremony-cli export-deployment \
-  --zkey ./artifacts/circuit_final.zkey \
+  --zkey ./artifacts/policy_tx_2_2_AB_final.zkey \
   --ptau powersOfTau28_hez_final_16.ptau \
   --out-dir ./deployments/testnet/circuit_keys \
-  --basename policy_tx_2_2_AB \
   --force
 ```
 
@@ -140,7 +140,7 @@ This generates:
 
 Why this step exists:
 
-- `artifacts/circuit_verification_key.json` is enough to redeploy the verifier contract.
+- `artifacts/policy_tx_2_2_AB_verification_key.json` is enough to redeploy the verifier contract.
 - the app prover also needs `policy_tx_2_2_AB_proving_key.bin`, which is an arkworks-serialized `ProvingKey<Bn254>`, not a `snarkjs` `.zkey`
 - `vk_soroban.bin` and `vk_const.rs` are alternate verifier encodings used by this repo
 
