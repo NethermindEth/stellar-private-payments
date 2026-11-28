@@ -1,22 +1,21 @@
 //! Circuit lock (`circuits.json`) pinning the `.r1cs` sha256 of every circuit.
 
+use crate::sha256_file;
 use anyhow::{Context, Result, anyhow, bail};
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
 
-/// Expected `.r1cs` sha256 for each circuit stem in the lock.
 pub(crate) struct CircuitLock {
     path: PathBuf,
     r1cs: BTreeMap<String, String>,
 }
 
 impl CircuitLock {
-    /// Reads the lock. Entries without an `r1cs` hash, such as `version` and
-    /// `meta`, are ignored.
+    /// Entries without an `r1cs` hash, such as `version` and `meta`, are
+    /// ignored.
     pub(crate) fn load(path: &Path) -> Result<Self> {
         let json = fs::read_to_string(path)
             .with_context(|| format!("failed to read circuit lock {}", path.display()))?;
@@ -38,12 +37,10 @@ impl CircuitLock {
         })
     }
 
-    /// Circuit stems in the lock, in sorted order.
     pub(crate) fn stems(&self) -> impl Iterator<Item = &str> {
         self.r1cs.keys().map(String::as_str)
     }
 
-    /// Returns the r1cs sha256 the lock records for `stem`.
     pub(crate) fn r1cs_hash(&self, stem: &str) -> Result<&str> {
         self.r1cs.get(stem).map(String::as_str).ok_or_else(|| {
             anyhow!(
@@ -53,8 +50,7 @@ impl CircuitLock {
         })
     }
 
-    /// Checks that the `.r1cs` sha256 matches the hash recorded for its file
-    /// stem.
+    /// Checks the `.r1cs` against the hash recorded for its file stem.
     pub(crate) fn check(&self, r1cs: &Path) -> Result<()> {
         let stem = r1cs
             .file_stem()
@@ -62,9 +58,7 @@ impl CircuitLock {
             .ok_or_else(|| anyhow!("invalid circuit file name: {}", r1cs.display()))?;
         let want = self.r1cs_hash(stem)?;
 
-        let bytes =
-            fs::read(r1cs).with_context(|| format!("failed to read circuit {}", r1cs.display()))?;
-        let got = hex::encode(Sha256::digest(&bytes));
+        let got = sha256_file(r1cs)?;
         if got != want {
             bail!(
                 "circuit {} does not match {}: expected sha256 {want}, got {got}",
@@ -72,6 +66,29 @@ impl CircuitLock {
                 self.path.display()
             );
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::sha256_hex;
+
+    /// Pins each stem to the sha256 of its own name, which tests use as the
+    /// `.r1cs` content, next to non-circuit `version` and `meta` entries.
+    pub(crate) fn write_lock(path: &Path, stems: &[&str]) -> Result<()> {
+        let mut entries = vec![
+            String::from(r#""version": "0.7""#),
+            String::from(r#""meta": {"commit": "abc"}"#),
+        ];
+        for stem in stems {
+            let hash = sha256_hex(stem.as_bytes());
+            entries.push(format!(
+                r#""{stem}": {{"setup": "local", "r1cs": "{hash}"}}"#
+            ));
+        }
+        fs::write(path, format!("{{{}}}", entries.join(", ")))?;
         Ok(())
     }
 }

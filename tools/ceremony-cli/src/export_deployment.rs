@@ -5,7 +5,8 @@
 
 use crate::{
     CommandRunner, ExportDeploymentArgs, assert_dir_exists, assert_output_allowed,
-    assert_readable_file, bundle, final_zkey_name, verify_zkey, zkey::read_zkey,
+    assert_readable_file, bundle, final_zkey_name, reject_basename_in_batch, verify_zkey,
+    zkey::read_zkey,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use ark_bn254::Bn254;
@@ -17,7 +18,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Basename used in single mode when `--basename` is omitted.
 const DEFAULT_BASENAME: &str = "policy_tx_2_2_AB";
 
 pub(crate) fn export_deployment(
@@ -41,18 +41,14 @@ pub(crate) fn export_deployment(
     Ok(())
 }
 
-/// Exports every circuit finalized by a batch `finalize` into `--out-dir`,
-/// named after each circuit. The final zkeys must match the `ceremony.json`
-/// that `finalize` wrote next to them.
+/// Exports a batch `finalize` output, whose zkeys must match its manifest.
 fn export_batch(args: ExportDeploymentArgs, runner: &dyn CommandRunner) -> Result<()> {
-    if args.basename.is_some() {
-        bail!("--basename does not apply to a batch export; outputs are named after each circuit");
-    }
+    reject_basename_in_batch(args.basename.as_ref())?;
     assert_dir_exists(&args.out_dir)?;
     let (lock, circuits) = args.setup.resolve_batch()?;
 
     let final_dir = &args.zkey;
-    let (manifest, _) = bundle::load_manifest(&final_dir.join(bundle::MANIFEST_NAME))?;
+    let manifest = bundle::load_manifest(&final_dir.join(bundle::MANIFEST_NAME))?.manifest;
     if manifest.beacon.is_none() {
         bail!(
             "{} is not the output of a finalize: its manifest has no beacon",
@@ -65,23 +61,22 @@ fn export_batch(args: ExportDeploymentArgs, runner: &dyn CommandRunner) -> Resul
 
     let outputs: Vec<Outputs> = circuits
         .iter()
-        .map(|(stem, _)| Outputs::new(&args.out_dir, stem))
+        .map(|c| Outputs::new(&args.out_dir, &c.stem))
         .collect();
     for output in &outputs {
         output.check_allowed(args.force)?;
     }
 
-    for ((stem, r1cs), output) in circuits.iter().zip(&outputs) {
-        println!("[info] {stem}: exporting");
-        let zkey = final_dir.join(final_zkey_name(stem));
-        export_one(runner, &zkey, r1cs, &args.setup.ptau, output)?;
+    for (c, output) in circuits.iter().zip(&outputs) {
+        println!("[info] {}", c.stem);
+        let zkey = final_dir.join(final_zkey_name(&c.stem));
+        export_one(runner, &zkey, &c.r1cs, &args.setup.ptau, output)?;
         output.print();
     }
 
     Ok(())
 }
 
-/// Deployment files written for one circuit.
 struct Outputs {
     proving_key: PathBuf,
     vk_json: PathBuf,
@@ -122,7 +117,6 @@ impl Outputs {
     }
 }
 
-/// Parses and verifies one final zkey, then writes its deployment files.
 fn export_one(
     runner: &dyn CommandRunner,
     zkey: &Path,
