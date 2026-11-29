@@ -1560,7 +1560,8 @@ mod tests {
         for zkey in [&round2["alpha.zkey"], &round2["beta.zkey"]] {
             assert_eq!(count(&calls, &String::from_utf8_lossy(zkey)), 0);
         }
-        // init verifies 2 zkeys, each contribution verifies 2 inputs and 2 outputs.
+        // init verifies 2 zkeys, each contribution verifies 2 inputs and 2
+        // outputs.
         assert_eq!(count(&calls, "zkey verify"), 10);
         Ok(())
     }

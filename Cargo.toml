@@ -91,6 +91,7 @@ sqlite3mc-src = { version = "=205.1.0", default-features = false }
 stellar-xdr = { version = "28.0.0", default-features = false, features = ["serde", "base64", "std", "alloc"] }
 subtle = { version = "2.6", default-features = false }
 taceo-poseidon2 = { version = "0.3", default-features = false, features = ["bn254", "t2", "t3", "t4"] }
+tar = { version = "0.4", default-features = false }
 tempfile = { version = "3", default-features = false, features = ["getrandom"] }
 thiserror = { version = "2", default-features = false }
 time = { version = "0.3.55", default-features = false, features = ["formatting", "std"] }

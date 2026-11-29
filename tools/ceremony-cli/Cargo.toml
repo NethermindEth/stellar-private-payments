@@ -31,7 +31,7 @@ serde.workspace = true
 serde_json = { workspace = true, features = ["std"] }
 sha2.workspace = true
 shlex = "2.0.1"
-tar = { version = "0.4", default-features = false }
+tar.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
