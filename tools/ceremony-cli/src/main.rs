@@ -1727,10 +1727,10 @@ mod tests {
         temp: &Path,
         setup: SetupArgs,
         final_dir: &Path,
+        runner: &MockRunner,
     ) -> Result<(Result<()>, Vec<String>, Vec<String>)> {
         let out_dir = temp.join("keys");
-        fs::create_dir(&out_dir)?;
-        let runner = MockRunner::default();
+        fs::create_dir_all(&out_dir)?;
         let args = ExportDeploymentArgs {
             zkey: final_dir.to_path_buf(),
             setup,
@@ -1738,7 +1738,7 @@ mod tests {
             basename: None,
             force: false,
         };
-        let result = export_deployment::export_deployment(args, &runner);
+        let result = export_deployment::export_deployment(args, runner);
         Ok((result, runner.calls()?, file_names(&out_dir)?))
     }
 
@@ -1748,7 +1748,8 @@ mod tests {
         let setup = batch_setup(temp.path())?;
         let final_dir = final_dir(temp.path(), beacon())?;
 
-        let (result, calls, written) = run_batch_export(temp.path(), setup, &final_dir)?;
+        let (result, calls, written) =
+            run_batch_export(temp.path(), setup, &final_dir, &MockRunner::default())?;
 
         result?;
         assert_eq!(
@@ -1769,13 +1770,39 @@ mod tests {
     }
 
     #[test]
+    fn batch_export_moves_keys_once_every_circuit_is_exported() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let setup = batch_setup(temp.path())?;
+        let final_dir = final_dir(temp.path(), beacon())?;
+        let failing = MockRunner {
+            fail_on: Some("beta_final.zkey"),
+            ..MockRunner::default()
+        };
+
+        let (result, _, written) =
+            run_batch_export(temp.path(), setup.clone(), &final_dir, &failing)?;
+
+        expect_err(result, "mock command failure")?;
+        assert_eq!(written, ["export.work"]);
+
+        let (result, calls, written) =
+            run_batch_export(temp.path(), setup, &final_dir, &MockRunner::default())?;
+
+        result?;
+        assert_eq!(count(&calls, "zkey verify"), 1);
+        assert_eq!(written.len(), 8);
+        Ok(())
+    }
+
+    #[test]
     fn batch_export_rejects_zkey_not_matching_manifest() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let setup = batch_setup(temp.path())?;
         let final_dir = final_dir(temp.path(), beacon())?;
         fs::write(final_dir.join("beta_final.zkey"), "swapped zkey")?;
 
-        let (result, calls, written) = run_batch_export(temp.path(), setup, &final_dir)?;
+        let (result, calls, written) =
+            run_batch_export(temp.path(), setup, &final_dir, &MockRunner::default())?;
 
         expect_err(result, "the manifest records")?;
         assert!(calls.is_empty());
@@ -1789,7 +1816,8 @@ mod tests {
         let setup = batch_setup(temp.path())?;
         let final_dir = final_dir(temp.path(), None)?;
 
-        let (result, calls, written) = run_batch_export(temp.path(), setup, &final_dir)?;
+        let (result, calls, written) =
+            run_batch_export(temp.path(), setup, &final_dir, &MockRunner::default())?;
 
         expect_err(result, "no beacon")?;
         assert!(calls.is_empty());

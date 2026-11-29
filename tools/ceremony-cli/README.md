@@ -253,9 +253,10 @@ Each circuit gets its own entropy. Send only the output `.tar` to the
 coordinator.
 
 Work happens in a directory next to the output (`round_0004.work/`, or
-`finalize.work/` inside `--out-dir`). If a run stops, rerunning the same command
-skips the circuits already done. The directory is removed once the bundle is
-written.
+`finalize.work/` and `export.work/` inside `--out-dir`). If a run stops,
+rerunning the same command skips the circuits already done. Outputs are only
+moved into place once every circuit succeeded, and the directory is then
+removed.
 
 ## Force overwrite
 
