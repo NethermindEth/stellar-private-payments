@@ -39,8 +39,8 @@ If no `--pool` is given, one native XLM pool deploys by default.
 | Option | Meaning |
 |---|---|
 | `--deployer <NAME>` | Stellar identity or secret key used to deploy |
-| `--asp-levels <N>` | Merkle tree levels for asp-membership |
-| `--pool-levels <N>` | Merkle tree levels for pool |
+| `--asp-levels <N>` | Levels of the allowlist (`asp-membership`). Must be 10, the only value the circuits prove against |
+| `--pool-levels <N>` | Levels of each pool's commitment tree. Must be 20, the only value the circuits prove against |
 | `--fee <N>` | Fee every transaction pays, in the token's smallest unit. Applies to each pool whose spec sets no `fee=` |
 | `--min-deposit <N>` | Smallest amount a deposit may leave in notes after the fee, in the token's smallest unit. Applies to each pool whose spec sets no `min=` |
 | `--max-deposit <N>` | Most a single deposit sends, fee included, in the token's smallest unit. Applies to each pool whose spec sets no `max=` |
@@ -178,14 +178,14 @@ deployed pool's `get_fee` returns its fee.
 
 ## Template
 
-Every option in its generic `<placeholder>` form:
+Every option in its generic `<placeholder>` form, with the levels at the only values `deploy.sh` accepts:
 
 ```sh
 deployments/scripts/deploy.sh <network> \
   --deployer <identity> \
   --policy-flags <policy> \
-  --asp-levels <n> \
-  --pool-levels <n> \
+  --asp-levels 10 \
+  --pool-levels 20 \
   --fee <n> \
   --min-deposit <n> \
   --max-deposit <n> \

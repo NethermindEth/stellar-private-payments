@@ -55,8 +55,8 @@ Options:
                         every pool with gvk-viewonly or gvk-traceable
   --gvk-authority-pubkey-file PATH
                         File containing the same JSON object
-  --asp-levels N        Merkle tree levels for asp-membership (required)
-  --pool-levels N       Merkle tree levels for pool (required)
+  --asp-levels N        Levels of the allowlist (asp-membership); must be 10 (required)
+  --pool-levels N       Levels of each pool's commitment tree; must be 20 (required)
   --fee N               Fee every transaction pays, in the token's smallest unit, in a
                         pool whose spec sets no fee= (required)
   --min-deposit N       Smallest amount a deposit may leave in notes after the fee,
@@ -566,8 +566,12 @@ need jq
 need bc
 
 [[ -n "$DEPLOYER" ]] || die "--deployer is required"
-[[ -n "$ASP_LEVELS" ]] || die "--asp-levels is required"
-[[ -n "$POOL_LEVELS" ]] || die "--pool-levels is required"
+# circuits/src/policy_tx_2_2*.circom prove against a 20-level commitment tree, the _A and _AB ones
+# also against a 10-level allowlist, and selectiveDisclosure_*.circom against the 20-level tree.
+[[ "$ASP_LEVELS" == 10 ]] \
+  || die "--asp-levels must be 10: the circuits prove against a 10-level allowlist only"
+[[ "$POOL_LEVELS" == 20 ]] \
+  || die "--pool-levels must be 20: the circuits prove against a 20-level commitment tree only"
 [[ "$FEE" =~ ^[0-9]+$ ]] || die "--fee must be a whole number in the token's smallest unit"
 [[ "$MIN_DEPOSIT" =~ ^[0-9]+$ ]] || die "--min-deposit must be a whole number in the token's smallest unit"
 [[ "$MAX_DEPOSIT" =~ ^[0-9]+$ ]] || die "--max-deposit must be a whole number in the token's smallest unit"
