@@ -248,6 +248,13 @@ impl ASPNonMembership {
         poseidon2_compress(env, left, right)
     }
 
+    fn check_key(env: &Env, key: &U256) -> Result<(), Error> {
+        if *key >= bn256_modulus(env) {
+            return Err(Error::KeyOutOfRange);
+        }
+        Ok(())
+    }
+
     /// Split a key into 256 bits from LSB to MSB
     ///
     /// Extracts the binary representation of a key for tree path traversal.
@@ -264,13 +271,6 @@ impl ASPNonMembership {
     /// Returns a vector of 256 boolean values representing the key's bits
     /// Rejects keys outside the BN254 scalar field. Such a key aliases a field
     /// element but takes a different path through the tree.
-    fn check_key(env: &Env, key: &U256) -> Result<(), Error> {
-        if *key >= bn256_modulus(env) {
-            return Err(Error::KeyOutOfRange);
-        }
-        Ok(())
-    }
-
     fn split_bits(env: &Env, key: &U256) -> Vec<bool> {
         let mut bits = Vec::new(env);
         let mut k = key.clone();
