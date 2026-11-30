@@ -13,6 +13,9 @@ The tool logs every executed `snarkjs` command, validates input/output paths, re
 For full app compatibility after a ceremony, `ceremony-cli` can also export the
 repo-specific deployment key formats directly.
 
+Every command also has a [batch mode](#batch-mode) that runs the ceremony for
+every circuit in the circuit lock at once, with each round shipped as one `.tar`.
+
 ## Security model and guarantees
 
 - Contribution entropy is generated automatically from OS CSPRNG (`getrandom`) inside the CLI.
@@ -32,9 +35,8 @@ repo-specific deployment key formats directly.
 
 The ceremony requires a Phase 1 Powers of Tau file large enough for the circuit's constraint count.
 
-**Use ptau power 16** (2^16 = 65,536). `policy_tx_2_2_AB` is 23,738 constraints, but
-`policy_tx_2_2_AB_gvk_T` is 42,506 and a ceremony key set should cover the largest
-circuit in the repo.
+**Use ptau power 16** (2^16 = 65,536). It covers every circuit in the lock; the
+largest, `policy_tx_2_2_AB_gvk_T`, has 52,406 constraints.
 
 Pick the right power: `ceil(log2(num_constraints))`. If unsure, run `npx snarkjs r1cs info $PATH.r1cs` to check.
 
@@ -99,8 +101,7 @@ ceremony-cli finalize \
   --ptau powersOfTau28_hez_final_16.ptau \
   --beacon-hash $BEACON_HASH \
   --beacon-power 10 \
-  --out-dir ./artifacts \
-  --basename circuit
+  --out-dir ./artifacts
 ```
 
 This executes:
@@ -111,8 +112,10 @@ This executes:
 
 Outputs:
 
-- `artifacts/circuit_final.zkey`
-- `artifacts/circuit_verification_key.json`
+- `artifacts/policy_tx_2_2_AB_final.zkey`
+- `artifacts/policy_tx_2_2_AB_verification_key.json`
+
+Outputs are named after the `.r1cs` file; `--basename` overrides that.
 
 Publish these with the ceremony transcript and beacon parameters.
 
@@ -122,10 +125,9 @@ If you want the web prover and deployment files to use the final ceremony key ma
 
 ```bash
 ceremony-cli export-deployment \
-  --zkey ./artifacts/circuit_final.zkey \
+  --zkey ./artifacts/policy_tx_2_2_AB_final.zkey \
   --ptau powersOfTau28_hez_final_16.ptau \
   --out-dir ./deployments/testnet/circuit_keys \
-  --basename policy_tx_2_2_AB \
   --force
 ```
 
@@ -138,7 +140,7 @@ This generates:
 
 Why this step exists:
 
-- `artifacts/circuit_verification_key.json` is enough to redeploy the verifier contract.
+- `artifacts/policy_tx_2_2_AB_verification_key.json` is enough to redeploy the verifier contract.
 - the app prover also needs `policy_tx_2_2_AB_proving_key.bin`, which is an arkworks-serialized `ProvingKey<Bn254>`, not a `snarkjs` `.zkey`
 - `vk_soroban.bin` and `vk_const.rs` are alternate verifier encodings used by this repo
 
@@ -194,6 +196,67 @@ What not to share:
 - any local environment details, shell history snapshots, recordings, or logs beyond normal CLI output.
 
 The CLI already keeps entropy internal, redacted, and zeroized after use.
+
+## Batch mode
+
+Batch mode runs each step for every circuit in the circuit lock
+(`deployments/testnet/circuits.json`, or `--circuits-lock`). It is selected by
+passing a `.tar` to `init`, `contribute` and `finalize`, and a directory to
+`export-deployment`. The `.r1cs` files are read from
+`target/circuits-artifacts/`, or from the directory given with `--circuit`.
+
+Each round is a single `round_NNNN.tar` holding `<circuit>.zkey` for every
+circuit and a `ceremony.json` manifest:
+
+```json
+{
+  "round": 1,
+  "name": "alice",
+  "previous": "<sha256 of the previous round's ceremony.json>",
+  "circuits": { "<circuit>": { "r1cs": "<sha256>", "zkey": "<sha256>" } }
+}
+```
+
+Every command that reads a bundle rejects it unless it holds exactly that
+manifest and one zkey per locked circuit, as plain regular files, with hashes
+matching the manifest and the lock. Each command prints the sha256 of the
+manifest it wrote; contributors publish it as their attestation.
+
+Coordinator:
+
+```bash
+ceremony-cli init --ptau powersOfTau28_hez_final_16.ptau --output round_0000.tar
+
+# after the last contribution
+ceremony-cli finalize --zkey round_NNNN.tar --ptau powersOfTau28_hez_final_16.ptau \
+  --beacon-hash $BEACON_HASH --beacon-power 10 --out-dir ./artifacts
+
+ceremony-cli export-deployment --zkey ./artifacts --ptau powersOfTau28_hez_final_16.ptau \
+  --out-dir ./deployments/testnet/circuit_keys --force
+SETUP=ceremony make circuits-lock
+```
+
+`finalize` writes `<circuit>_final.zkey`, `<circuit>_verification_key.json` and
+a final `ceremony.json` recording the beacon. `export-deployment` only accepts
+final zkeys matching that manifest. `SETUP=ceremony make circuits-lock` then
+records the new proving key hashes in the lock and marks every circuit as
+coming from the ceremony.
+
+Contributor:
+
+```bash
+ceremony-cli contribute --zkey round_0003.tar --ptau powersOfTau28_hez_final_16.ptau \
+  --output round_0004.tar --name "$NAME"
+```
+
+Each circuit gets its own entropy. Send only the output `.tar` to the
+coordinator.
+
+Work happens in a directory next to the output (`round_0004.work/`, or
+`finalize.work/` and `export.work/` inside `--out-dir`). If a run stops,
+rerunning the same command skips the circuits already done. Outputs are only
+moved into place once every circuit succeeded, and the directory is then
+removed.
 
 ## Force overwrite
 

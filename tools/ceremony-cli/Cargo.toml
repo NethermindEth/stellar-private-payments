@@ -27,9 +27,11 @@ clap.workspace = true
 getrandom.workspace = true
 hex.workspace = true
 num-traits = "0.2"
+serde.workspace = true
 serde_json = { workspace = true, features = ["std"] }
 sha2.workspace = true
 shlex = "2.0.1"
+tar.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
