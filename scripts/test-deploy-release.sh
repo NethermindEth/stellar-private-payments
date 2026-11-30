@@ -16,7 +16,8 @@ trap 'rm -rf "$fixture"' EXIT
 co="$fixture/co"
 keys="$co/deployments/testnet/circuit_keys"
 mkdir -p "$co/deployments/scripts" "$keys"
-cp "$ROOT/deployments/scripts/deploy.sh" "$co/deployments/scripts/"
+cp "$ROOT"/deployments/scripts/{deploy,circuit-levels}.sh "$co/deployments/scripts/"
+source "$ROOT/deployments/scripts/circuit-levels.sh"
 cp "$ROOT"/deployments/testnet/circuit_keys/*_vk.json "$keys/"
 
 # gh records its arguments, which expect clears before each case, and answers as for a release
@@ -67,8 +68,9 @@ expect() {
   local status=0 code="$1" message="$2"
   shift 2
   rm -f "$fixture/gh-args"
-  bash "$co/deployments/scripts/deploy.sh" "$NET" --deployer "$DEPLOYER" --asp-levels 10 \
-    --pool-levels 20 --fee 1000000 --min-deposit 10000000 --max-deposit 1000000000 \
+  bash "$co/deployments/scripts/deploy.sh" "$NET" --deployer "$DEPLOYER" \
+    --asp-levels "$CIRCUIT_ASP_LEVELS" --pool-levels "$CIRCUIT_POOL_LEVELS" --fee 1000000 \
+    --min-deposit 10000000 --max-deposit 1000000000 \
     --kdf-domain Nethermind \
     --pool "blocklist:native:$(stellar contract id asset --asset native --network "$NET")" \
     "$@" >/dev/null 2>"$fixture/err" || status=$?

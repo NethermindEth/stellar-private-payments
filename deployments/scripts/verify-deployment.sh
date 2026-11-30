@@ -111,6 +111,7 @@ USAGE
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+source "$SCRIPT_DIR/circuit-levels.sh"
 
 NETWORK="${1:-}"
 shift || true
@@ -309,9 +310,8 @@ for pool in $POOLS; do
     '.verifiers[$key] // "a verifiers entry for key name \(if $key == "" then
       "none (the empty key)" else $key end)"' "$MANIFEST")" \
     "${verifier:-none}"
-  # deploy.sh's levels rule, from the circuits its comment names.
   levels="$(stored "$instance" Levels)"
-  check "$pool" Levels 20 "${levels:-none}"
+  check "$pool" Levels "$CIRCUIT_POOL_LEVELS" "${levels:-none}"
   # deploy.sh's token rule, checked against the token the pool stores.
   asset="$(jq -r --arg pool "$pool" 'first(.pools[] | select(.poolContractId == $pool)).asset
     | if .kind == "classic" then "\(.code):\(.issuer)" else .kind end' "$MANIFEST")"
@@ -371,7 +371,7 @@ step "checking the levels of every allowlist the manifest names"
 for tree in $ALLOWLISTS; do
   instance="$(read_entry "$tree" AAAAFA==)" && levels="$(stored "$instance" Levels)" \
     || levels=unreadable
-  check "$tree" Levels 10 "${levels:-none}"
+  check "$tree" Levels "$CIRCUIT_ASP_LEVELS" "${levels:-none}"
 done
 
 MAINNET_PASSPHRASE="Public Global Stellar Network ; September 2015"

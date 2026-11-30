@@ -10,6 +10,7 @@ step() { echo "==> $*" >&2; }
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 LOCAL_DIR="$REPO_ROOT/deployments/local"
+source "$SCRIPT_DIR/circuit-levels.sh"
 
 # Isolate the deployer's keys from the developer's real Stellar CLI keystore.
 export XDG_CONFIG_HOME="$LOCAL_DIR/.config"
@@ -37,8 +38,8 @@ stellar contract asset deploy --asset native --source-account "$deployer_alias" 
 bash "$REPO_ROOT/deployments/scripts/deploy.sh" local \
   --deployer "$deployer_alias" \
   --policy-flags blocklist \
-  --asp-levels 10 \
-  --pool-levels 20 \
+  --asp-levels "$CIRCUIT_ASP_LEVELS" \
+  --pool-levels "$CIRCUIT_POOL_LEVELS" \
   --fee 1000 \
   --min-deposit 10000 \
   --max-deposit 1000000000 \

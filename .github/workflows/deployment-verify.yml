@@ -11,12 +11,14 @@ on:
     paths:
       - "deployments/*/deployments.json"
       - "deployments/scripts/verify-deployment.sh"
+      - "deployments/scripts/circuit-levels.sh"
       - ".github/workflows/deployment-verify.yml"
   push:
     branches: ["main"]
     paths:
       - "deployments/*/deployments.json"
       - "deployments/scripts/verify-deployment.sh"
+      - "deployments/scripts/circuit-levels.sh"
       - ".github/workflows/deployment-verify.yml"
 
 permissions:

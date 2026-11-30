@@ -155,6 +155,7 @@ USAGE
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+source "$SCRIPT_DIR/circuit-levels.sh"
 WASM_DIR="$ROOT_DIR/target/stellar"
 
 NETWORK="${1:-}"
@@ -566,12 +567,10 @@ need jq
 need bc
 
 [[ -n "$DEPLOYER" ]] || die "--deployer is required"
-# circuits/src/policy_tx_2_2*.circom prove against a 20-level commitment tree, the _A and _AB ones
-# also against a 10-level allowlist, and selectiveDisclosure_*.circom against the 20-level tree.
-[[ "$ASP_LEVELS" == 10 ]] \
-  || die "--asp-levels must be 10: the circuits prove against a 10-level allowlist only"
-[[ "$POOL_LEVELS" == 20 ]] \
-  || die "--pool-levels must be 20: the circuits prove against a 20-level commitment tree only"
+[[ "$ASP_LEVELS" == "$CIRCUIT_ASP_LEVELS" ]] \
+  || die "--asp-levels must be $CIRCUIT_ASP_LEVELS: the circuits prove against a $CIRCUIT_ASP_LEVELS-level allowlist only"
+[[ "$POOL_LEVELS" == "$CIRCUIT_POOL_LEVELS" ]] \
+  || die "--pool-levels must be $CIRCUIT_POOL_LEVELS: the circuits prove against a $CIRCUIT_POOL_LEVELS-level commitment tree only"
 [[ "$FEE" =~ ^[0-9]+$ ]] || die "--fee must be a whole number in the token's smallest unit"
 [[ "$MIN_DEPOSIT" =~ ^[0-9]+$ ]] || die "--min-deposit must be a whole number in the token's smallest unit"
 [[ "$MAX_DEPOSIT" =~ ^[0-9]+$ ]] || die "--max-deposit must be a whole number in the token's smallest unit"
