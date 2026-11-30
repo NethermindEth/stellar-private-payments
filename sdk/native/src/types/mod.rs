@@ -431,8 +431,7 @@ impl ContractConfig {
         Ok(())
     }
 
-    /// Returns the message the owner signs to derive privacy keys for this
-    /// deployment's KDF domain and network.
+    /// Returns the message the owner signs to derive privacy keys.
     ///
     /// # Errors
     ///

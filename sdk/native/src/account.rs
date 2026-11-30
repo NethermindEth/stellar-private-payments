@@ -39,9 +39,6 @@ pub(crate) async fn native_balance(rpc: &RpcClient, address: &str) -> Result<u12
 /// Stellar account session
 ///
 /// Construct via [`crate::Client::account`].
-///
-/// Every method that reads privacy keys fails if the deployment config has no
-/// `networkPassphrase`; see [`ContractConfig::key_derivation_message`].
 pub struct Account {
     rpc: RpcClient,
     storage: StorageHandle,
@@ -142,10 +139,6 @@ impl Account {
     }
 
     /// Locally derived note and encryption public keys for this account.
-    ///
-    /// # Errors
-    /// Returns [`Error::PrivacyKeysNotFound`] if no keys are stored for this
-    /// deployment's KDF domain and network.
     pub async fn privacy_keys(&self) -> Result<(NotePublicKey, EncryptionPublicKey), Error> {
         let message = self.contract_config.key_derivation_message()?;
         self.storage
@@ -155,16 +148,13 @@ impl Account {
 
     /// Derive this account's privacy keys from the owner's wallet signature
     /// and persist them. Idempotent: returns the existing keys unchanged if
-    /// already derived.
+    /// already derived. Fails if `signer_address` is not `user_address` — see
+    /// [`Error::SignerIsNotNoteOwner`] — and again if the returned signature
+    /// was not made by the owner's key (a signer may claim an address without
+    /// actually holding it).
     ///
     /// Memory protection is best effort only; see
     /// [`crate::zk::encryption::MEMORY_PROTECTION_WARNING`].
-    ///
-    /// # Errors
-    /// Returns [`Error::SignerIsNotNoteOwner`] if `signer_address` is not
-    /// `user_address`, and an error if the returned signature was not made by
-    /// the owner's key (a signer may claim an address without actually
-    /// holding it).
     pub async fn derive_privacy_keys(&self) -> Result<(NotePublicKey, EncryptionPublicKey), Error> {
         let message = self.contract_config.key_derivation_message()?;
         if self
@@ -210,10 +200,6 @@ impl Account {
     }
 
     /// Locally derived ASP membership blinding for this account.
-    ///
-    /// # Errors
-    /// Returns [`Error::PrivacyKeysNotFound`] if no keys are stored for this
-    /// deployment's KDF domain and network.
     pub async fn asp_secret(&self) -> Result<Field, Error> {
         let message = self.contract_config.key_derivation_message()?;
         self.storage
@@ -276,8 +262,7 @@ impl Account {
     /// delegated session stops here rather than at an unfillable auth entry.
     ///
     /// Returns [`Error::KdfDomainMismatch`] if the registry was deployed for
-    /// another key derivation domain than this session's config, and an error
-    /// if the config has no `networkPassphrase`.
+    /// another key derivation domain than this session's config.
     pub async fn register_public_keys(&self) -> Result<TransactionResult, Error> {
         ensure_signer_is_note_owner(&self.user_address, &self.signer_address)?;
 

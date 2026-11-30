@@ -60,9 +60,8 @@ use zeroize::Zeroizing;
 /// it can't be rotated, so the second line warns the user to sign it only in
 /// the app or CLI.
 ///
-/// The network passphrase makes the signature, and so every key, differ per
-/// network. Mainnet and testnet also show their short name before the
-/// passphrase, as in `on Testnet (Test SDF Network ; September 2015)`.
+/// `network_passphrase` gives each network its own keys; mainnet and testnet
+/// also show a short name.
 /// `kdf_domain` is trimmed, so stray whitespace does not derive other keys.
 pub fn key_derivation_message(kdf_domain: &str, network_passphrase: &str) -> String {
     let network = match NETWORK_NAMES
@@ -78,8 +77,7 @@ pub fn key_derivation_message(kdf_domain: &str, network_passphrase: &str) -> Str
     )
 }
 
-/// Short names of known networks in [`key_derivation_message`]. They are part
-/// of the signed text, so renaming one changes every key on that network.
+/// Short names shown in the signed text.
 const NETWORK_NAMES: [(&str, &str); 2] = [
     ("Public Global Stellar Network ; September 2015", "Mainnet"),
     ("Test SDF Network ; September 2015", "Testnet"),

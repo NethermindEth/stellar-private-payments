@@ -48,7 +48,7 @@ export interface PoolConfigInput {
  */
 export interface ContractConfigInput {
   network: string;
-  /** Required for privacy-key operations; keys are derived for this network. */
+  /** Required for privacy-key operations. */
   networkPassphrase?: string;
   rpcUrl?: string;
   kdf_domain: string;

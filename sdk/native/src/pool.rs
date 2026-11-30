@@ -45,10 +45,6 @@ const DISCLOSE_MAX_RETRIES: u32 = 50;
 /// Main entry point for a single privacy pool.
 ///
 /// Construct via [`crate::Account::pool`].
-///
-/// Every method that reads privacy keys fails if the deployment config has no
-/// `networkPassphrase`; see
-/// [`crate::types::ContractConfig::key_derivation_message`].
 pub struct PrivatePool {
     rpc: RpcClient,
     config: PrivatePoolConfig,

@@ -216,7 +216,7 @@ CREATE TABLE nullifier_scan_state (
 );
 
 -- Terms & Conditions (disclaimer) acceptances per address and disclaimer hash. Acceptance
--- belongs to the address, not to a key derivation domain.
+-- belongs to the address, not to an accounts row.
 --
 -- When the disclaimer text changes, it yields a new hash and each address must accept again.
 CREATE TABLE disclaimer_acceptances (
