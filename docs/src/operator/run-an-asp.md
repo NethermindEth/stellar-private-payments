@@ -31,7 +31,7 @@ sequenceDiagram
     participant ASP as ASP (admin page)
     participant Allowlist
     User->>ASP: Note public key and ASP secret
-    Note over ASP: Checks the user out of band
+    Note over ASP: Checks the user and confirms<br/>they hold the note private key
     ASP->>ASP: Derives the leaf from both values
     ASP->>Allowlist: insert_leaf(leaf), signed by the admin
     Allowlist-->>User: LeafAdded event
@@ -40,8 +40,15 @@ sequenceDiagram
 
 1. The user sends their note public key and ASP secret. The app shows both under Settings, and
    the CLI prints them with `spp keys` and `spp asp-secret`.
-2. Check the user through your own process. The contracts take any key you insert, and the ASP
-   secret lets you link the user's leaf to them, so treat it as personal data.
+2. Check the user through your own process, and confirm that they hold the note private key for
+   the note public key they send. The allowlist takes any leaf you insert, so a user you approved
+   could send someone else's note public key, and you would add a person you never checked. How
+   you confirm it is up to you, but don't ask users to sign a message with their wallet outside
+   the app or the CLI. Both derive a user's keys from their wallet's signature of a fixed message,
+   and whoever gets that signature can read and spend their notes. Users who sign messages for
+   you are easier to trick into signing that message.
+
+   The ASP secret lets you link the user's leaf to them, so treat it as personal data.
 3. On the admin page's Allowlist tab, enter both values and press Add to Allowlist. The page
    derives the leaf and builds the admin call. With the CLI, derive the leaf, then add it:
 
