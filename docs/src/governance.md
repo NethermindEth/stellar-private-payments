@@ -385,7 +385,16 @@ Once the transfer completes, update `admin` in the manifest and sign pause files
 A pool reads one allowlist and one blocklist. `update_asp_membership` and
 `update_asp_non_membership` switch it to another tree at once, which is called a re-point. The
 pool refuses a tree whose code differs from the code fixed at its construction with
-`TreeCodeMismatch` (#21), so a new tree comes from the same release as the pools.
+`TreeCodeMismatch` (#21), so a new tree comes from the same release as the pools. The pool
+checks the code again before every tree call, in `transact` and in its two root getters.
+
+That check does not make a tree deployed as an executable reference safe, and the pool cannot tell
+one from a tree deployed from the Wasm itself. Such a tree passes a re-point. While its owner
+points it at other code, every `transact` that reads it fails with `TreeCodeMismatch`, withdrawals
+included, until the owner points it back or the admin re-points the pool. The owner can also
+switch the code, rewrite the tree's stored roots, and switch back in one transaction, and the
+check then passes on the forged roots. Re-point a pool that reads such a tree to one deployed from
+the tree code. Pools deployed before this check make it only at construction and at a re-point.
 
 A re-point has two uses: leaving a tree another party runs, and removing an allowlist member, since
 an allowlist has no delete. To remove a member, ask them to withdraw first. Once the pool reads an

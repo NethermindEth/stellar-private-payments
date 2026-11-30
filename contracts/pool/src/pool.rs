@@ -487,8 +487,10 @@ impl PoolContract {
     /// a deposit over the cap or below the pool minimum after the fee, or an
     /// out-of-range or mismatched amount, [`Error::InvalidProof`] for an
     /// empty or refused proof, an ASP root the trees reject, or a failed tree
-    /// call, and [`Error::InvalidPayee`] for a withdrawal paid to the pool or
-    /// its token contract. Every other error names the failed check or marks
+    /// call, [`Error::TreeCodeMismatch`] for a tree the policy reads that no
+    /// longer runs the Wasm fixed at construction, and
+    /// [`Error::InvalidPayee`] for a withdrawal paid to the pool or its token
+    /// contract. Every other error names the failed check or marks
     /// missing or corrupt state.
     ///
     /// # Panics
@@ -600,7 +602,9 @@ impl PoolContract {
             None
         };
 
-        // 6. ASP root validation
+        // 6. ASP root validation. The owner of an executable reference can
+        // change a tree's code after the pool accepted the tree, so the pool
+        // checks the code before each tree call, here and in the root getters.
         let policy_flags = Self::load_policy_flags(env)?;
         if policy::requires_non_membership_proofs(policy_flags) {
             let non_member_root = Self::get_asp_non_membership_root(env)?;
@@ -610,6 +614,10 @@ impl PoolContract {
         }
         if policy::requires_membership_proofs(policy_flags) {
             let asp_address = Self::get_asp_membership(env)?;
+            let (wasm_hash, _) = Self::get_asp_wasm_hashes(env)?;
+            if !runs_wasm(&asp_address, &wasm_hash) {
+                return Err(Error::TreeCodeMismatch);
+            }
             let client = ASPMembershipClient::new(env, &asp_address);
             // `try_` here and in the root getters: tree error codes overlap the
             // pool's, so a trapped tree error would read as a pool error.
@@ -1058,10 +1066,15 @@ impl PoolContract {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidProof`] if the tree call fails, and
-    /// [`Error::NotInitialized`] if no tree is stored.
+    /// Returns [`Error::TreeCodeMismatch`] if the tree does not run the Wasm
+    /// fixed at construction, [`Error::InvalidProof`] if the tree call fails,
+    /// and [`Error::NotInitialized`] if the tree or the hash is not stored.
     pub fn get_asp_membership_root(env: &Env) -> Result<U256, Error> {
         let asp_address = Self::get_asp_membership(env)?;
+        let (wasm_hash, _) = Self::get_asp_wasm_hashes(env)?;
+        if !runs_wasm(&asp_address, &wasm_hash) {
+            return Err(Error::TreeCodeMismatch);
+        }
         let client = ASPMembershipClient::new(env, &asp_address);
         match client.try_get_root() {
             Ok(Ok(root)) => Ok(root),
@@ -1073,10 +1086,15 @@ impl PoolContract {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidProof`] if the tree call fails, and
-    /// [`Error::NotInitialized`] if no tree is stored.
+    /// Returns [`Error::TreeCodeMismatch`] if the tree does not run the Wasm
+    /// fixed at construction, [`Error::InvalidProof`] if the tree call fails,
+    /// and [`Error::NotInitialized`] if the tree or the hash is not stored.
     pub fn get_asp_non_membership_root(env: &Env) -> Result<U256, Error> {
         let asp_address = Self::get_asp_non_membership(env)?;
+        let (_, wasm_hash) = Self::get_asp_wasm_hashes(env)?;
+        if !runs_wasm(&asp_address, &wasm_hash) {
+            return Err(Error::TreeCodeMismatch);
+        }
         let client = ASPNonMembershipClient::new(env, &asp_address);
         match client.try_get_root() {
             Ok(Ok(root)) => Ok(root),

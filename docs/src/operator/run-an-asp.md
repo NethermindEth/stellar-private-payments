@@ -103,7 +103,9 @@ new Wasm hash, because each Wasm records the hash of the source it was built fro
 tree from the code already on chain with `--wasm-hash`, never from a fresh build. Don't deploy it
 as an executable reference either: its owner could point it at other code later, so the admin app,
 `spp pool-admin repoint` and `verify-deployment.sh` reject it, and clients refuse to prove
-against it. To run a tree for another operator's pool:
+against it. A pool stops calling such a tree while its code differs, which doesn't make the tree
+safe: see [Re-point a pool](../governance.md#re-point-a-pool). To run a tree for another
+operator's pool:
 
 1. For an allowlist, record the output of `stellar ledger latest --network testnet` as the tree's
    deployment ledger. Read the tree code the pool accepts and deploy your tree from it:

@@ -10,7 +10,11 @@ use soroban_sdk::{
 
 /// Reports whether `contract` runs the Wasm whose hash is `wasm_hash`.
 ///
-/// Trees cannot be upgraded, so a tree that passes keeps running that code.
+/// This holds only at the time of the call. An executable reference resolves
+/// to the Wasm it points at now, so a contract deployed as one passes until
+/// its owner points it at other code, and passes again once the owner points
+/// it back. A tree must therefore never be an executable reference, which a
+/// contract cannot tell from the Wasm itself.
 pub fn runs_wasm(contract: &Address, wasm_hash: &BytesN<32>) -> bool {
     matches!(contract.executable(), Some(Executable::Wasm(hash)) if &hash == wasm_hash)
 }

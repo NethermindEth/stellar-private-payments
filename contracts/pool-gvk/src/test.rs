@@ -28,9 +28,9 @@ use pool_core::{
     totals::{self, TotalsDataKey},
 };
 use soroban_sdk::{
-    Address, Bytes, BytesN, ConstructorArgs, ContractExecutable, Env, Executable, I256, IntoVal,
-    InvokeError, String, Symbol, U256, Val, Vec, contract, contracterror, contractimpl,
-    contracttype,
+    Address, Bytes, BytesN, ConstructorArgs, ContractExecutable, ContractExecutableRef, Env,
+    Executable, I256, IntoVal, InvokeError, String, Symbol, U256, Val, Vec, contract,
+    contracterror, contractimpl, contracttype,
     crypto::bn254::{Bn254G1Affine as G1Affine, Bn254G2Affine as G2Affine},
     testutils::{
         Address as _, Deployer as _, Events, MockAuth, MockAuthInvoke, storage::Persistent as _,
@@ -1972,6 +1972,288 @@ fn transact_rejects_a_blocklist_root_one_insert_old() {
         .try_transact(&proof, &ext, &Address::generate(&env))
         .expect_err("a stale blocklist root must be refused");
     assert_eq!(err, Ok(Error::InvalidProof));
+}
+
+const REFERENCE_TAG: &str = "tree";
+
+/// Owns the executable reference a tree from `deploy_by_reference` runs.
+#[contract]
+struct ReferenceOwner;
+
+#[contractimpl]
+impl ReferenceOwner {
+    pub fn point(env: Env, wasm_hash: BytesN<32>) {
+        env.executable_refs()
+            .set(&String::from_str(&env, REFERENCE_TAG), &wasm_hash);
+    }
+
+    /// Points the reference at `tampering`, has `tree` store `root` under
+    /// that code, and points the reference back at `genuine`, in one
+    /// invocation.
+    pub fn swap_and_restore(
+        env: Env,
+        tree: Address,
+        tampering: BytesN<32>,
+        genuine: BytesN<32>,
+        root: U256,
+    ) {
+        let tag = String::from_str(&env, REFERENCE_TAG);
+        env.executable_refs().set(&tag, &tampering);
+        env.invoke_contract::<()>(
+            &tree,
+            &Symbol::new(&env, "set_root"),
+            soroban_sdk::vec![&env, root.into_val(&env)],
+        );
+        env.executable_refs().set(&tag, &genuine);
+    }
+}
+
+/// The key `asp-non-membership` stores its root under, in instance storage.
+#[contracttype]
+enum BlocklistKey {
+    Root,
+}
+
+/// Code a reference's owner swaps in to rewrite a blocklist's stored root.
+#[contract]
+struct TamperingTree;
+
+#[contractimpl]
+impl TamperingTree {
+    pub fn set_root(env: Env, root: U256) {
+        env.storage().instance().set(&BlocklistKey::Root, &root);
+    }
+}
+
+/// Deploys a contract running `contract`'s code through an executable
+/// reference, and returns it with the reference's owner. Mock auths first: the
+/// deployer authorizes the deploy.
+fn deploy_by_reference(
+    env: &Env,
+    contract: &Address,
+    args: impl ConstructorArgs,
+) -> (Address, Address) {
+    let owner = env.register(ReferenceOwner, ());
+    ReferenceOwnerClient::new(env, &owner).point(&wasm_hash(contract));
+    let deployed = env
+        .deployer()
+        .with_address(Address::generate(env), [0u8; 32])
+        .deploy_contract(
+            ContractExecutable::ExternalRef(ContractExecutableRef {
+                owner: owner.clone(),
+                tag: String::from_str(env, REFERENCE_TAG),
+            }),
+            args,
+        );
+    (deployed, owner)
+}
+
+/// Builds a proof that passes the ASP checks of a pool reading empty trees.
+/// Its output commitment is checked after them, so `NonCanonicalPublicInput`
+/// means the trees passed.
+fn mk_proof_stopping_after_the_asp_checks(
+    env: &Env,
+    setup: &TestSetup,
+    pool: &PoolGvkContractClient,
+    nullifier: u32,
+) -> (Proof, ExtData) {
+    let (member_root, non_member_root) = asp_roots(setup);
+    let (mut proof, ext) = mk_transact_proof(
+        env,
+        pool,
+        &setup.token,
+        member_root,
+        non_member_root,
+        nullifier,
+        VIEW_ONLY,
+    );
+    proof.output_commitment0 = bn256_modulus(env);
+    (proof, ext)
+}
+
+/// The pool accepts an allowlist deployed as an executable reference while the
+/// reference points at the tree code. Once the owner points the reference at
+/// other code the pool stops calling the tree, and the admin can still replace
+/// it.
+#[test]
+fn the_pool_refuses_an_allowlist_whose_code_changed() {
+    let env = test_env();
+    let setup = setup_test_contracts(&env);
+    let pool_id = register_pool_gvk(
+        &env,
+        &setup,
+        U256::from_u32(&env, 1000),
+        3,
+        policy::ALLOWLIST_BIT,
+        base8_key(&env),
+        VIEW_ONLY,
+    );
+    let pool = PoolGvkContractClient::new(&env, &pool_id);
+    env.mock_all_auths();
+    let (allowlist, owner) = deploy_by_reference(
+        &env,
+        &setup.asp_membership_address,
+        (setup.admin.clone(), ASP_MEMBERSHIP_LEVELS),
+    );
+    pool.update_asp_membership(&allowlist);
+    let (proof, ext) = mk_proof_stopping_after_the_asp_checks(&env, &setup, &pool, 0xBB);
+    let sender = Address::generate(&env);
+    assert_eq!(
+        pool.try_transact(&proof, &ext, &sender),
+        Err(Ok(Error::NonCanonicalPublicInput))
+    );
+
+    ReferenceOwnerClient::new(&env, &owner).point(&wasm_hash(&setup.verifier));
+
+    assert_eq!(
+        pool.try_transact(&proof, &ext, &sender),
+        Err(Ok(Error::TreeCodeMismatch))
+    );
+    assert_eq!(
+        pool.try_get_asp_membership_root(),
+        Err(Ok(Error::TreeCodeMismatch))
+    );
+
+    pool.update_asp_membership(&setup.asp_membership_address);
+
+    assert_eq!(
+        pool.try_transact(&proof, &ext, &sender),
+        Err(Ok(Error::NonCanonicalPublicInput))
+    );
+}
+
+/// As for the allowlist: the blocklist's reference owner changes its code
+/// after the pool accepted it.
+#[test]
+fn the_pool_refuses_a_blocklist_whose_code_changed() {
+    let env = test_env();
+    let setup = setup_test_contracts(&env);
+    let pool_id = register_pool_gvk(
+        &env,
+        &setup,
+        U256::from_u32(&env, 1000),
+        3,
+        policy::BLOCKLIST_BIT,
+        base8_key(&env),
+        VIEW_ONLY,
+    );
+    let pool = PoolGvkContractClient::new(&env, &pool_id);
+    env.mock_all_auths();
+    let (blocklist, owner) = deploy_by_reference(
+        &env,
+        &setup.asp_non_membership_address,
+        (setup.admin.clone(),),
+    );
+    pool.update_asp_non_membership(&blocklist);
+    let (proof, ext) = mk_proof_stopping_after_the_asp_checks(&env, &setup, &pool, 0xBC);
+    let sender = Address::generate(&env);
+    assert_eq!(
+        pool.try_transact(&proof, &ext, &sender),
+        Err(Ok(Error::NonCanonicalPublicInput))
+    );
+
+    ReferenceOwnerClient::new(&env, &owner).point(&wasm_hash(&setup.verifier));
+
+    assert_eq!(
+        pool.try_transact(&proof, &ext, &sender),
+        Err(Ok(Error::TreeCodeMismatch))
+    );
+    assert_eq!(
+        pool.try_get_asp_non_membership_root(),
+        Err(Ok(Error::TreeCodeMismatch))
+    );
+
+    pool.update_asp_non_membership(&setup.asp_non_membership_address);
+
+    assert_eq!(
+        pool.try_transact(&proof, &ext, &sender),
+        Err(Ok(Error::NonCanonicalPublicInput))
+    );
+}
+
+/// An allowlist-only pool never calls its blocklist, so the blocklist's code
+/// doesn't stop a call.
+#[test]
+fn transact_ignores_the_code_of_a_tree_the_policy_skips() {
+    let env = test_env();
+    let setup = setup_test_contracts(&env);
+    let pool_id = register_pool_gvk(
+        &env,
+        &setup,
+        U256::from_u32(&env, 1000),
+        3,
+        policy::ALLOWLIST_BIT,
+        base8_key(&env),
+        VIEW_ONLY,
+    );
+    let pool = PoolGvkContractClient::new(&env, &pool_id);
+    env.mock_all_auths();
+    let (blocklist, owner) = deploy_by_reference(
+        &env,
+        &setup.asp_non_membership_address,
+        (setup.admin.clone(),),
+    );
+    pool.update_asp_non_membership(&blocklist);
+    ReferenceOwnerClient::new(&env, &owner).point(&wasm_hash(&setup.verifier));
+    let (proof, ext) = mk_proof_stopping_after_the_asp_checks(&env, &setup, &pool, 0xBD);
+
+    assert_eq!(
+        pool.try_transact(&proof, &ext, &Address::generate(&env)),
+        Err(Ok(Error::NonCanonicalPublicInput))
+    );
+}
+
+/// The code check cannot see this, which is why a tree must never be an
+/// executable reference: in one invocation the owner swaps the reference,
+/// rewrites the blocklist's stored root under the swapped code, and restores
+/// the reference. The pool then reads the forged root from the tree code.
+#[test]
+fn a_swap_and_restore_forges_a_root_the_pool_accepts() {
+    let env = test_env();
+    let setup = setup_test_contracts(&env);
+    let pool_id = register_pool_gvk(
+        &env,
+        &setup,
+        U256::from_u32(&env, 1000),
+        3,
+        policy::BLOCKLIST_BIT,
+        base8_key(&env),
+        VIEW_ONLY,
+    );
+    let pool = PoolGvkContractClient::new(&env, &pool_id);
+    env.mock_all_auths();
+    let (blocklist, owner) = deploy_by_reference(
+        &env,
+        &setup.asp_non_membership_address,
+        (setup.admin.clone(),),
+    );
+    pool.update_asp_non_membership(&blocklist);
+    let forged = U256::from_u32(&env, 0xF0);
+    let tampering = wasm_hash(&env.register(TamperingTree, ()));
+
+    ReferenceOwnerClient::new(&env, &owner).swap_and_restore(
+        &blocklist,
+        &tampering,
+        &wasm_hash(&setup.asp_non_membership_address),
+        &forged,
+    );
+
+    assert_eq!(pool.get_asp_non_membership_root(), forged);
+    let (member_root, _) = asp_roots(&setup);
+    let (mut proof, ext) = mk_transact_proof(
+        &env,
+        &pool,
+        &setup.token,
+        member_root,
+        forged,
+        0xBE,
+        VIEW_ONLY,
+    );
+    proof.output_commitment0 = bn256_modulus(&env);
+    assert_eq!(
+        pool.try_transact(&proof, &ext, &Address::generate(&env)),
+        Err(Ok(Error::NonCanonicalPublicInput))
+    );
 }
 
 #[test]

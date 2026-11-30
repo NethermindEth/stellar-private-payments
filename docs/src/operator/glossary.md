@@ -47,6 +47,6 @@ differs.
 | Root | The hash at the top of a tree. It changes with every insert, and a proof names the roots it was built against. |
 | Smallest deposit | The least a deposit can leave in notes after the pool fee (`MinimumDepositAmount`), set at deployment. |
 | Tree | An allowlist or a blocklist. The pool's own tree of commitments is the commitment tree. |
-| Tree code | The Wasm hash a tree runs. A pool accepts only trees whose code matches the hashes fixed at its construction. |
+| Tree code | The Wasm hash a tree runs. A pool accepts only trees whose code matches the hashes fixed at its construction, and checks this before every tree call. A tree must be deployed from that Wasm, never as an executable reference. |
 | Trusted setup ceremony | The process that generates circuit keys. Whoever learns its secret randomness can forge proofs. Several people contribute in turn, and the keys are safe if at least one of them discards their share. |
 | Verifier | The contract that checks a proof against the verifying key built into it. |
