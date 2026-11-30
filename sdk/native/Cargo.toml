@@ -61,7 +61,7 @@ rusqlite = { workspace = true }
 # Not referenced directly: turns on the hybrid post-quantum TLS key exchange (X25519MLKEM768) as the
 # preferred group of reqwest's rustls backend, which `reqwest` leaves off.
 rustls = { version = "0.23", default-features = false, features = ["prefer-post-quantum"] }
-tar = "0.4"
+tar = {workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 tracing-subscriber = { workspace = true }
 

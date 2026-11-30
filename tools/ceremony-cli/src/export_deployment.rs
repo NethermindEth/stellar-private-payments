@@ -5,62 +5,177 @@
 
 use crate::{
     CommandRunner, ExportDeploymentArgs, assert_dir_exists, assert_output_allowed,
-    assert_readable_file, verify_zkey, zkey::read_zkey,
+    assert_readable_file, bundle, bundle::WorkDir, circuit_stem, final_zkey_name,
+    reject_basename_in_batch, verify_zkey, write_then_rename, zkey::read_zkey,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use ark_bn254::Bn254;
 use ark_groth16::ProvingKey;
 use ark_serialize::CanonicalDeserialize;
-use std::{fs, io::BufReader, path::Path};
+use std::{
+    fs,
+    io::BufReader,
+    path::{Path, PathBuf},
+};
 
 pub(crate) fn export_deployment(
     args: ExportDeploymentArgs,
     runner: &dyn CommandRunner,
 ) -> Result<()> {
+    if args.zkey.is_dir() {
+        return export_batch(args, runner);
+    }
+
     assert_readable_file(&args.zkey, "zkey")?;
     assert_dir_exists(&args.out_dir)?;
     let circuit = args.setup.resolve()?;
 
-    let pk_path = args
-        .out_dir
-        .join(format!("{}_proving_key.bin", args.basename));
-    let vk_json_path = args.out_dir.join(format!("{}_vk.json", args.basename));
-    let vk_soroban_path = args
-        .out_dir
-        .join(format!("{}_vk_soroban.bin", args.basename));
-    let vk_const_path = args.out_dir.join(format!("{}_vk_const.rs", args.basename));
-
-    for path in [&pk_path, &vk_json_path, &vk_soroban_path, &vk_const_path] {
-        assert_output_allowed(path, args.force)?;
-    }
-
-    // Parsing is cheap and writes nothing, so malformed keys fail before the
-    // much slower `zkey verify`.
-    let pk = proving_key_from_zkey(&args.zkey)?;
-    verify_zkey(runner, &circuit, &args.setup.ptau, &args.zkey)?;
-
-    circuit_keys::write_proving_key_bin(&pk, &pk_path)?;
-    circuit_keys::write_vk_snarkjs_json(&pk.vk, &vk_json_path)?;
-    circuit_keys::write_vk_soroban_bin(&pk.vk, &vk_soroban_path)?;
-    circuit_keys::write_vk_rust_const(&pk.vk, &vk_const_path)?;
-
-    // Unchecked deserialization is enough here: the points were already
-    // validated when parsing the zkey.
-    let written = fs::File::open(&pk_path)
-        .with_context(|| format!("failed to open {}", pk_path.display()))?;
-    let written_pk = ProvingKey::<Bn254>::deserialize_compressed_unchecked(BufReader::new(written))
-        .map_err(|e| anyhow!("failed to read back {}: {e}", pk_path.display()))?;
-    if written_pk != pk {
-        bail!("validation failed: written proving key differs from the zkey");
-    }
-
-    println!("Generated:");
-    println!("  {}", pk_path.display());
-    println!("  {}", vk_json_path.display());
-    println!("  {}", vk_soroban_path.display());
-    println!("  {}", vk_const_path.display());
+    let basename = match &args.basename {
+        Some(basename) => basename.as_str(),
+        None => circuit_stem(&circuit)?,
+    };
+    let outputs = Outputs::new(&args.out_dir, basename);
+    outputs.check_allowed(args.force)?;
+    export_one(runner, &args.zkey, &circuit, &args.setup.ptau, &outputs)?;
+    outputs.print();
 
     Ok(())
+}
+
+/// Exports a batch `finalize` output, whose zkeys must match its manifest.
+/// Keys are moved into `--out-dir` only once every circuit was exported.
+fn export_batch(args: ExportDeploymentArgs, runner: &dyn CommandRunner) -> Result<()> {
+    reject_basename_in_batch(args.basename.as_ref())?;
+    assert_dir_exists(&args.out_dir)?;
+    let (lock, circuits) = args.setup.resolve_batch()?;
+    let ptau = &args.setup.ptau;
+
+    let final_dir = &args.zkey;
+    let input = bundle::load_manifest(&final_dir.join(bundle::MANIFEST_NAME))?;
+    if input.manifest.beacon.is_none() {
+        bail!(
+            "{} is not the output of a finalize: its manifest has no beacon",
+            final_dir.display()
+        );
+    }
+    bundle::check_manifest(&input.manifest, &lock, |stem| {
+        final_dir.join(final_zkey_name(stem))
+    })?;
+
+    let outputs: Vec<Outputs> = circuits
+        .iter()
+        .map(|c| Outputs::new(&args.out_dir, &c.stem))
+        .collect();
+    for output in &outputs {
+        output.check_allowed(args.force)?;
+    }
+
+    let work = WorkDir::open(
+        args.out_dir.join("export.work"),
+        &format!("export {}", input.manifest_hash),
+        ptau,
+        &lock,
+    )?;
+    let staged: Vec<Outputs> = circuits
+        .iter()
+        .map(|c| Outputs::new(&work.output, &c.stem))
+        .collect();
+    for (c, staged) in circuits.iter().zip(&staged) {
+        if staged.proving_key.exists() {
+            println!("[info] {}: done in a previous run, skipping", c.stem);
+            continue;
+        }
+        println!("[info] {}", c.stem);
+        let zkey = final_dir.join(final_zkey_name(&c.stem));
+        export_one(runner, &zkey, &c.r1cs, ptau, staged)?;
+    }
+    for (staged, output) in staged.iter().zip(&outputs) {
+        for (from, to) in staged.paths().into_iter().zip(output.paths()) {
+            fs::rename(from, to).with_context(|| format!("failed to move {}", to.display()))?;
+        }
+    }
+    work.remove()?;
+
+    for output in &outputs {
+        output.print();
+    }
+
+    Ok(())
+}
+
+struct Outputs {
+    proving_key: PathBuf,
+    vk_json: PathBuf,
+    vk_soroban: PathBuf,
+    vk_const: PathBuf,
+}
+
+impl Outputs {
+    fn new(out_dir: &Path, basename: &str) -> Self {
+        Self {
+            proving_key: out_dir.join(format!("{basename}_proving_key.bin")),
+            vk_json: out_dir.join(format!("{basename}_vk.json")),
+            vk_soroban: out_dir.join(format!("{basename}_vk_soroban.bin")),
+            vk_const: out_dir.join(format!("{basename}_vk_const.rs")),
+        }
+    }
+
+    fn paths(&self) -> [&PathBuf; 4] {
+        [
+            &self.proving_key,
+            &self.vk_json,
+            &self.vk_soroban,
+            &self.vk_const,
+        ]
+    }
+
+    fn check_allowed(&self, force: bool) -> Result<()> {
+        self.paths()
+            .into_iter()
+            .try_for_each(|path| assert_output_allowed(path, force))
+    }
+
+    fn print(&self) {
+        println!("Generated:");
+        for path in self.paths() {
+            println!("  {}", path.display());
+        }
+    }
+}
+
+fn export_one(
+    runner: &dyn CommandRunner,
+    zkey: &Path,
+    circuit: &Path,
+    ptau: &Path,
+    outputs: &Outputs,
+) -> Result<()> {
+    // Parsing is cheap and writes nothing, so malformed keys fail before the
+    // much slower `zkey verify`.
+    let pk = proving_key_from_zkey(zkey)?;
+    verify_zkey(runner, circuit, ptau, zkey)?;
+
+    circuit_keys::write_vk_snarkjs_json(&pk.vk, &outputs.vk_json)?;
+    circuit_keys::write_vk_soroban_bin(&pk.vk, &outputs.vk_soroban)?;
+    circuit_keys::write_vk_rust_const(&pk.vk, &outputs.vk_const)?;
+
+    // The proving key only appears once read back, so batch export treats it
+    // as the marker of a complete circuit.
+    let pk_path = &outputs.proving_key;
+    write_then_rename(&pk_path.with_extension("partial.bin"), pk_path, |tmp| {
+        circuit_keys::write_proving_key_bin(&pk, tmp)?;
+        // Unchecked deserialization is enough here: the points were already
+        // validated when parsing the zkey.
+        let written =
+            fs::File::open(tmp).with_context(|| format!("failed to open {}", tmp.display()))?;
+        let written_pk =
+            ProvingKey::<Bn254>::deserialize_compressed_unchecked(BufReader::new(written))
+                .map_err(|e| anyhow!("failed to read back {}: {e}", tmp.display()))?;
+        if written_pk != pk {
+            bail!("validation failed: written proving key differs from the zkey");
+        }
+        Ok(())
+    })
 }
 
 fn proving_key_from_zkey(zkey_path: &Path) -> Result<ProvingKey<Bn254>> {
