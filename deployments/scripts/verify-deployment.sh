@@ -53,8 +53,8 @@ Checks:
     verifier that verifiers lists under the pool's key name, such as B or
     AB_gvk_T. The key name comes from the policy flags and GVK mode the pool
     stores, not from the manifest.
-  - Every pool's commitment tree has 20 levels, and every allowlist the
-    manifest names has 10.
+  - Every pool's commitment tree and every allowlist the manifest names have
+    the levels in circuit-levels.sh.
   - Every pool's token is its asset's own Stellar asset contract. A pool whose
     asset is a contract token fails. A classic asset's issuer prints as a notice
     listing each power its flags give it over the pool's balance.

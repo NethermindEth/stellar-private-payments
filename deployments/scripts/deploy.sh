@@ -55,8 +55,10 @@ Options:
                         every pool with gvk-viewonly or gvk-traceable
   --gvk-authority-pubkey-file PATH
                         File containing the same JSON object
-  --asp-levels N        Levels of the allowlist (asp-membership); must be 10 (required)
-  --pool-levels N       Levels of each pool's commitment tree; must be 20 (required)
+  --asp-levels N        Levels of the allowlist (asp-membership); must match the circuits
+                        (required)
+  --pool-levels N       Levels of each pool's commitment tree; must match the circuits
+                        (required)
   --fee N               Fee every transaction pays, in the token's smallest unit, in a
                         pool whose spec sets no fee= (required)
   --min-deposit N       Smallest amount a deposit may leave in notes after the fee,
@@ -567,10 +569,12 @@ need jq
 need bc
 
 [[ -n "$DEPLOYER" ]] || die "--deployer is required"
+LEVELS_CHANGE="Changes are possible but require changing the circuits' component main parameters \
+and circuit-levels.sh, generating new keys, and redeploying the verifiers"
 [[ "$ASP_LEVELS" == "$CIRCUIT_ASP_LEVELS" ]] \
-  || die "--asp-levels must be $CIRCUIT_ASP_LEVELS: the circuits prove against a $CIRCUIT_ASP_LEVELS-level allowlist only"
+  || die "--asp-levels must match the allowlist depth in the circuits, $CIRCUIT_ASP_LEVELS. $LEVELS_CHANGE"
 [[ "$POOL_LEVELS" == "$CIRCUIT_POOL_LEVELS" ]] \
-  || die "--pool-levels must be $CIRCUIT_POOL_LEVELS: the circuits prove against a $CIRCUIT_POOL_LEVELS-level commitment tree only"
+  || die "--pool-levels must match the commitment tree depth in the circuits, $CIRCUIT_POOL_LEVELS. $LEVELS_CHANGE"
 [[ "$FEE" =~ ^[0-9]+$ ]] || die "--fee must be a whole number in the token's smallest unit"
 [[ "$MIN_DEPOSIT" =~ ^[0-9]+$ ]] || die "--min-deposit must be a whole number in the token's smallest unit"
 [[ "$MAX_DEPOSIT" =~ ^[0-9]+$ ]] || die "--max-deposit must be a whole number in the token's smallest unit"

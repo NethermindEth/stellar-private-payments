@@ -39,13 +39,15 @@ If no `--pool` is given, one native XLM pool deploys by default.
 | Option | Meaning |
 |---|---|
 | `--deployer <NAME>` | Stellar identity or secret key used to deploy |
-| `--asp-levels <N>` | Levels of the allowlist (`asp-membership`). Must be 10, the only value the circuits prove against |
-| `--pool-levels <N>` | Levels of each pool's commitment tree. Must be 20, the only value the circuits prove against |
+| `--asp-levels <N>` | Levels of the allowlist (`asp-membership`). Must match the depth specified in the circuits |
+| `--pool-levels <N>` | Levels of each pool's commitment tree. Must match the depth specified in the circuits |
 | `--fee <N>` | Fee every transaction pays, in the token's smallest unit. Applies to each pool whose spec sets no `fee=` |
 | `--min-deposit <N>` | Smallest amount a deposit may leave in notes after the fee, in the token's smallest unit. Applies to each pool whose spec sets no `min=` |
 | `--max-deposit <N>` | Most a single deposit sends, fee included, in the token's smallest unit. Applies to each pool whose spec sets no `max=` |
 | `--kdf-domain <STRING>` | Privacy key derivation domain. Any chosen string. Shows in the message signed by users for key derivation |
 | `--policy-flags <SPEC>` | Default `<policy>` for `--pool` specs that omit one; required unless every spec includes its own |
+
+Changing either level is possible but requires changing the circuits' `component main` parameters and `deployments/scripts/circuit-levels.sh`, generating new keys, and redeploying the verifiers.
 
 ## Other options
 
@@ -178,14 +180,14 @@ deployed pool's `get_fee` returns its fee.
 
 ## Template
 
-Every option in its generic `<placeholder>` form, with the levels at the only values `deploy.sh` accepts:
+Every option in its generic `<placeholder>` form:
 
 ```sh
 deployments/scripts/deploy.sh <network> \
   --deployer <identity> \
   --policy-flags <policy> \
-  --asp-levels 10 \
-  --pool-levels 20 \
+  --asp-levels <n> \
+  --pool-levels <n> \
   --fee <n> \
   --min-deposit <n> \
   --max-deposit <n> \
