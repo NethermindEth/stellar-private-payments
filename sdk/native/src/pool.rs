@@ -130,7 +130,7 @@ impl PrivatePool {
             .notes(
                 &self.config.pool_contract_id,
                 self.config.user_address.as_str(),
-                &self.config.contract_config.kdf_domain,
+                &self.config.contract_config.key_derivation_message()?,
             )
             .await
     }
@@ -310,7 +310,7 @@ impl PrivatePool {
 
             let inputs_req = DisclosureInputsRequest {
                 user_address: self.config.user_address.as_str().to_string(),
-                kdf_domain: self.config.contract_config.kdf_domain.clone(),
+                kdf_domain: self.config.contract_config.key_derivation_message()?,
                 pool_address: self.config.pool_contract_id.clone(),
                 selected_commitments: selected_commitments.clone(),
                 pool_root: Some(pool_root),
@@ -394,7 +394,7 @@ impl PrivatePool {
             .spendable_notes(
                 &self.config.pool_contract_id,
                 self.config.user_address.as_str(),
-                &self.config.contract_config.kdf_domain,
+                &self.config.contract_config.key_derivation_message()?,
             )
             .await
     }
@@ -524,7 +524,7 @@ impl PrivatePool {
         let req = transact_request_from_step(
             &step,
             self.config.user_address.as_str(),
-            &self.config.contract_config.kdf_domain,
+            &self.config.contract_config.key_derivation_message()?,
             &self.config.pool_contract_id,
             &chain,
         );
@@ -543,7 +543,7 @@ impl PrivatePool {
             .spendable_notes(
                 &self.config.pool_contract_id,
                 self.config.user_address.as_str(),
-                &self.config.contract_config.kdf_domain,
+                &self.config.contract_config.key_derivation_message()?,
             )
             .await?;
         transact::check_balance(
@@ -655,7 +655,7 @@ impl PrivatePool {
             .storage
             .privacy_keys(
                 self.config.user_address.as_str(),
-                &self.config.contract_config.kdf_domain,
+                &self.config.contract_config.key_derivation_message()?,
             )
             .await?;
         self.fetcher
@@ -730,7 +730,7 @@ impl PrivatePool {
             .storage
             .privacy_keys(
                 self.config.user_address.as_str(),
-                &self.config.contract_config.kdf_domain,
+                &self.config.contract_config.key_derivation_message()?,
             )
             .await?;
         self.core
