@@ -16,7 +16,7 @@
 //! ```text
 //! Varial Wallet (Ed25519)
 //!        │
-//!        └── signMessage("Privacy Pool Key Derivation [v2] (<domain>) on <network> (<passphrase>)
+//!        └── signMessage("Privacy Pool Key Derivation [v1] (<domain>) on <network> (<passphrase>)
 //!                         WARNING: signing this gives full control of …")
 //!                   │
 //!                   ├── SHA-256("privacy-pool/note-key/v1" || <sig>)
@@ -73,7 +73,7 @@ pub fn key_derivation_message(kdf_domain: &str, network_passphrase: &str) -> Str
         None => network_passphrase.to_owned(),
     };
     format!(
-        "Privacy Pool Key Derivation [v2] ({}) on {network}\n{KEY_DERIVATION_WARNING}",
+        "Privacy Pool Key Derivation [v1] ({}) on {network}\n{KEY_DERIVATION_WARNING}",
         kdf_domain.trim()
     )
 }
@@ -595,7 +595,7 @@ mod owner_signature_tests {
     fn key_derivation_message_is_fixed() {
         assert_eq!(
             message(),
-            "Privacy Pool Key Derivation [v2] (tests) on Testnet (Test SDF Network ; September \
+            "Privacy Pool Key Derivation [v1] (tests) on Testnet (Test SDF Network ; September \
              2015)\nWARNING: signing this gives full control of your private funds. Only sign in \
              the Stellar Private Payments app or CLI."
         );
@@ -615,7 +615,7 @@ mod owner_signature_tests {
         ] {
             assert_eq!(
                 key_derivation_message("tests", passphrase).lines().next(),
-                Some(format!("Privacy Pool Key Derivation [v2] (tests) on {network}").as_str())
+                Some(format!("Privacy Pool Key Derivation [v1] (tests) on {network}").as_str())
             );
         }
     }

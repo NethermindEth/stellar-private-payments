@@ -101,7 +101,7 @@ network's passphrase, and `NETWORK` is `Mainnet` or `Testnet`. On any other netw
 ends with the passphrase alone. Every key in the table comes from that one signature:
 
 ```text
-Privacy Pool Key Derivation [v2] (KDF_DOMAIN) on NETWORK (NETWORK_PASSPHRASE)
+Privacy Pool Key Derivation [v1] (KDF_DOMAIN) on NETWORK (NETWORK_PASSPHRASE)
 WARNING: signing this gives full control of your private funds. Only sign in the Stellar Private Payments app or CLI.
 ```
 
