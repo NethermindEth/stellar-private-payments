@@ -29,13 +29,13 @@ import { refreshTokenDecimals } from './token-metadata.js';
 // Source of truth: sdk/native/src/zk/disclosure/mod.rs (test: vk_hash_matches_committed_keys)
 const CANONICAL_SELECTIVE_DISCLOSURE_VK_HASHES = {
   selectiveDisclosure_1:
-    '0x6fc11e281a749639762df720450be1182051c93d83e6cff36248896508d85ee2',
+    '0x2a42364021aec5cf50ad9e4208ab46e030e291265034858db1b1b5722595a3f6',
   selectiveDisclosure_2:
-    '0x0a4def6573b3982661a2afc082f07cbd88baaa61734c612291434a771879f75e',
+    '0xbbe01e47a2d541a63c27385c1d7fdf190c24b86aa5d66764d6fd9e1b2432cab6',
   selectiveDisclosure_3:
-    '0x15b9f433d8277ed0d26a1fa7ffdb6b2c540c593e1aa30f803b4afaedaeb00ed6',
+    '0x83b8ede8385f79021514606e889da1aab2afcaf8fc347b0981bb9ec0ea790e98',
   selectiveDisclosure_4:
-    '0x67657478aa435c5fb7248a8d447e71f69ff6e065d7dc682a17befc34d5b50ea7',
+    '0x43b20ff4c51c2c6a665b70f1e7daddd1f1a953d3475cd6ff0de3c621c8de2bba',
 };
 
 import { deploymentDefaults } from './network-config.js';

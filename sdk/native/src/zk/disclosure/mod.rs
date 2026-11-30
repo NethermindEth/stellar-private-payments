@@ -295,7 +295,7 @@ pub const SELECTIVE_DISCLOSURE_1: RegisteredCircuit = RegisteredCircuit {
     name: SELECTIVE_DISCLOSURE_1_CIRCUIT,
     levels: SELECTIVE_DISCLOSURE_1_LEVELS,
     n_notes: SELECTIVE_DISCLOSURE_1_N_NOTES,
-    canonical_vk_hash: "0x6fc11e281a749639762df720450be1182051c93d83e6cff36248896508d85ee2",
+    canonical_vk_hash: "0x2a42364021aec5cf50ad9e4208ab46e030e291265034858db1b1b5722595a3f6",
     public_inputs_order: SELECTIVE_DISCLOSURE_1_PUBLIC_INPUTS_ORDER,
     artifacts: CircuitArtifacts {
         graph: "selectiveDisclosure_1.graph.bin",
@@ -310,7 +310,7 @@ pub const SELECTIVE_DISCLOSURE_2: RegisteredCircuit = RegisteredCircuit {
     name: SELECTIVE_DISCLOSURE_2_CIRCUIT,
     levels: SELECTIVE_DISCLOSURE_2_LEVELS,
     n_notes: SELECTIVE_DISCLOSURE_2_N_NOTES,
-    canonical_vk_hash: "0x0a4def6573b3982661a2afc082f07cbd88baaa61734c612291434a771879f75e",
+    canonical_vk_hash: "0xbbe01e47a2d541a63c27385c1d7fdf190c24b86aa5d66764d6fd9e1b2432cab6",
     public_inputs_order: SELECTIVE_DISCLOSURE_1_PUBLIC_INPUTS_ORDER,
     artifacts: CircuitArtifacts {
         graph: "selectiveDisclosure_2.graph.bin",
@@ -325,7 +325,7 @@ pub const SELECTIVE_DISCLOSURE_3: RegisteredCircuit = RegisteredCircuit {
     name: SELECTIVE_DISCLOSURE_3_CIRCUIT,
     levels: SELECTIVE_DISCLOSURE_3_LEVELS,
     n_notes: SELECTIVE_DISCLOSURE_3_N_NOTES,
-    canonical_vk_hash: "0x15b9f433d8277ed0d26a1fa7ffdb6b2c540c593e1aa30f803b4afaedaeb00ed6",
+    canonical_vk_hash: "0x83b8ede8385f79021514606e889da1aab2afcaf8fc347b0981bb9ec0ea790e98",
     public_inputs_order: SELECTIVE_DISCLOSURE_1_PUBLIC_INPUTS_ORDER,
     artifacts: CircuitArtifacts {
         graph: "selectiveDisclosure_3.graph.bin",
@@ -340,7 +340,7 @@ pub const SELECTIVE_DISCLOSURE_4: RegisteredCircuit = RegisteredCircuit {
     name: SELECTIVE_DISCLOSURE_4_CIRCUIT,
     levels: SELECTIVE_DISCLOSURE_4_LEVELS,
     n_notes: SELECTIVE_DISCLOSURE_4_N_NOTES,
-    canonical_vk_hash: "0x67657478aa435c5fb7248a8d447e71f69ff6e065d7dc682a17befc34d5b50ea7",
+    canonical_vk_hash: "0x43b20ff4c51c2c6a665b70f1e7daddd1f1a953d3475cd6ff0de3c621c8de2bba",
     public_inputs_order: SELECTIVE_DISCLOSURE_1_PUBLIC_INPUTS_ORDER,
     artifacts: CircuitArtifacts {
         graph: "selectiveDisclosure_4.graph.bin",
@@ -1176,22 +1176,22 @@ mod tests {
             (
                 "selectiveDisclosure_1_vk.json",
                 "selectiveDisclosure_1_proving_key.bin",
-                "0x6fc11e281a749639762df720450be1182051c93d83e6cff36248896508d85ee2",
+                "0x2a42364021aec5cf50ad9e4208ab46e030e291265034858db1b1b5722595a3f6",
             ),
             (
                 "selectiveDisclosure_2_vk.json",
                 "selectiveDisclosure_2_proving_key.bin",
-                "0x0a4def6573b3982661a2afc082f07cbd88baaa61734c612291434a771879f75e",
+                "0xbbe01e47a2d541a63c27385c1d7fdf190c24b86aa5d66764d6fd9e1b2432cab6",
             ),
             (
                 "selectiveDisclosure_3_vk.json",
                 "selectiveDisclosure_3_proving_key.bin",
-                "0x15b9f433d8277ed0d26a1fa7ffdb6b2c540c593e1aa30f803b4afaedaeb00ed6",
+                "0x83b8ede8385f79021514606e889da1aab2afcaf8fc347b0981bb9ec0ea790e98",
             ),
             (
                 "selectiveDisclosure_4_vk.json",
                 "selectiveDisclosure_4_proving_key.bin",
-                "0x67657478aa435c5fb7248a8d447e71f69ff6e065d7dc682a17befc34d5b50ea7",
+                "0x43b20ff4c51c2c6a665b70f1e7daddd1f1a953d3475cd6ff0de3c621c8de2bba",
             ),
         ];
 
