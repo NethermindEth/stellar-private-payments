@@ -75,9 +75,10 @@ and the
 
 Some limits are build parameters. Changing one means rebuilding and redeploying:
 
-- Commitment tree depth (20): new keys for every circuit, and new pools.
+- Commitment tree depth (20): new keys for every circuit, new pools, and a new
+  `CIRCUIT_POOL_LEVELS` in `deployments/scripts/circuit-levels.sh`.
 - Allowlist depth (10) and blocklist depth (31): new transaction keys, and new pools. A deeper
-  allowlist also needs new allowlists.
+  allowlist also needs new allowlists. The new allowlist depth goes in `CIRCUIT_ASP_LEVELS`.
 - Notes per disclosure receipt (4): new disclosure keys only. Nothing on chain changes.
 - Root history (90): a contract constant. New pools and allowlists, no new keys.
 

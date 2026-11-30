@@ -53,6 +53,8 @@ Checks:
     verifier that verifiers lists under the pool's key name, such as B or
     AB_gvk_T. The key name comes from the policy flags and GVK mode the pool
     stores, not from the manifest.
+  - Every pool's commitment tree and every allowlist the manifest names have
+    the levels in circuit-levels.sh.
   - Every pool's token is its asset's own Stellar asset contract. A pool whose
     asset is a contract token fails. A classic asset's issuer prints as a notice
     listing each power its flags give it over the pool's balance.
@@ -109,6 +111,7 @@ USAGE
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+source "$SCRIPT_DIR/circuit-levels.sh"
 
 NETWORK="${1:-}"
 shift || true
@@ -283,7 +286,7 @@ ROLES="$(jq -r '"\(.asp_membership) asp-membership", "\(.asp_non_membership) asp
   (.public_key_registry_verifier // empty | "\(.) circom-groth16-verifier keyOwnership"),
   (.verifiers // {} | to_entries[] | "\(.value) circom-groth16-verifier \(.key)")' "$MANIFEST")"
 
-step "checking the policy, verifier, token, and trees of every pool"
+step "checking the policy, verifier, commitment tree levels, token, and trees of every pool"
 for pool in $POOLS; do
   # AAAAFA== is the key of the contract's instance entry, which holds the pool's token and trees.
   instance="$(read_entry "$pool" AAAAFA==)" \
@@ -307,6 +310,8 @@ for pool in $POOLS; do
     '.verifiers[$key] // "a verifiers entry for key name \(if $key == "" then
       "none (the empty key)" else $key end)"' "$MANIFEST")" \
     "${verifier:-none}"
+  levels="$(stored "$instance" Levels)"
+  check "$pool" Levels "$CIRCUIT_POOL_LEVELS" "${levels:-none}"
   # deploy.sh's token rule, checked against the token the pool stores.
   asset="$(jq -r --arg pool "$pool" 'first(.pools[] | select(.poolContractId == $pool)).asset
     | if .kind == "classic" then "\(.code):\(.issuer)" else .kind end' "$MANIFEST")"
@@ -360,6 +365,13 @@ for pool in $POOLS; do
       "$(read_address "$tree" Admin || echo unreadable)" notice
     check "$tree" PendingAdmin none "$(read_address "$tree" PendingAdmin || echo unreadable)"
   done
+done
+
+step "checking the levels of every allowlist the manifest names"
+for tree in $ALLOWLISTS; do
+  instance="$(read_entry "$tree" AAAAFA==)" && levels="$(stored "$instance" Levels)" \
+    || levels=unreadable
+  check "$tree" Levels "$CIRCUIT_ASP_LEVELS" "${levels:-none}"
 done
 
 MAINNET_PASSPHRASE="Public Global Stellar Network ; September 2015"

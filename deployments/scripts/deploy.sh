@@ -55,8 +55,10 @@ Options:
                         every pool with gvk-viewonly or gvk-traceable
   --gvk-authority-pubkey-file PATH
                         File containing the same JSON object
-  --asp-levels N        Merkle tree levels for asp-membership (required)
-  --pool-levels N       Merkle tree levels for pool (required)
+  --asp-levels N        Levels of the allowlist (asp-membership); must match the circuits
+                        (required)
+  --pool-levels N       Levels of each pool's commitment tree; must match the circuits
+                        (required)
   --fee N               Fee every transaction pays, in the token's smallest unit, in a
                         pool whose spec sets no fee= (required)
   --min-deposit N       Smallest amount a deposit may leave in notes after the fee,
@@ -155,6 +157,7 @@ USAGE
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+source "$SCRIPT_DIR/circuit-levels.sh"
 WASM_DIR="$ROOT_DIR/target/stellar"
 
 NETWORK="${1:-}"
@@ -566,8 +569,12 @@ need jq
 need bc
 
 [[ -n "$DEPLOYER" ]] || die "--deployer is required"
-[[ -n "$ASP_LEVELS" ]] || die "--asp-levels is required"
-[[ -n "$POOL_LEVELS" ]] || die "--pool-levels is required"
+LEVELS_CHANGE="Changes are possible but require changing the circuits' component main parameters \
+and circuit-levels.sh, generating new keys, and redeploying the verifiers"
+[[ "$ASP_LEVELS" == "$CIRCUIT_ASP_LEVELS" ]] \
+  || die "--asp-levels must match the allowlist depth in the circuits, $CIRCUIT_ASP_LEVELS. $LEVELS_CHANGE"
+[[ "$POOL_LEVELS" == "$CIRCUIT_POOL_LEVELS" ]] \
+  || die "--pool-levels must match the commitment tree depth in the circuits, $CIRCUIT_POOL_LEVELS. $LEVELS_CHANGE"
 [[ "$FEE" =~ ^[0-9]+$ ]] || die "--fee must be a whole number in the token's smallest unit"
 [[ "$MIN_DEPOSIT" =~ ^[0-9]+$ ]] || die "--min-deposit must be a whole number in the token's smallest unit"
 [[ "$MAX_DEPOSIT" =~ ^[0-9]+$ ]] || die "--max-deposit must be a whole number in the token's smallest unit"
