@@ -30,8 +30,9 @@ cp -R deployments/testnet/circuit_keys deployments/testnet/circuits.json deploym
 
 Replace `NETWORK` with the network's Stellar CLI name.
 
-The committed keys come from a local setup, so whoever ran it could forge proofs. Before holding
-real value, run a trusted setup ceremony with `tools/ceremony-cli`, export its keys into
+The committed keys come from a small, best-effort trusted setup ceremony with four contributors.
+If all four kept their randomness, together they could forge proofs. Before holding
+real value, run your own larger ceremony with `tools/ceremony-cli`, export its keys into
 `deployments/NETWORK/circuit_keys/`, and rewrite the lock with
 `SPP_NETWORK=NETWORK make circuits-lock SETUP=ceremony`. For the ceremony, see the
 [ceremony CLI README](https://github.com/NethermindEth/stellar-private-payments/blob/main/tools/ceremony-cli/README.md).
