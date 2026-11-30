@@ -28,7 +28,7 @@ test('each refusal names its amount in the pool token', () => {
 });
 
 test('a spend held back by the note limit names it instead of the fee', () => {
-  const limit = 'Your balance is split across 11 notes. One transfer or withdrawal can spend at most 10 of them, so send larger amounts in parts.';
+  const limit = 'Your balance is split across 11 notes. One transfer or withdrawal can spend at most 10 of them. Larger-amount transactions require additional transfer/withdrawal steps.';
   assert.equal(noteLimitWarning(11), limit);
   assert.equal(
     poolErrorMessage(refusal('NO_COMBINATION', { maxSpend: 991000n }), { ...terms, noteCount: 11 }),

@@ -7,7 +7,7 @@ const NOTE_LIMIT = 10;
 // The warning for more notes than one transfer or withdrawal can spend, or null.
 export function noteLimitWarning(noteCount) {
   return noteCount > NOTE_LIMIT
-    ? `Your balance is split across ${noteCount} notes. One transfer or withdrawal can spend at most ${NOTE_LIMIT} of them, so send larger amounts in parts.`
+    ? `Your balance is split across ${noteCount} notes. One transfer or withdrawal can spend at most ${NOTE_LIMIT} of them. Larger-amount transactions require additional transfer/withdrawal steps.`
     : null;
 }
 
