@@ -90,7 +90,7 @@ Public inputs, in order: `publicKey`, `registrationHash`.
 All 17 key pairs in this directory come from a Groth16 phase 2 ceremony run on
 30 November 2026 with `tools/ceremony-cli` in batch mode. The ceremony is
 tracked in [issue 801](https://github.com/NethermindEth/stellar-private-payments/issues/801), and the round bundles and final artifacts are
-on the [ceremony page](https://app.notion.com/p/nethermind/30th-November-ceremony-428360fc38d0803da032d1cd4e9118d8?t=428360fc38d080e5873e00a9042285e3).
+on the [ceremony page](https://nethermind.notion.site/30th-November-ceremony-428360fc38d0803da032d1cd4e9118d8).
 
 **This was a small, best-effort ceremony.** It had four contributors and one
 coordinator. The keys are sound as long as at least one contributor generated

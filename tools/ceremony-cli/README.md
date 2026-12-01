@@ -44,10 +44,10 @@ Pick the right power: `ceil(log2(num_constraints))`. If unsure, run `npx snarkjs
 
 ```bash
 curl -L -o powersOfTau28_hez_final_16.ptau \
-  https://storage.googleapis.com/zkevm/ptau/powersOfTau28_hez_final_16.ptau
+  https://circom.info/powersOfTau28_hez_final_16.ptau
 ```
 
-Other powers are available at `https://storage.googleapis.com/zkevm/ptau/powersOfTau28_hez_final_<POWER>.ptau` (powers 8–28). There are original sources hosted by `iden3`, the creator of snarkjs as well as the official Hermez ceremony artifacts.
+This is the file the 30 November 2026 testnet ceremony used. The same snarkjs README section lists the download link and BLAKE2b hash for every other power (8–28).
 
 Alternative source: [PSE Perpetual Powers of Tau](https://github.com/privacy-scaling-explorations/perpetualpowersoftau) (80 contributions).
 
@@ -67,7 +67,7 @@ cargo install --path tools/ceremony-cli    # install CLI to ~/.cargo/bin/
 
 # Download ptau (~72 MB)
 curl -L -o powersOfTau28_hez_final_16.ptau \
-  https://storage.googleapis.com/zkevm/ptau/powersOfTau28_hez_final_16.ptau
+  https://circom.info/powersOfTau28_hez_final_16.ptau
 ```
 
 ### 2) Initialize the ceremony
@@ -169,7 +169,7 @@ cargo install --path tools/ceremony-cli    # install CLI to ~/.cargo/bin/
 
 # Download ptau (~72 MB, if not provided by coordinator)
 curl -L -o powersOfTau28_hez_final_16.ptau \
-  https://storage.googleapis.com/zkevm/ptau/powersOfTau28_hez_final_16.ptau
+  https://circom.info/powersOfTau28_hez_final_16.ptau
 
 # Contribute (only 3 required args)
 ceremony-cli contribute \
