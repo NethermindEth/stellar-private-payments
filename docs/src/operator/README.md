@@ -5,7 +5,7 @@ provider, the party that decides who may spend), or both. It assumes you know St
 the Stellar CLI, and no background in zero-knowledge proofs. The [Glossary](glossary.md) defines
 every term the pages use.
 
-Warning: the code is unaudited, and the committed circuit keys come from a local setup, not a
+Warning: the code is unaudited, and the committed circuit keys come from a small, best-effort
 trusted setup ceremony. Don't hold real value in a deployment.
 
 ## Roles

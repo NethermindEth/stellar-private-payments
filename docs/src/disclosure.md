@@ -152,10 +152,10 @@ key. Use `--require-unspent` when spent notes must make the command fail.
 
 | Circuit | Canonical `vk_hash` |
 |---|---|
-| `selectiveDisclosure_1` | `0x6fc11e281a749639762df720450be1182051c93d83e6cff36248896508d85ee2` |
-| `selectiveDisclosure_2` | `0x0a4def6573b3982661a2afc082f07cbd88baaa61734c612291434a771879f75e` |
-| `selectiveDisclosure_3` | `0x15b9f433d8277ed0d26a1fa7ffdb6b2c540c593e1aa30f803b4afaedaeb00ed6` |
-| `selectiveDisclosure_4` | `0x67657478aa435c5fb7248a8d447e71f69ff6e065d7dc682a17befc34d5b50ea7` |
+| `selectiveDisclosure_1` | `0x2a42364021aec5cf50ad9e4208ab46e030e291265034858db1b1b5722595a3f6` |
+| `selectiveDisclosure_2` | `0xbbe01e47a2d541a63c27385c1d7fdf190c24b86aa5d66764d6fd9e1b2432cab6` |
+| `selectiveDisclosure_3` | `0x83b8ede8385f79021514606e889da1aab2afcaf8fc347b0981bb9ec0ea790e98` |
+| `selectiveDisclosure_4` | `0x43b20ff4c51c2c6a665b70f1e7daddd1f1a953d3475cd6ff0de3c621c8de2bba` |
 | `deployments/testnet/circuit_keys/README.md` | Canonical hashes + artifact provenance |
 | `app/js/disclosure.js` | `CANONICAL_SELECTIVE_DISCLOSURE_VK_HASHES` lookup table |
 | `sdk/native/src/zk/disclosure/mod.rs` | `RegisteredCircuit::canonical_vk_hash` used by the CLI |
@@ -245,7 +245,7 @@ A receipt is trustworthy **only when all four checks pass**. Each check can fail
 
 ## Key Material Provenance
 
-The disclosure proving key (`selectiveDisclosure_1_proving_key.bin`) and its corresponding verifying key are **locally generated, not ceremony-derived**. This is acceptable for testnet evaluation but would require a trusted ceremony before any mainnet deployment. See `deployments/testnet/circuit_keys/README.md` for the full provenance note and artifact inventory.
+The disclosure proving keys (`selectiveDisclosure_{1..4}_proving_key.bin`) and their verifying keys come from the **small, best-effort trusted ceremony** run on 30 November 2026. This is acceptable for testnet evaluation, but a mainnet deployment needs a larger, more decentralized ceremony. See `deployments/testnet/circuit_keys/README.md` for the ceremony record and artifact inventory.
 
 ---
 

@@ -2,111 +2,111 @@
   "version": "0.7",
   "meta": {
     "repository": "NethermindEth/stellar-private-payments",
-    "commit": "801b311d22aff86f1b0802b6de4946758f5c2fef",
+    "commit": "1f3b70d582753dd4c84535208a4ba41a33765ea3",
     "circom": "2.2.3",
     "circomlib": "35e54ea21da3e8762557234298dbb553c175ea8d",
     "circom-witness-rs": "0.3.0"
   },
   "policy_tx_2_2": {
-    "setup": "local",
+    "setup": "ceremony",
     "r1cs": "ba68665e343afa2873924f568a1508fc3cac08a71cbae208b868feb00abf8e38",
     "graph.bin": "d590a22ef504713a0d258f4704d3845d6dfa4964595416d82a74f965c52d1add",
-    "proving_key.bin": "aed4f1091c3901e90c595c2386a489835e5ab1bc05f0d66a107437e062b5235e"
+    "proving_key.bin": "4397285f87effaf834ee21e99099e826c55901c9f0883443b067152c0cfcf488"
   },
   "policy_tx_2_2_A": {
-    "setup": "local",
+    "setup": "ceremony",
     "r1cs": "70d7438fb0665c3e45445686261b982455962baa721cbea4265e74adb68c721b",
     "graph.bin": "c57c80450210b897109ab81996cfcdc31fa41617800812d2f9ac9d2cfd25ab11",
-    "proving_key.bin": "54a78cb3f85d13b0c1d4ca52f2750e8ad124a993c6434e2db8d77ccd77f23a63"
+    "proving_key.bin": "734aa31a2c279083c717a3c00edb9421f7a087a67ff2244b84d6d622c3d687f3"
   },
   "policy_tx_2_2_B": {
-    "setup": "local",
+    "setup": "ceremony",
     "r1cs": "3cd79e47a124b99d3ec698dcf63938fe5bb51a05ff13b7b3d98a854336bbaa7c",
     "graph.bin": "d4dc29962f760ce9ed5ddbab3619e3c0502daa02d6b8a608d77df330cff6a397",
-    "proving_key.bin": "16721797e783b728d82276ac2a333d18a7479ded69af5241556d20e0130e4244"
+    "proving_key.bin": "e529746ecb50bbbf7f784f8f7cc349f130eba70a410398ca5bb07281f2f6ae9c"
   },
   "policy_tx_2_2_AB": {
-    "setup": "local",
+    "setup": "ceremony",
     "r1cs": "115f3ed13f4669584c57c3884c0cb89d29207b256386446d30e0124a5fcf2df6",
     "graph.bin": "07a7a87c040fcbb57fc3661ed3c39238d7f15e5e405609ea469cc5b40b748aff",
-    "proving_key.bin": "82b38d34f2f85e613a985347a28e312c94e126e89ffba1cb9acd6b4808af8999"
+    "proving_key.bin": "919e7738069cf04a4fa142bc27f3e71251595a13a53744bc7b4edfd0d4e797b1"
   },
   "policy_tx_2_2_gvk_V": {
-    "setup": "local",
+    "setup": "ceremony",
     "r1cs": "9e70b2abd247db0b0c21ba4d1da2f65d05e8f56274d9e23cb519d6bf521b5ba6",
     "graph.bin": "88b7bfe0af6c2c77d0b69fcf4e9cf34511edc52e26a4a35435cb056c656f8f41",
-    "proving_key.bin": "6cbdf1cf4cbf30da2da251338539cc0d3441b86ea60212e1712ae2d939b5e3f4"
+    "proving_key.bin": "80b86baf0af6449ed8cf001eb7e32e8e26a541db295dc9afb877e1159d4bf829"
   },
   "policy_tx_2_2_gvk_T": {
-    "setup": "local",
+    "setup": "ceremony",
     "r1cs": "14a747ef5b6c10455b01b5c7fdd751dd1e63b855b404106c4e72a89cfe2f96c9",
     "graph.bin": "8404605cae44f43fcc8339ca2bc71ee2d83f05568867303384b78e63ccdd7bdc",
-    "proving_key.bin": "b67a17d2dcc73c55c08e5be8c2ae75336bbe514a4a4585861ea4581c4618dd5c"
+    "proving_key.bin": "7174e6e14ec0f6bd37596ff354f6b0c42b76dabeb3e5462c4433e5f77ebdf374"
   },
   "policy_tx_2_2_A_gvk_V": {
-    "setup": "local",
+    "setup": "ceremony",
     "r1cs": "530f5d6e3499e6b843ae354482907cb6ca7ab1237bf18e54d09c884d50be3f16",
     "graph.bin": "8258cef14df52ce281485dfa7bd73dfbf3e9500dca071e4b8ab176d55f851931",
-    "proving_key.bin": "92cb086168bb387a8ed997b4afe88382c23f9dd5c13d10d6061f66788fd7caf1"
+    "proving_key.bin": "6a508efd8c8ea0caa44d0a105bd8b22585116839a3f1362c92930420f3085893"
   },
   "policy_tx_2_2_A_gvk_T": {
-    "setup": "local",
+    "setup": "ceremony",
     "r1cs": "fc8fde0994dd4a770710f818b642c5d4794b13611fd2cf79d61129581c00f658",
     "graph.bin": "3d7969c6f12820003e66136769b9aaeabe4b6b2a353c78c747c424b2d960a1e4",
-    "proving_key.bin": "60f548ad439a530c1ce0bcc5c8f837c5add328ba2e91839f3b12e6ac69009212"
+    "proving_key.bin": "1386a869674d70f258a89beeb16362237d9375d3146eb4c517612777fd667d3d"
   },
   "policy_tx_2_2_B_gvk_V": {
-    "setup": "local",
+    "setup": "ceremony",
     "r1cs": "e50cd5d7d0ae93562fb6d0f846a2d91645a6232fe6180197f3e0661d10345b55",
     "graph.bin": "c7a22ea94155d557d50ce14546349d0da42cf57023afa8d958042c89f952eeb2",
-    "proving_key.bin": "ee0db70b74178fbb5a8fd7605f010516efc0e0e36fbca0f7fddcca96f8f1767b"
+    "proving_key.bin": "3c14ca8438cad696d46ca399f42edb3fc6ef7532cbc68f91fd2652c41205520c"
   },
   "policy_tx_2_2_B_gvk_T": {
-    "setup": "local",
+    "setup": "ceremony",
     "r1cs": "8514637dad5c1e8ba52734ecfdfa94f14ff8af3cc6cb69222a52a97a009043d7",
     "graph.bin": "ceea1207bcff4b940a180bc03366193865441de6af7452e109bda90d860a711f",
-    "proving_key.bin": "bf118df2dd7185694ea8c15ebabd9fce12e4609e128232c6e5d763e0def21270"
+    "proving_key.bin": "0a648acf54fc7c5f6ef7819f37ea1d5c6e16148cc2cc230b6dab0ac8d4cc3f02"
   },
   "policy_tx_2_2_AB_gvk_V": {
-    "setup": "local",
+    "setup": "ceremony",
     "r1cs": "ef1e8745d13a565495782e89d26c92dfd6ab5748d43e49feb0ebe1b32239f28a",
     "graph.bin": "fc74c75d4db6f6a70f0bc881b2b3d47f614d61e5f493d867a9a27d91d578b808",
-    "proving_key.bin": "d8b9478c23d4881fa10c6817753d591cde975dbda17ffaff37b857805887c602"
+    "proving_key.bin": "dc394c5ebf4aca7a6d185570caf6bd417638fae4c3a7806405e89704776d3213"
   },
   "policy_tx_2_2_AB_gvk_T": {
-    "setup": "local",
+    "setup": "ceremony",
     "r1cs": "2036fe1bed4a5bdf136de3d17bd8aeb679cc7f9c553ec22f22d07ccacd3f5412",
     "graph.bin": "a3802f69d70a61b7623ac0196dcfc85fbe80eb5328f8ea4308b3479d9bed10e8",
-    "proving_key.bin": "dc28c20d03cd86fa74cef7ec48d7930409dc1750367de5059467bee2dee77930"
+    "proving_key.bin": "d668fe17144274af21cd8388e3959bf96746316aa98cc8c16e496d1cf79dba5a"
   },
   "selectiveDisclosure_1": {
-    "setup": "local",
+    "setup": "ceremony",
     "r1cs": "e23fd530f4902423d22de4a1acbd4dd6ab370c5d0b63219de9b9d79b2b059ecd",
     "graph.bin": "a23ec1dc377c83978c8c0a6dfca4b5a7bc6b70bef8703da58b2dfbda3786197b",
-    "proving_key.bin": "960046f0032bef8a36c43566942cef1d690b6b44adae597813bd8dfda9341819"
+    "proving_key.bin": "7106d971f6497779033ccd9c0e27ef21a9bde8fc6db2664665a477c8103a9fda"
   },
   "selectiveDisclosure_2": {
-    "setup": "local",
+    "setup": "ceremony",
     "r1cs": "988e82bf67cc9de9638f1de76c3f9083b1674e31f8a2ab09ac1fe49cd6084605",
     "graph.bin": "f5922a9d66a2f235c830efae8f37dbecc3f295cf821affed51d92d98041f09e3",
-    "proving_key.bin": "34afc61c840b68ea27a5045e09985109b568c11ea3cc7d67d84fa8d9c952bf49"
+    "proving_key.bin": "1e7aa5541d8da16043cef511cc30d8a8087701aa74f2f8ec0bcf582a66e0f9f4"
   },
   "selectiveDisclosure_3": {
-    "setup": "local",
+    "setup": "ceremony",
     "r1cs": "86279afd520bab980f1544c26cec5a123a0cdd04d28947d3a41ce93c796d36f1",
     "graph.bin": "0d302c3b0bd2df04a43c586a4737121d9eafc0b72b59f3f424d52188b8eebdc1",
-    "proving_key.bin": "ae627605db21f7e0833d3dcaba3412451d89d7355bc8339d44b1d939dca3d526"
+    "proving_key.bin": "21d05f3656ae078e2a24cb7650364b342b9a624e3a28523c6287da80e87a3748"
   },
   "selectiveDisclosure_4": {
-    "setup": "local",
+    "setup": "ceremony",
     "r1cs": "e8841669c28ca28acaa1d8a27e945e9ca1c87baff07dd181de4ee74393b2e63b",
     "graph.bin": "1905662f263d08205fb24da8d8fce5dc7cddc67842e30de8259de54edda40fec",
-    "proving_key.bin": "ffa8beb90ef565d16110244c0b3c9284721218b19900ff37d41294e1312cb90d"
+    "proving_key.bin": "c0df0c25d26ae06ba6e160ab342f4942652b7dab1667ab03be5316e3325edb18"
   },
   "keyOwnership": {
-    "setup": "local",
+    "setup": "ceremony",
     "r1cs": "c45779148590de2cffdc9e36d305816e35d444a26ab9ad4d3e80578b7d614e91",
     "graph.bin": "4910fa3a4231317d4c887ed2ce5c944eff04b50facd30e26fb53c98eb55e8898",
-    "proving_key.bin": "9c0482fad1ccf26cfde666d92ac7079bbbd232cd0e2a8e21c21dced5086a7331"
+    "proving_key.bin": "a278c32c493d8fd30293799318e36f164c8cf2c31df57c745c1cfa6547971b92"
   }
 }

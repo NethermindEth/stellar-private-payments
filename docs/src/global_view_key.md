@@ -252,9 +252,9 @@ while let Some(tx) = audit.next_tx().await? {
 
 ## Key material provenance
 
-The proving/verifying keys for the GVK circuits are locally generated with
-`make circuits REGEN_KEYS=1` and land in the gitignored `testdata/`. The
-testnet copies are committed under `deployments/testnet/circuit_keys/`. As with
-the other circuits, a trusted ceremony would be required before any mainnet
-deployment. See `deployments/testnet/circuit_keys/README.md` for the full
-provenance note.
+The testnet proving/verifying keys for the GVK circuits, committed under
+`deployments/testnet/circuit_keys/`, come from the small, best-effort trusted
+ceremony run on 30 November 2026. `make circuits REGEN_KEYS=1` generates local
+keys into the gitignored `testdata/`. As with the other circuits, a larger,
+more decentralized ceremony is required before any mainnet deployment. See
+`deployments/testnet/circuit_keys/README.md` for the ceremony record.
