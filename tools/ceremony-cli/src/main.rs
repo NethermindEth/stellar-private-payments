@@ -10,9 +10,15 @@ use std::{
     collections::BTreeMap,
     ffi::OsString,
     fs,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::Instant,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -60,6 +66,10 @@ struct SetupArgs {
     /// test ceremony.
     #[arg(long = "allow-unpinned-ptau", action = ArgAction::SetTrue)]
     allow_unpinned_ptau: bool,
+    /// Circuits processed at once in batch mode. Each runs its own `snarkjs`
+    /// process, so memory use grows with this.
+    #[arg(short = 'j', long = "jobs", default_value = "1")]
+    jobs: NonZeroUsize,
 }
 
 struct BatchCircuit {
@@ -211,8 +221,9 @@ struct ExportDeploymentArgs {
     force: bool,
 }
 
-/// Abstraction for command execution.
-trait CommandRunner {
+/// Abstraction for command execution. Batch mode runs commands from several
+/// threads at once.
+trait CommandRunner: Sync {
     /// Run a program with provided args and ensure success.
     fn run(&self, program: &str, args: &[OsString]) -> Result<()>;
 }
@@ -258,7 +269,24 @@ impl CommandRunner for ProcessRunner {
 /// Program entrypoint.
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    execute(cli, &ProcessRunner)
+    let start = Instant::now();
+    let result = execute(cli, &ProcessRunner);
+    println!("[info] wall time: {}", format_elapsed(start.elapsed()));
+    result
+}
+
+/// Formats a duration as `1h 02m 03.4s`, dropping leading zero units.
+fn format_elapsed(elapsed: Duration) -> String {
+    let secs = elapsed.as_secs();
+    let (hours, minutes) = (secs / 3600, secs / 60 % 60);
+    let seconds = elapsed.as_secs_f64() % 60.0;
+    if hours > 0 {
+        format!("{hours}h {minutes:02}m {seconds:04.1}s")
+    } else if minutes > 0 {
+        format!("{minutes}m {seconds:04.1}s")
+    } else {
+        format!("{seconds:.1}s")
+    }
 }
 
 /// Executes parsed CLI arguments.
@@ -296,7 +324,7 @@ fn init_batch(args: CeremonyArgs, runner: &dyn CommandRunner) -> Result<()> {
     assert_output_allowed(&args.output, args.force)?;
     let (lock, circuits) = args.setup.resolve_batch()?;
     let ptau = &args.setup.ptau;
-    let work = WorkDir::open(args.output.with_extension("work"), "init", ptau, &lock)?;
+    let work = WorkDir::open(bundle::work_dir(&args.output), "init", ptau, &lock)?;
 
     let circuits = produce_all(
         runner,
@@ -304,6 +332,7 @@ fn init_batch(args: CeremonyArgs, runner: &dyn CommandRunner) -> Result<()> {
         ptau,
         &work.output,
         bundle::zkey_name,
+        args.setup.jobs,
         |c, out| groth16_setup(runner, &c.r1cs, ptau, out),
     )?;
     let manifest = Manifest {
@@ -373,7 +402,7 @@ fn contribute_batch(args: ContributeArgs, runner: &dyn CommandRunner) -> Result<
     let ptau = &args.setup.ptau;
     let (work, input) = bundle::open_round(
         &args.zkey,
-        args.output.with_extension("work"),
+        bundle::work_dir(&args.output),
         &format!("by {}", args.name),
         ptau,
         &lock,
@@ -385,6 +414,7 @@ fn contribute_batch(args: ContributeArgs, runner: &dyn CommandRunner) -> Result<
         ptau,
         &work.output,
         bundle::zkey_name,
+        args.setup.jobs,
         |c, out| {
             let previous = work.input.join(bundle::zkey_name(&c.stem));
             verify_zkey(runner, &c.r1cs, ptau, &previous)?;
@@ -505,6 +535,7 @@ fn finalize_batch(args: FinalizeArgs, runner: &dyn CommandRunner) -> Result<()> 
         ptau,
         &work.output,
         final_zkey_name,
+        args.setup.jobs,
         |c, out| {
             let previous = work.input.join(bundle::zkey_name(&c.stem));
             snarkjs_beacon(runner, &previous, out, &args.beacon_hash, args.beacon_power)?;
@@ -620,31 +651,78 @@ fn produce_verified(
 }
 
 /// Produces `out_name(stem)` in `dir` for every circuit with
-/// [`produce_verified`]. Outputs a previous run already verified are kept.
+/// [`produce_verified`], `jobs` circuits at a time. Outputs a previous run
+/// already verified are kept.
 fn produce_all(
     runner: &dyn CommandRunner,
     circuits: &[BatchCircuit],
     ptau: &Path,
     dir: &Path,
     out_name: fn(&str) -> String,
-    mut produce: impl FnMut(&BatchCircuit, &Path) -> Result<()>,
+    jobs: NonZeroUsize,
+    produce: impl Fn(&BatchCircuit, &Path) -> Result<()> + Sync,
 ) -> Result<BTreeMap<String, CircuitEntry>> {
-    let mut entries = BTreeMap::new();
-    for c in circuits {
+    for_each_parallel(circuits, jobs, |c| {
         let out = dir.join(out_name(&c.stem));
         if out.is_file() {
             println!("[info] {}: done in a previous run, skipping", c.stem);
-        } else {
-            println!("[info] {}", c.stem);
-            produce_verified(runner, &c.r1cs, ptau, &out, |tmp| produce(c, tmp))?;
+            return Ok(());
         }
-        let entry = CircuitEntry {
-            r1cs: c.r1cs_hash.clone(),
-            zkey: sha256_file(&out)?,
-        };
-        entries.insert(c.stem.clone(), entry);
+        println!("[info] {}", c.stem);
+        let start = Instant::now();
+        produce_verified(runner, &c.r1cs, ptau, &out, |tmp| produce(c, tmp))
+            .with_context(|| format!("circuit `{}` failed", c.stem))?;
+        println!(
+            "[info] {}: done in {}",
+            c.stem,
+            format_elapsed(start.elapsed())
+        );
+        Ok(())
+    })?;
+
+    circuits
+        .iter()
+        .map(|c| {
+            let entry = CircuitEntry {
+                r1cs: c.r1cs_hash.clone(),
+                zkey: sha256_file(&dir.join(out_name(&c.stem)))?,
+            };
+            Ok((c.stem.clone(), entry))
+        })
+        .collect()
+}
+
+/// Runs `task` on every item, at most `jobs` at a time. Once a task fails no
+/// new one starts, the ones already running finish, and the first error is
+/// returned.
+fn for_each_parallel<T: Sync>(
+    items: &[T],
+    jobs: NonZeroUsize,
+    task: impl Fn(&T) -> Result<()> + Sync,
+) -> Result<()> {
+    let next = AtomicUsize::new(0);
+    let failure: Mutex<Option<anyhow::Error>> = Mutex::new(None);
+    thread::scope(|scope| {
+        for _ in 0..jobs.get().min(items.len()) {
+            scope.spawn(|| {
+                while failure.lock().is_ok_and(|f| f.is_none()) {
+                    let Some(item) = items.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                        break;
+                    };
+                    if let Err(err) = task(item)
+                        && let Ok(mut failure) = failure.lock()
+                    {
+                        failure.get_or_insert(err);
+                    }
+                }
+            });
+        }
+    });
+    match failure.into_inner() {
+        Ok(None) => Ok(()),
+        Ok(Some(err)) => Err(err),
+        Err(_) => bail!("a batch job panicked"),
     }
-    Ok(entries)
 }
 
 /// Writes `output` through `tmp`, which is removed if `write` fails.
@@ -1092,6 +1170,7 @@ mod tests {
             ptau,
             circuits_lock: Some(lock),
             allow_unpinned_ptau: true,
+            jobs: NonZeroUsize::MIN,
         };
         Ok((setup, out_dir))
     }
@@ -1371,6 +1450,7 @@ mod tests {
             ptau,
             circuits_lock: Some(lock),
             allow_unpinned_ptau: true,
+            jobs: NonZeroUsize::MIN,
         })
     }
 
@@ -1438,7 +1518,7 @@ mod tests {
     }
 
     fn bundle_contents(path: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
-        let mut archive = tar::Archive::new(fs::File::open(path)?);
+        let mut archive = bundle::open_archive(path)?;
         let mut contents = BTreeMap::new();
         for entry in archive.entries()? {
             let mut entry = entry?;
@@ -1470,6 +1550,67 @@ mod tests {
         assert_eq!(count(&calls, "groth16 setup"), 2);
         assert_eq!(count(&calls, "zkey verify"), 2);
         assert!(!temp.path().join("round_0000.work").exists());
+        Ok(())
+    }
+
+    /// Counts how many setups run at once.
+    #[derive(Default)]
+    struct ConcurrencyRunner {
+        running: AtomicUsize,
+        peak: AtomicUsize,
+    }
+
+    impl CommandRunner for ConcurrencyRunner {
+        fn run(&self, program: &str, args: &[OsString]) -> Result<()> {
+            if args.get(1).and_then(|a| a.to_str()) == Some("setup") {
+                let now = self.running.fetch_add(1, Ordering::SeqCst);
+                self.peak.fetch_max(now.saturating_add(1), Ordering::SeqCst);
+                thread::sleep(Duration::from_millis(50));
+                self.running.fetch_sub(1, Ordering::SeqCst);
+            }
+            MockRunner::default().run(program, args)
+        }
+    }
+
+    fn batch_init_peak_jobs(jobs: usize) -> Result<usize> {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path().join("r1cs");
+        fs::create_dir_all(&dir)?;
+        let stems = ["alpha", "beta", "gamma", "delta"];
+        for stem in stems {
+            fs::write(dir.join(format!("{stem}.r1cs")), stem)?;
+        }
+        let lock = temp.path().join("circuits.json");
+        write_lock(&lock, &stems)?;
+        let ptau = temp.path().join("powers.ptau");
+        fs::write(&ptau, "ptau")?;
+        let setup = SetupArgs {
+            circuits: Some(dir),
+            ptau,
+            circuits_lock: Some(lock),
+            allow_unpinned_ptau: true,
+            jobs: NonZeroUsize::new(jobs).ok_or_else(|| anyhow!("jobs is 0"))?,
+        };
+        let output = temp.path().join("round_0000.tar");
+        let runner = ConcurrencyRunner::default();
+
+        init(
+            CeremonyArgs {
+                setup,
+                output: output.clone(),
+                force: false,
+            },
+            &runner,
+        )?;
+
+        assert_eq!(bundle_contents(&output)?.len(), 5);
+        Ok(runner.peak.load(Ordering::SeqCst))
+    }
+
+    #[test]
+    fn batch_runs_up_to_jobs_circuits_at_once() -> Result<()> {
+        assert_eq!(batch_init_peak_jobs(1)?, 1);
+        assert_eq!(batch_init_peak_jobs(2)?, 2);
         Ok(())
     }
 
@@ -1563,6 +1704,43 @@ mod tests {
         // init verifies 2 zkeys, each contribution verifies 2 inputs and 2
         // outputs.
         assert_eq!(count(&calls, "zkey verify"), 10);
+        Ok(())
+    }
+
+    #[test]
+    fn batch_chains_compressed_rounds() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let setup = batch_setup(temp.path())?;
+        let round0 = temp.path().join("round_0000.tar.zst");
+        let round1 = temp.path().join("round_0001.tar");
+        let round2 = temp.path().join("round_0002.tar.zst");
+        let runner = MockRunner::default();
+
+        run_batch_init(setup.clone(), &round0, &runner)?;
+        run_batch_contribute(setup.clone(), &round0, &round1, "alice", &runner)?;
+        run_batch_contribute(setup.clone(), &round1, &round2, "bob", &runner)?;
+        let out_dir = temp.path().join("final");
+        fs::create_dir(&out_dir)?;
+        run_batch_finalize(setup, &round2, &out_dir, None, &runner)?;
+
+        let manifest = bundle::load_manifest(&out_dir.join("ceremony.json"))?.manifest;
+        assert_eq!(manifest.round, 3);
+        assert_eq!(
+            manifest.previous,
+            Some(sha256_hex(&bundle_contents(&round2)?["ceremony.json"]))
+        );
+        assert_eq!(
+            file_names(temp.path())?,
+            [
+                "circuits.json",
+                "final",
+                "powers.ptau",
+                "r1cs",
+                "round_0000.tar.zst",
+                "round_0001.tar",
+                "round_0002.tar.zst",
+            ]
+        );
         Ok(())
     }
 
@@ -1823,6 +2001,13 @@ mod tests {
         assert!(calls.is_empty());
         assert!(written.is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn formats_elapsed_time() {
+        assert_eq!(format_elapsed(Duration::from_millis(4_250)), "4.2s");
+        assert_eq!(format_elapsed(Duration::from_millis(125_500)), "2m 05.5s");
+        assert_eq!(format_elapsed(Duration::from_secs(3_723)), "1h 02m 03.0s");
     }
 
     fn touch(path: &Path) -> Result<()> {

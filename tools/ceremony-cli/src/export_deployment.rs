@@ -6,7 +6,7 @@
 use crate::{
     CommandRunner, ExportDeploymentArgs, assert_dir_exists, assert_output_allowed,
     assert_readable_file, bundle, bundle::WorkDir, circuit_stem, final_zkey_name,
-    reject_basename_in_batch, verify_zkey, write_then_rename, zkey::read_zkey,
+    for_each_parallel, reject_basename_in_batch, verify_zkey, write_then_rename, zkey::read_zkey,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use ark_bn254::Bn254;
@@ -80,15 +80,17 @@ fn export_batch(args: ExportDeploymentArgs, runner: &dyn CommandRunner) -> Resul
         .iter()
         .map(|c| Outputs::new(&work.output, &c.stem))
         .collect();
-    for (c, staged) in circuits.iter().zip(&staged) {
+    let jobs: Vec<_> = circuits.iter().zip(&staged).collect();
+    for_each_parallel(&jobs, args.setup.jobs, |(c, staged)| {
         if staged.proving_key.exists() {
             println!("[info] {}: done in a previous run, skipping", c.stem);
-            continue;
+            return Ok(());
         }
         println!("[info] {}", c.stem);
         let zkey = final_dir.join(final_zkey_name(&c.stem));
-        export_one(runner, &zkey, &c.r1cs, ptau, staged)?;
-    }
+        export_one(runner, &zkey, &c.r1cs, ptau, staged)
+            .with_context(|| format!("circuit `{}` failed", c.stem))
+    })?;
     for (staged, output) in staged.iter().zip(&outputs) {
         for (from, to) in staged.paths().into_iter().zip(output.paths()) {
             fs::rename(from, to).with_context(|| format!("failed to move {}", to.display()))?;
