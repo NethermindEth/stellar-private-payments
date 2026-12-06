@@ -50,8 +50,9 @@ pub(crate) fn zkey_name(stem: &str) -> String {
 /// Frame magic number at the start of every zstd stream.
 const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
 
-/// zstd level for `.tar.zst` bundles.
-const ZSTD_LEVEL: i32 = 19;
+/// zstd level for `.tar.zst` bundles. On a 17 circuit bundle level 19 is
+/// only 5% smaller and takes over a hundred times longer.
+const ZSTD_LEVEL: i32 = 3;
 
 /// A `.tar` bundle, or a `.tar.zst` one written compressed with zstd.
 pub(crate) fn is_bundle(path: &Path) -> bool {
