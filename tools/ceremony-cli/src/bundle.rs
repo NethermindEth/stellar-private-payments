@@ -54,6 +54,10 @@ const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
 /// only 5% smaller and takes over a hundred times longer.
 const ZSTD_LEVEL: i32 = 3;
 
+/// Largest bundle entry accepted. A compressed bundle can declare far more
+/// data than it holds, and the largest zkey today is under 30 MiB.
+const MAX_ENTRY_BYTES: u64 = 1 << 30;
+
 /// A `.tar` bundle, or a `.tar.zst` one written compressed with zstd.
 pub(crate) fn is_bundle(path: &Path) -> bool {
     is_compressed(path) || has_extension(path, "tar")
@@ -208,6 +212,10 @@ pub(crate) fn read_bundle(path: &Path, lock: &CircuitLock, dest: &Path) -> Resul
         }
         if !entry.header().entry_type().is_file() {
             bail!("bundle entry `{name}` is not a regular file");
+        }
+        let size = entry.header().size().context("invalid bundle entry size")?;
+        if size > MAX_ENTRY_BYTES {
+            bail!("bundle entry `{name}` is {size} bytes, over the {MAX_ENTRY_BYTES} byte limit");
         }
         if !seen.insert(name.clone()) {
             bail!("duplicate bundle entry `{name}`");
@@ -493,6 +501,14 @@ pub(crate) mod tests {
         assert_eq!(bundle.manifest, written);
         assert_eq!(bundle.manifest_hash, manifest_hash);
         assert!(!dir.path().join("round.tar.zst.partial").exists());
+
+        // Compression is detected from the content, not the name.
+        let renamed = dir.path().join("renamed.tar");
+        fs::copy(&zst, &renamed)?;
+        let dest = dir.path().join("renamed");
+        fs::create_dir(&dest)?;
+        let bundle = read_bundle(&renamed, &alpha_beta_lock(dir.path())?, &dest)?;
+        assert_eq!(bundle.manifest_hash, manifest_hash);
         Ok(())
     }
 
@@ -506,6 +522,28 @@ pub(crate) mod tests {
         }
         assert_eq!(work_dir(Path::new("d/r.tar")), Path::new("d/r.work"));
         assert_eq!(work_dir(Path::new("d/r.tar.zst")), Path::new("d/r.work"));
+    }
+
+    #[test]
+    fn rejects_oversized_entry() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let lock = alpha_beta_lock(dir.path())?;
+        let mut header = Header::new_gnu();
+        header.set_path("alpha.zkey")?;
+        header.set_entry_type(FILE);
+        header.set_mode(0o644);
+        header.set_size(MAX_ENTRY_BYTES + 1);
+        header.set_cksum();
+        let tar = dir.path().join("bundle.tar");
+        // Only the header: the size is checked before any data is read.
+        fs::write(&tar, header.as_bytes())?;
+
+        let err = read_bundle(&tar, &lock, dir.path())
+            .err()
+            .ok_or_else(|| anyhow!("expected the bundle to be rejected"))?;
+        assert!(format!("{err:#}").contains("byte limit"), "{err:#}");
+        assert!(!dir.path().join("alpha.zkey").exists());
+        Ok(())
     }
 
     #[test]
