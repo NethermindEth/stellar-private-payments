@@ -324,7 +324,7 @@ fn init_batch(args: CeremonyArgs, runner: &dyn CommandRunner) -> Result<()> {
     assert_output_allowed(&args.output, args.force)?;
     let (lock, circuits) = args.setup.resolve_batch()?;
     let ptau = &args.setup.ptau;
-    let work = WorkDir::open(args.output.with_extension("work"), "init", ptau, &lock)?;
+    let work = WorkDir::open(bundle::work_dir(&args.output), "init", ptau, &lock)?;
 
     let circuits = produce_all(
         runner,
@@ -402,7 +402,7 @@ fn contribute_batch(args: ContributeArgs, runner: &dyn CommandRunner) -> Result<
     let ptau = &args.setup.ptau;
     let (work, input) = bundle::open_round(
         &args.zkey,
-        args.output.with_extension("work"),
+        bundle::work_dir(&args.output),
         &format!("by {}", args.name),
         ptau,
         &lock,
@@ -1518,7 +1518,7 @@ mod tests {
     }
 
     fn bundle_contents(path: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
-        let mut archive = tar::Archive::new(fs::File::open(path)?);
+        let mut archive = bundle::open_archive(path)?;
         let mut contents = BTreeMap::new();
         for entry in archive.entries()? {
             let mut entry = entry?;
@@ -1704,6 +1704,43 @@ mod tests {
         // init verifies 2 zkeys, each contribution verifies 2 inputs and 2
         // outputs.
         assert_eq!(count(&calls, "zkey verify"), 10);
+        Ok(())
+    }
+
+    #[test]
+    fn batch_chains_compressed_rounds() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let setup = batch_setup(temp.path())?;
+        let round0 = temp.path().join("round_0000.tar.zst");
+        let round1 = temp.path().join("round_0001.tar");
+        let round2 = temp.path().join("round_0002.tar.zst");
+        let runner = MockRunner::default();
+
+        run_batch_init(setup.clone(), &round0, &runner)?;
+        run_batch_contribute(setup.clone(), &round0, &round1, "alice", &runner)?;
+        run_batch_contribute(setup.clone(), &round1, &round2, "bob", &runner)?;
+        let out_dir = temp.path().join("final");
+        fs::create_dir(&out_dir)?;
+        run_batch_finalize(setup, &round2, &out_dir, None, &runner)?;
+
+        let manifest = bundle::load_manifest(&out_dir.join("ceremony.json"))?.manifest;
+        assert_eq!(manifest.round, 3);
+        assert_eq!(
+            manifest.previous,
+            Some(sha256_hex(&bundle_contents(&round2)?["ceremony.json"]))
+        );
+        assert_eq!(
+            file_names(temp.path())?,
+            [
+                "circuits.json",
+                "final",
+                "powers.ptau",
+                "r1cs",
+                "round_0000.tar.zst",
+                "round_0001.tar",
+                "round_0002.tar.zst",
+            ]
+        );
         Ok(())
     }
 

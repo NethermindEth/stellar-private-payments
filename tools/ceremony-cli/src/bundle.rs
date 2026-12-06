@@ -6,9 +6,10 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
     fmt::Write as _,
     fs,
-    io::BufReader,
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
 };
 use tar::{Archive, Builder, EntryType, Header, HeaderMode};
@@ -46,9 +47,55 @@ pub(crate) fn zkey_name(stem: &str) -> String {
     format!("{stem}.zkey")
 }
 
+/// Frame magic number at the start of every zstd stream.
+const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
+
+/// zstd level for `.tar.zst` bundles.
+const ZSTD_LEVEL: i32 = 19;
+
+/// A `.tar` bundle, or a `.tar.zst` one written compressed with zstd.
 pub(crate) fn is_bundle(path: &Path) -> bool {
+    is_compressed(path) || has_extension(path, "tar")
+}
+
+fn is_compressed(path: &Path) -> bool {
+    has_extension(path, "zst") && has_extension(&path.with_extension(""), "tar")
+}
+
+fn has_extension(path: &Path, want: &str) -> bool {
     path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("tar"))
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(want))
+}
+
+/// Work directory of a batch writing the bundle at `output`, `round_0001.work`
+/// for both `round_0001.tar` and `round_0001.tar.zst`.
+pub(crate) fn work_dir(output: &Path) -> PathBuf {
+    let tar = if is_compressed(output) {
+        output.with_extension("")
+    } else {
+        output.to_path_buf()
+    };
+    tar.with_extension("work")
+}
+
+/// Opens the tar at `path`, decompressing it if it is a zstd stream whatever
+/// its name.
+pub(crate) fn open_archive(path: &Path) -> Result<Archive<Box<dyn Read>>> {
+    let file =
+        fs::File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
+    let mut reader = BufReader::new(file);
+    let head = reader
+        .fill_buf()
+        .with_context(|| format!("failed to read {}", path.display()))?;
+    let reader: Box<dyn Read> = if head.starts_with(&ZSTD_MAGIC) {
+        Box::new(
+            zstd::Decoder::with_buffer(reader)
+                .with_context(|| format!("failed to decompress {}", path.display()))?,
+        )
+    } else {
+        Box::new(reader)
+    };
+    Ok(Archive::new(reader))
 }
 
 /// Returns the manifest as stored on disk with its sha256.
@@ -63,16 +110,28 @@ pub(crate) fn encode_manifest(manifest: &Manifest) -> Result<(Vec<u8>, String)> 
 /// returns the manifest sha256.
 pub(crate) fn write_bundle(output: &Path, manifest: &Manifest, zkeys: &Path) -> Result<String> {
     let (json, manifest_hash) = encode_manifest(manifest)?;
-    write_then_rename(&output.with_extension("tar.partial"), output, |tmp| {
-        build_tar(tmp, &json, manifest, zkeys)
+    let mut tmp = OsString::from(output);
+    tmp.push(".partial");
+    write_then_rename(Path::new(&tmp), output, |tmp| {
+        let file =
+            fs::File::create(tmp).with_context(|| format!("failed to create {}", tmp.display()))?;
+        let file = if is_compressed(output) {
+            let encoder =
+                zstd::Encoder::new(file, ZSTD_LEVEL).context("failed to start compression")?;
+            build_tar(encoder, &json, manifest, zkeys)?
+                .finish()
+                .context("failed to finish compression")?
+        } else {
+            build_tar(file, &json, manifest, zkeys)?
+        };
+        file.sync_all()
+            .with_context(|| format!("failed to flush {}", tmp.display()))
     })?;
     Ok(manifest_hash)
 }
 
-fn build_tar(path: &Path, json: &[u8], manifest: &Manifest, zkeys: &Path) -> Result<()> {
-    let file =
-        fs::File::create(path).with_context(|| format!("failed to create {}", path.display()))?;
-    let mut builder = Builder::new(file);
+fn build_tar<W: Write>(writer: W, json: &[u8], manifest: &Manifest, zkeys: &Path) -> Result<W> {
+    let mut builder = Builder::new(writer);
     builder.mode(HeaderMode::Deterministic);
 
     let mut header = Header::new_gnu();
@@ -90,11 +149,7 @@ fn build_tar(path: &Path, json: &[u8], manifest: &Manifest, zkeys: &Path) -> Res
             .with_context(|| format!("failed to add {name} to bundle"))?;
     }
 
-    let file = builder
-        .into_inner()
-        .with_context(|| format!("failed to write {}", path.display()))?;
-    file.sync_all()
-        .with_context(|| format!("failed to flush {}", path.display()))
+    builder.into_inner().context("failed to write bundle")
 }
 
 pub(crate) struct Bundle {
@@ -133,9 +188,7 @@ pub(crate) fn read_bundle(path: &Path, lock: &CircuitLock, dest: &Path) -> Resul
     let mut expected: BTreeSet<String> = lock.stems().map(zkey_name).collect();
     expected.insert(MANIFEST_NAME.to_owned());
 
-    let file =
-        fs::File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
-    let mut archive = Archive::new(BufReader::new(file));
+    let mut archive = open_archive(path)?;
     let entries = archive
         .entries()
         .with_context(|| format!("failed to read bundle {}", path.display()))?;
@@ -415,6 +468,43 @@ pub(crate) mod tests {
         assert_eq!(bundle.manifest_hash, manifest_hash);
         assert!(!dir.path().join("round.tar.partial").exists());
         Ok(())
+    }
+
+    #[test]
+    fn reads_back_compressed_bundle() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let zkeys = dir.path().join("zkeys");
+        fs::create_dir(&zkeys)?;
+        fs::write(zkeys.join("alpha.zkey"), "za".repeat(4096))?;
+        fs::write(zkeys.join("beta.zkey"), "zb".repeat(4096))?;
+        let written = manifest("za".repeat(4096).as_bytes(), "zb".repeat(4096).as_bytes());
+        let tar = dir.path().join("round.tar");
+        let zst = dir.path().join("round.tar.zst");
+        let plain_hash = write_bundle(&tar, &written, &zkeys)?;
+        let manifest_hash = write_bundle(&zst, &written, &zkeys)?;
+
+        assert!(fs::read(&zst)?.starts_with(&ZSTD_MAGIC));
+        assert!(fs::metadata(&zst)?.len() < fs::metadata(&tar)?.len());
+        assert_eq!(manifest_hash, plain_hash);
+        let dest = dir.path().join("dest");
+        fs::create_dir(&dest)?;
+        let bundle = read_bundle(&zst, &alpha_beta_lock(dir.path())?, &dest)?;
+        assert_eq!(bundle.manifest, written);
+        assert_eq!(bundle.manifest_hash, manifest_hash);
+        assert!(!dir.path().join("round.tar.zst.partial").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn names_bundles_and_work_dirs() {
+        for name in ["r.tar", "r.TAR", "r.tar.zst", "r.Tar.ZST"] {
+            assert!(is_bundle(Path::new(name)), "{name}");
+        }
+        for name in ["r.zkey", "r.zst", "r.tar.gz", "tar"] {
+            assert!(!is_bundle(Path::new(name)), "{name}");
+        }
+        assert_eq!(work_dir(Path::new("d/r.tar")), Path::new("d/r.work"));
+        assert_eq!(work_dir(Path::new("d/r.tar.zst")), Path::new("d/r.work"));
     }
 
     #[test]
