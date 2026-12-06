@@ -12,7 +12,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::Instant,
+    time::{Duration, Instant},
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -258,7 +258,24 @@ impl CommandRunner for ProcessRunner {
 /// Program entrypoint.
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    execute(cli, &ProcessRunner)
+    let start = Instant::now();
+    let result = execute(cli, &ProcessRunner);
+    println!("[info] wall time: {}", format_elapsed(start.elapsed()));
+    result
+}
+
+/// Formats a duration as `1h 02m 03.4s`, dropping leading zero units.
+fn format_elapsed(elapsed: Duration) -> String {
+    let secs = elapsed.as_secs();
+    let (hours, minutes) = (secs / 3600, secs / 60 % 60);
+    let seconds = elapsed.as_secs_f64() % 60.0;
+    if hours > 0 {
+        format!("{hours}h {minutes:02}m {seconds:04.1}s")
+    } else if minutes > 0 {
+        format!("{minutes}m {seconds:04.1}s")
+    } else {
+        format!("{seconds:.1}s")
+    }
 }
 
 /// Executes parsed CLI arguments.
@@ -636,7 +653,13 @@ fn produce_all(
             println!("[info] {}: done in a previous run, skipping", c.stem);
         } else {
             println!("[info] {}", c.stem);
+            let start = Instant::now();
             produce_verified(runner, &c.r1cs, ptau, &out, |tmp| produce(c, tmp))?;
+            println!(
+                "[info] {}: done in {}",
+                c.stem,
+                format_elapsed(start.elapsed())
+            );
         }
         let entry = CircuitEntry {
             r1cs: c.r1cs_hash.clone(),
@@ -1823,6 +1846,13 @@ mod tests {
         assert!(calls.is_empty());
         assert!(written.is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn formats_elapsed_time() {
+        assert_eq!(format_elapsed(Duration::from_millis(4_250)), "4.2s");
+        assert_eq!(format_elapsed(Duration::from_millis(125_500)), "2m 05.5s");
+        assert_eq!(format_elapsed(Duration::from_secs(3_723)), "1h 02m 03.0s");
     }
 
     fn touch(path: &Path) -> Result<()> {
