@@ -3,9 +3,9 @@
 #![allow(clippy::needless_pass_by_value)]
 
 use crate::types::{
-    AspMembershipProof, AspNonMembershipProof, BabyJubJubPoint, EncryptionPublicKey, ExtAmount,
-    ExtData, Field, GlobalViewKeyCiphertext, GvkMode, NoteAmount, NotePrivateKey, NotePublicKey,
-    PolicyFlags,
+    AspMembershipProof, AspNonMembershipProof, BabyJubJubPoint, Curve, EncryptionPublicKey,
+    ExtAmount, ExtData, Field, GlobalViewKeyCiphertext, GvkMode, NoteAmount, NotePrivateKey,
+    NotePublicKey, PolicyFlags,
 };
 use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
@@ -13,9 +13,13 @@ use serde::{Deserialize, Serialize};
 use crate::zk::{
     crypto, encryption,
     gvk::{GvkNote, generate_gvk_salt},
-    serialization::field_bytes_to_hex,
+    serialization::{
+        bytes_to_scalar, field_bytes_to_hex, field_to_scalar, scalar_to_bytes, scalar_to_field,
+        scalar_to_hex,
+    },
     types::CircuitInputs,
 };
+use zk_primitives::{ProvingCurve, with_curve};
 
 /// Number of input note slots supported by the current circuit.
 pub const N_INPUTS: usize = 2;
@@ -33,12 +37,12 @@ pub const N_OUTPUTS: usize = 2;
 pub struct TransactInputNote {
     /// Note amount in token base units (e.g. for XLM it is stroops).
     pub amount: NoteAmount,
-    /// Note blinding factor as a BN254 scalar field element.
+    /// Note blinding factor as a scalar field element.
     pub blinding: Field,
-    /// Merkle proof sibling hashes as BN254 field elements, one element per
+    /// Merkle proof sibling hashes as field elements, one element per
     /// tree level.
     pub merkle_path_elements: Vec<Field>,
-    /// Merkle path indices packed into a BN254 field element.
+    /// Merkle path indices packed into a field element.
     pub merkle_path_indices: Field,
 }
 
@@ -46,7 +50,7 @@ pub struct TransactInputNote {
 ///
 /// In transact flow, each output may either be addressed to "self" or to an
 /// external recipient by providing both:
-/// - a BN254 note public key (used to compute the commitment), and
+/// - a note public key (used to compute the commitment), and
 /// - an encryption public key (used to encrypt note data on-chain).
 ///
 /// Circuit note: the current circuit expects exactly 2 outputs; callers may
@@ -55,9 +59,9 @@ pub struct TransactInputNote {
 pub struct TransactOutput {
     /// Output amount in token base units (e.g. for XLM it is stroops).
     pub amount: NoteAmount,
-    /// Output blinding factor as a BN254 scalar field element.
+    /// Output blinding factor as a scalar field element.
     pub blinding: Field,
-    /// Optional external recipient note public key (BN254 - used for
+    /// Optional external recipient note public key (used for the
     /// commitment).
     ///
     /// If set, `recipient_encryption_pubkey` must also be set.
@@ -122,7 +126,7 @@ pub struct TransactArtifacts {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TransactParams {
-    /// User's BN254 note private key used to authorize spends (32 bytes).
+    /// User's note private key used to authorize spends (32 bytes).
     pub priv_key: NotePrivateKey,
     /// User's encryption public key used for encrypting self-addressed
     /// outputs (32 bytes).
@@ -173,6 +177,10 @@ pub struct TransactParams {
     pub gvk_mode: GvkMode,
     /// Admin view key `D` when `gvk_mode != GvkMode::Off`.
     pub admin_view_key: Option<BabyJubJubPoint>,
+
+    /// Curve of the deployment. Note keys, commitments and nullifiers are
+    /// over its scalar field.
+    pub curve: Curve,
 }
 
 /// Parameters for a deposit transaction.
@@ -183,7 +191,7 @@ pub struct TransactParams {
 /// `amount = outputs + fee`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DepositParams {
-    /// User's BN254 note private key (32 bytes).
+    /// User's note private key (32 bytes).
     pub priv_key: NotePrivateKey,
     /// User's encryption public key.
     pub encryption_pubkey: EncryptionPublicKey,
@@ -220,6 +228,10 @@ pub struct DepositParams {
     pub gvk_mode: GvkMode,
     /// Admin view key `D` when `gvk_mode != GvkMode::Off`.
     pub admin_view_key: Option<BabyJubJubPoint>,
+
+    /// Curve of the deployment. Note keys, commitments and nullifiers are
+    /// over its scalar field.
+    pub curve: Curve,
 }
 
 /// Parameters for a withdrawal transaction.
@@ -233,7 +245,7 @@ pub struct DepositParams {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WithdrawParams {
-    /// User's BN254 note private key (32 bytes).
+    /// User's note private key (32 bytes).
     pub priv_key: NotePrivateKey,
     /// User's encryption public key.
     pub encryption_pubkey: EncryptionPublicKey,
@@ -278,6 +290,10 @@ pub struct WithdrawParams {
     pub gvk_mode: GvkMode,
     /// Admin view key `D` when `gvk_mode != GvkMode::Off`.
     pub admin_view_key: Option<BabyJubJubPoint>,
+
+    /// Curve of the deployment. Note keys, commitments and nullifiers are
+    /// over its scalar field.
+    pub curve: Curve,
 }
 
 /// Parameters for a private transfer transaction.
@@ -289,7 +305,7 @@ pub struct WithdrawParams {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TransferParams {
-    /// Sender's BN254 note private key (32 bytes).
+    /// Sender's note private key (32 bytes).
     pub priv_key: NotePrivateKey,
     /// Sender's encryption public key.
     pub encryption_pubkey: EncryptionPublicKey,
@@ -328,6 +344,10 @@ pub struct TransferParams {
     pub gvk_mode: GvkMode,
     /// Admin view key `D` when `gvk_mode != GvkMode::Off`.
     pub admin_view_key: Option<BabyJubJubPoint>,
+
+    /// Curve of the deployment. Note keys, commitments and nullifiers are
+    /// over its scalar field.
+    pub curve: Curve,
 }
 
 /// Deposit flow
@@ -352,6 +372,7 @@ where
         policy_flags,
         gvk_mode,
         admin_view_key,
+        curve,
     } = params;
 
     transact(
@@ -374,6 +395,7 @@ where
             policy_flags,
             gvk_mode,
             admin_view_key,
+            curve,
         },
         hash_ext_data,
     )
@@ -403,6 +425,7 @@ where
         policy_flags,
         gvk_mode,
         admin_view_key,
+        curve,
     } = params;
 
     let input_total = sum_note_amounts_inputs(&inputs)?;
@@ -466,6 +489,7 @@ where
             policy_flags,
             gvk_mode,
             admin_view_key,
+            curve,
         },
         hash_ext_data,
     )
@@ -493,6 +517,7 @@ where
         policy_flags,
         gvk_mode,
         admin_view_key,
+        curve,
     } = params;
 
     transact(
@@ -515,6 +540,7 @@ where
             policy_flags,
             gvk_mode,
             admin_view_key,
+            curve,
         },
         hash_ext_data,
     )
@@ -527,6 +553,16 @@ where
 /// - per-output encrypted note data, and
 /// - convenience derived values (nullifiers/commitments).
 pub fn transact<H>(params: TransactParams, hash_ext_data: H) -> Result<TransactArtifacts>
+where
+    H: Fn(&ExtData, &str, &str) -> Result<[u8; 32]>,
+{
+    with_curve!(params.curve, C => transact_over::<C, H>(params, hash_ext_data))
+}
+
+fn transact_over<C: ProvingCurve, H>(
+    params: TransactParams,
+    hash_ext_data: H,
+) -> Result<TransactArtifacts>
 where
     H: Fn(&ExtData, &str, &str) -> Result<[u8; 32]>,
 {
@@ -549,6 +585,7 @@ where
         policy_flags,
         gvk_mode,
         admin_view_key,
+        curve: _,
     } = params;
 
     if tree_depth == 0 {
@@ -635,8 +672,9 @@ where
         fee,
     )?;
 
-    let sender_note_pubkey_bytes = crypto::derive_public_key(&priv_key.0)?;
-    let sender_note_pubkey: [u8; 32] = sender_note_pubkey_bytes
+    let priv_key_scalar: C::Fr = bytes_to_scalar(&priv_key.0)?;
+    let sender_note_pubkey_scalar = crypto::derive_public_key_internal::<C>(priv_key_scalar);
+    let sender_note_pubkey: [u8; 32] = scalar_to_bytes(&sender_note_pubkey_scalar)
         .try_into()
         .map_err(|v: Vec<u8>| anyhow!("derive_public_key: expected 32 bytes, got {}", v.len()))?;
 
@@ -704,7 +742,7 @@ where
     circuit.set_single("publicAmount", &ext_amount_to_circuit_hex(public_amount)?);
 
     // Input notes: compute commitments/signatures/nullifiers.
-    let priv_key_hex = field_bytes_to_hex(&priv_key.0)?;
+    let priv_key_hex = scalar_to_hex(&priv_key_scalar);
 
     let mut input_nullifiers_hex: Vec<String> = Vec::with_capacity(N_INPUTS);
     let mut in_amount_hex: Vec<String> = Vec::with_capacity(N_INPUTS);
@@ -720,24 +758,21 @@ where
 
     for (idx, inp) in input_slots.iter().enumerate() {
         let amount_field = note_amount_to_field(&inp.amount);
-        let amount_field_le = amount_field.to_le_bytes();
-        let inp_blinding_le = inp.blinding.to_le_bytes();
-        let merkle_path_indices = inp.merkle_path_indices.to_le_bytes();
-        let commitment =
-            crypto::compute_commitment(&amount_field_le, &sender_note_pubkey, &inp_blinding_le)?;
-        let signature = crypto::compute_signature(&priv_key.0, &commitment, &merkle_path_indices)?;
-        let nullifier = crypto::compute_nullifier(&commitment, &merkle_path_indices, &signature)?;
-
-        let nullifier_arr: [u8; 32] = nullifier
-            .try_into()
-            .map_err(|v: Vec<u8>| anyhow!("nullifier: expected 32 bytes, got {}", v.len()))?;
-        let nullifier_field = Field::try_from_le_bytes(nullifier_arr)?;
+        let merkle_path_indices: C::Fr = field_to_scalar(&inp.merkle_path_indices);
+        let commitment = crypto::commitment::<C>(
+            field_to_scalar(&amount_field),
+            sender_note_pubkey_scalar,
+            field_to_scalar(&inp.blinding),
+        );
+        let signature = crypto::signature::<C>(priv_key_scalar, commitment, merkle_path_indices);
+        let nullifier = crypto::nullifier::<C>(commitment, merkle_path_indices, signature);
+        let nullifier_field = scalar_to_field(&nullifier);
         input_nullifiers_fields[idx] = nullifier_field;
 
         input_nullifiers_hex.push(field_to_circuit_hex(&nullifier_field)?);
         in_amount_hex.push(field_to_circuit_hex(&amount_field)?);
         in_priv_hex.push(priv_key_hex.clone());
-        in_blinding_hex.push(field_bytes_to_hex(&inp_blinding_le)?);
+        in_blinding_hex.push(field_to_circuit_hex(&inp.blinding)?);
         in_path_indices_hex.push(field_to_circuit_hex(&inp.merkle_path_indices)?);
         for pe in &inp.merkle_path_elements {
             in_path_elements_hex.push(field_to_circuit_hex(pe)?);
@@ -754,25 +789,22 @@ where
     let mut encrypted_outputs: [Vec<u8>; N_OUTPUTS] = [Vec::new(), Vec::new()];
 
     for (idx, out) in output_slots.iter().enumerate() {
-        let recipient_note_pubkey: [u8; 32] = out
-            .recipient_note_pubkey
-            .as_ref()
-            .map(|k| *k.as_ref())
-            .unwrap_or(sender_note_pubkey);
+        let recipient_note_pubkey: C::Fr = match &out.recipient_note_pubkey {
+            Some(key) => bytes_to_scalar(key.as_ref())?,
+            None => sender_note_pubkey_scalar,
+        };
         let recipient_enc_pubkey: EncryptionPublicKey = out
             .recipient_encryption_pubkey
             .clone()
             .unwrap_or_else(|| encryption_pubkey.clone());
 
         let amount_field = note_amount_to_field(&out.amount);
-        let amount_field_le = amount_field.to_le_bytes();
-        let out_blinding_le = out.blinding.to_le_bytes();
-        let commitment =
-            crypto::compute_commitment(&amount_field_le, &recipient_note_pubkey, &out_blinding_le)?;
-        let commitment_arr: [u8; 32] = commitment
-            .try_into()
-            .map_err(|v: Vec<u8>| anyhow!("commitment: expected 32 bytes, got {}", v.len()))?;
-        let commitment_field = Field::try_from_le_bytes(commitment_arr)?;
+        let commitment = crypto::commitment::<C>(
+            field_to_scalar(&amount_field),
+            recipient_note_pubkey,
+            field_to_scalar(&out.blinding),
+        );
+        let commitment_field = scalar_to_field(&commitment);
         output_commitments_fields[idx] = commitment_field;
 
         let enc =
@@ -780,8 +812,8 @@ where
         encrypted_outputs[idx] = enc;
 
         out_amount_hex.push(field_to_circuit_hex(&amount_field)?);
-        out_pubkey_hex.push(field_bytes_to_hex(&recipient_note_pubkey)?);
-        out_blinding_hex.push(field_bytes_to_hex(&out_blinding_le)?);
+        out_pubkey_hex.push(scalar_to_hex(&recipient_note_pubkey));
+        out_blinding_hex.push(field_to_circuit_hex(&out.blinding)?);
         output_commitments_hex.push(field_to_circuit_hex(&commitment_field)?);
     }
 
@@ -1098,6 +1130,8 @@ pub struct SelectiveDisclosureParams {
     pub notes: Vec<DisclosureNote>,
     /// Hashed disclosure context bound into the proof.
     pub ext_context_hash: Field,
+    /// Curve of the deployment the notes are in.
+    pub curve: Curve,
 }
 
 /// Parameters for a selective disclosure (1 note).
@@ -1115,6 +1149,7 @@ pub struct SelectiveDisclosure1Params {
     pub merkle_path_indices: Field,
     pub merkle_path_elements: Vec<Field>,
     pub ext_context_hash: Field,
+    pub curve: Curve,
 }
 
 impl From<SelectiveDisclosure1Params> for SelectiveDisclosureParams {
@@ -1130,6 +1165,7 @@ impl From<SelectiveDisclosure1Params> for SelectiveDisclosureParams {
                 merkle_path_elements: params.merkle_path_elements,
             }],
             ext_context_hash: params.ext_context_hash,
+            curve: params.curve,
         }
     }
 }
@@ -1151,6 +1187,12 @@ pub struct DisclosureArtifacts {
 /// (`selectiveDisclosure_1`..`selectiveDisclosure_4`) must be used; this
 /// function only builds the witness inputs and does not validate the count.
 pub fn selective_disclosure(params: SelectiveDisclosureParams) -> Result<DisclosureArtifacts> {
+    with_curve!(params.curve, C => selective_disclosure_over::<C>(params))
+}
+
+fn selective_disclosure_over<C: ProvingCurve>(
+    params: SelectiveDisclosureParams,
+) -> Result<DisclosureArtifacts> {
     let mut circuit = CircuitInputs::new();
 
     let n_notes = params.notes.len();
@@ -1188,40 +1230,31 @@ pub fn selective_disclosure(params: SelectiveDisclosureParams) -> Result<Disclos
 
     for note in &params.notes {
         let amount_field = note_amount_to_field(&note.note_amount);
-        let amount_field_le = amount_field.to_le_bytes();
-        let note_blinding_le = note.note_blinding.to_le_bytes();
-        let merkle_path_indices_le = note.merkle_path_indices.to_le_bytes();
+        let private_key: C::Fr = bytes_to_scalar(&note.note_private_key.0)?;
+        let merkle_path_indices: C::Fr = field_to_scalar(&note.merkle_path_indices);
 
-        let sender_pubkey = crypto::derive_public_key(&note.note_private_key.0)?;
-        let sender_pubkey_arr: [u8; 32] = sender_pubkey.try_into().map_err(|v: Vec<u8>| {
-            anyhow!("derive_public_key: expected 32 bytes, got {}", v.len())
-        })?;
-
-        let commitment =
-            crypto::compute_commitment(&amount_field_le, &sender_pubkey_arr, &note_blinding_le)?;
-        let provided_commitment = note.note_commitment.to_le_bytes();
-        if commitment != provided_commitment {
+        let commitment = crypto::commitment::<C>(
+            field_to_scalar(&amount_field),
+            crypto::derive_public_key_internal::<C>(private_key),
+            field_to_scalar(&note.note_blinding),
+        );
+        if scalar_to_field(&commitment) != note.note_commitment {
             bail!("computed commitment does not match provided note_commitment");
         }
 
-        let signature = crypto::compute_signature(
-            &note.note_private_key.0,
-            &commitment,
-            &merkle_path_indices_le,
-        )?;
-        let nullifier =
-            crypto::compute_nullifier(&commitment, &merkle_path_indices_le, &signature)?;
-        let nullifier_arr: [u8; 32] = nullifier
-            .try_into()
-            .map_err(|v: Vec<u8>| anyhow!("nullifier: expected 32 bytes, got {}", v.len()))?;
-        let nullifier_field = Field::try_from_le_bytes(nullifier_arr)?;
+        let signature = crypto::signature::<C>(private_key, commitment, merkle_path_indices);
+        let nullifier_field = scalar_to_field(&crypto::nullifier::<C>(
+            commitment,
+            merkle_path_indices,
+            signature,
+        ));
 
         output_nullifier_hex.push(field_to_circuit_hex(&nullifier_field)?);
         nullifier_fields.push(nullifier_field);
         amount_fields.push(amount_field);
         in_amount.push(field_to_circuit_hex(&amount_field)?);
-        in_private_key.push(field_bytes_to_hex(&note.note_private_key.0)?);
-        in_blinding.push(field_bytes_to_hex(&note_blinding_le)?);
+        in_private_key.push(scalar_to_hex(&private_key));
+        in_blinding.push(field_to_circuit_hex(&note.note_blinding)?);
         in_path_indices.push(field_to_circuit_hex(&note.merkle_path_indices)?);
         for pe in &note.merkle_path_elements {
             in_path_elements.push(field_to_circuit_hex(pe)?);
@@ -1267,11 +1300,15 @@ pub struct KeyOwnershipParams {
     pub note_public_key: NotePublicKey,
     /// See [`encryption::registration_hash`].
     pub registration_hash: Field,
+    /// Curve of the deployment the keys are registered in.
+    pub curve: Curve,
 }
 
 /// Generates circuit inputs for a `keyOwnership` proof.
 pub fn key_ownership(params: &KeyOwnershipParams) -> Result<CircuitInputs> {
-    if crypto::derive_public_key(&params.note_private_key.0)? != params.note_public_key.0 {
+    if crypto::derive_public_key(params.curve, &params.note_private_key.0)?
+        != params.note_public_key.0
+    {
         bail!("the note public key is not derived from the note private key");
     }
     let mut circuit = CircuitInputs::new();
@@ -1349,6 +1386,7 @@ mod tests {
                 policy_flags: PolicyFlags::ALLOWLIST | PolicyFlags::BLOCKLIST,
                 gvk_mode: GvkMode::Off,
                 admin_view_key: None,
+                curve: Curve::Bn254,
             },
             |_, _, _| Ok([0u8; 32]),
         )
@@ -1427,6 +1465,7 @@ mod tests {
                 policy_flags: PolicyFlags::BLOCKLIST,
                 gvk_mode: GvkMode::Off,
                 admin_view_key: None,
+                curve: Curve::Bn254,
             },
             |_, _, _| Ok([0u8; 32]),
         )
@@ -1480,6 +1519,7 @@ mod tests {
                 policy_flags: PolicyFlags::EMPTY,
                 gvk_mode: GvkMode::Off,
                 admin_view_key: None,
+                curve: Curve::Bn254,
             },
             |_, _, _| Ok([0u8; 32]),
         )
@@ -1535,6 +1575,7 @@ mod tests {
                 policy_flags: PolicyFlags::ALLOWLIST,
                 gvk_mode: GvkMode::Off,
                 admin_view_key: None,
+                curve: Curve::Bn254,
             },
             |_, _, _| Ok([0u8; 32]),
         )
@@ -1590,6 +1631,7 @@ mod tests {
                 policy_flags: PolicyFlags::ALLOWLIST,
                 gvk_mode: GvkMode::Off,
                 admin_view_key: None,
+                curve: Curve::Bn254,
             },
             |_, _, _| Ok([0u8; 32]),
         );
@@ -1636,6 +1678,7 @@ mod tests {
                 policy_flags: PolicyFlags::BLOCKLIST,
                 gvk_mode: GvkMode::Off,
                 admin_view_key: None,
+                curve: Curve::Bn254,
             },
             |_, _, _| Ok([0u8; 32]),
         );
@@ -1677,6 +1720,7 @@ mod tests {
                 policy_flags: PolicyFlags::ALLOWLIST | PolicyFlags::BLOCKLIST,
                 gvk_mode: GvkMode::Off,
                 admin_view_key: None,
+                curve: Curve::Bn254,
             },
             |_, _, _| Ok([0u8; 32]),
         );
@@ -1718,6 +1762,7 @@ mod tests {
                 policy_flags: PolicyFlags::ALLOWLIST | PolicyFlags::BLOCKLIST,
                 gvk_mode: GvkMode::Off,
                 admin_view_key: None,
+                curve: Curve::Bn254,
             },
             |_, _, _| Ok([0u8; 32]),
         );
@@ -1765,6 +1810,7 @@ mod tests {
                 policy_flags: PolicyFlags::ALLOWLIST | PolicyFlags::BLOCKLIST,
                 gvk_mode: GvkMode::Off,
                 admin_view_key: None,
+                curve: Curve::Bn254,
             },
             |_, _, _| Ok([0u8; 32]),
         )
@@ -1823,6 +1869,7 @@ mod tests {
                 policy_flags: PolicyFlags::ALLOWLIST | PolicyFlags::BLOCKLIST,
                 gvk_mode: GvkMode::Off,
                 admin_view_key: None,
+                curve: Curve::Bn254,
             },
             |_, _, _| Ok([0u8; 32]),
         );
@@ -1863,6 +1910,7 @@ mod tests {
                 policy_flags: PolicyFlags::EMPTY,
                 gvk_mode: GvkMode::Off,
                 admin_view_key: None,
+                curve: Curve::Bn254,
             },
             |_, _, _| Ok([0u8; 32]),
         )
@@ -1969,6 +2017,7 @@ mod tests {
                 policy_flags: PolicyFlags::ALLOWLIST | PolicyFlags::BLOCKLIST,
                 gvk_mode: GvkMode::Off,
                 admin_view_key: None,
+                curve: Curve::Bn254,
             },
             fixed_ext_data_hash,
         )
@@ -2012,6 +2061,7 @@ mod tests {
                 policy_flags: PolicyFlags::ALLOWLIST | PolicyFlags::BLOCKLIST,
                 gvk_mode: GvkMode::ViewOnly,
                 admin_view_key: Some(test_admin_key()),
+                curve: Curve::Bn254,
             },
             fixed_ext_data_hash,
         )
@@ -2077,6 +2127,7 @@ mod tests {
                 policy_flags: PolicyFlags::ALLOWLIST | PolicyFlags::BLOCKLIST,
                 gvk_mode: GvkMode::Traceable,
                 admin_view_key: Some(test_admin_key()),
+                curve: Curve::Bn254,
             },
             fixed_ext_data_hash,
         )
@@ -2127,6 +2178,7 @@ mod tests {
                 tree_depth_usize
             ],
             ext_context_hash: Field::try_from_le_bytes([7u8; 32]).expect("field"),
+            curve: Curve::Bn254,
         };
 
         let artifacts = selective_disclosure_1(params.clone()).expect("builds witness");
@@ -2245,10 +2297,11 @@ mod tests {
         let amount_field = note_amount_to_field(&note_amount);
         let amount_field_le = amount_field.to_le_bytes();
         let note_blinding_le = note_blinding.to_le_bytes();
-        let sender_pubkey =
-            crate::zk::crypto::derive_public_key(&note_private_key.0).expect("derive public key");
+        let sender_pubkey = crate::zk::crypto::derive_public_key(Curve::Bn254, &note_private_key.0)
+            .expect("derive public key");
         let sender_pubkey_arr: [u8; 32] = sender_pubkey.try_into().expect("public key length");
         let commitment = crate::zk::crypto::compute_commitment(
+            Curve::Bn254,
             &amount_field_le,
             &sender_pubkey_arr,
             &note_blinding_le,
@@ -2296,6 +2349,7 @@ mod tests {
             let params = SelectiveDisclosureParams {
                 notes,
                 ext_context_hash,
+                curve: Curve::Bn254,
             };
             let artifacts = selective_disclosure(params).expect("builds witness");
 
@@ -2327,7 +2381,7 @@ mod tests {
     fn key_ownership_params(private_key: u8) -> KeyOwnershipParams {
         let mut note_private_key = [0u8; 32];
         note_private_key[0] = private_key;
-        let note_public_key = crypto::derive_public_key(&note_private_key)
+        let note_public_key = crypto::derive_public_key(Curve::Bn254, &note_private_key)
             .expect("derive public key")
             .try_into()
             .expect("32 bytes");
@@ -2335,6 +2389,7 @@ mod tests {
             note_private_key: NotePrivateKey(note_private_key),
             note_public_key: NotePublicKey(note_public_key),
             registration_hash: Field::ONE,
+            curve: Curve::Bn254,
         }
     }
 

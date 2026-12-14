@@ -362,6 +362,7 @@ pub fn build_transact_params(
         policy_flags: req.policy_flags,
         gvk_mode: req.gvk_mode,
         admin_view_key: req.admin_view_key.clone(),
+        curve: req.curve,
     })))
 }
 

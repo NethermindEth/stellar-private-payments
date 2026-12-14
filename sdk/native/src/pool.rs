@@ -332,7 +332,11 @@ impl PrivatePool {
                     };
                     let receipt = self
                         .prover
-                        .prove_disclosure(DisclosureProveParams { notes, context })
+                        .prove_disclosure(DisclosureProveParams {
+                            notes,
+                            context,
+                            curve: self.config.contract_config.curve,
+                        })
                         .await?;
                     return Ok(Some(receipt));
                 }

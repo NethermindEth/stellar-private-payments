@@ -88,6 +88,7 @@ impl ProverEngine {
         }
 
         let context = params.context;
+        let curve = params.curve;
         let ext_context_hash = crate::zk::disclosure::derive_ext_context_hash(&context)?;
         let roots = params.notes.iter().map(|input| input.root).collect();
         let note_commitments = params
@@ -112,6 +113,7 @@ impl ProverEngine {
         let artifacts = selective_disclosure(SelectiveDisclosureParams {
             notes,
             ext_context_hash,
+            curve,
         })?;
         let public_inputs = DisclosurePublicInputs {
             roots,

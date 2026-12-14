@@ -13,7 +13,8 @@ mod driver {
     use stellar_private_payments::{
         Prover as _,
         types::{
-            EncryptionPublicKey, ExtAmount, Field, GvkMode, NoteAmount, NotePrivateKey, PolicyFlags,
+            Curve, EncryptionPublicKey, ExtAmount, Field, GvkMode, NoteAmount, NotePrivateKey,
+            PolicyFlags,
         },
         zk::flows::{TransactOutput, TransactParams},
     };
@@ -91,6 +92,7 @@ mod driver {
                 policy_flags: PolicyFlags::EMPTY,
                 gvk_mode: GvkMode::Off,
                 admin_view_key: None,
+                curve: Curve::Bn254,
             };
             let prepared = self.bridge.prove_transact(params).await.map_err(js_error)?;
             Ok(prepared.proof_uncompressed)

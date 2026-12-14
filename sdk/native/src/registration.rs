@@ -65,6 +65,7 @@ pub fn build_registration_inputs(
             note_private_key: keys.note_keypair.private,
             note_public_key: note_key,
             registration_hash: registration_hash(&digest),
+            curve: req.curve,
         },
         message,
         encryption_key,
@@ -97,7 +98,8 @@ mod tests {
         let mut storage = SqliteStorage::connect_in_memory().expect("storage");
         let signature = KeyDerivationSignature(vec![9; 64]);
         let (note, encryption) =
-            derive_encryption_and_note_keypairs(signature.clone()).expect("derive keys");
+            derive_encryption_and_note_keypairs(Curve::Bn254, signature.clone())
+                .expect("derive keys");
         let blinding = derive_membership_blinding(&signature, "test").expect("blinding");
         storage
             .save_encryption_and_note_keypairs(

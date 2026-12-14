@@ -9,7 +9,7 @@ use crate::{
 use anyhow::{Result, anyhow};
 use core::ops::Add;
 use std::vec::Vec;
-use zk_primitives::{Bn254, ProvingCurve, with_curve};
+use zk_primitives::{ProvingCurve, with_curve};
 
 // Useful constants
 /// BN256 modulus as Big Endian bytes
@@ -79,54 +79,64 @@ pub fn poseidon2_hash2(
 /// Derive public key from private key
 ///
 /// publicKey = Poseidon2(privateKey, 0, domain=0x03)
-pub fn derive_public_key(private_key: &[u8]) -> Result<Vec<u8>> {
-    let sk = bytes_to_scalar(private_key)?;
-    let pk = derive_public_key_internal::<Bn254>(sk);
-    Ok(scalar_to_bytes(&pk))
+pub fn derive_public_key(curve: Curve, private_key: &[u8]) -> Result<Vec<u8>> {
+    with_curve!(curve, C => {
+        let sk = bytes_to_scalar(private_key)?;
+        let pk = derive_public_key_internal::<C>(sk);
+        Ok(scalar_to_bytes(&pk))
+    })
 }
 
 /// Compute commitment: hash(amount, publicKey, blinding)
 ///
 /// Uses domain separation 0x01 for leaf commitments
-pub fn compute_commitment(amount: &[u8], public_key: &[u8], blinding: &[u8]) -> Result<Vec<u8>> {
-    let amt = bytes_to_scalar(amount)?;
-    let pk = bytes_to_scalar(public_key)?;
-    let blind = bytes_to_scalar(blinding)?;
+pub fn compute_commitment(
+    curve: Curve,
+    amount: &[u8],
+    public_key: &[u8],
+    blinding: &[u8],
+) -> Result<Vec<u8>> {
+    with_curve!(curve, C => {
+        let amt = bytes_to_scalar(amount)?;
+        let pk = bytes_to_scalar(public_key)?;
+        let blind = bytes_to_scalar(blinding)?;
 
-    // Domain separation 0x01 for leaf commitment
-    let commitment = poseidon2_hash3_internal::<Bn254>(amt, pk, blind, Some(1u64.into()));
-    Ok(scalar_to_bytes(&commitment))
+        Ok(scalar_to_bytes(&commitment::<C>(amt, pk, blind)))
+    })
 }
 
 /// Compute signature: hash(privateKey, commitment, merklePath)
 pub fn compute_signature(
+    curve: Curve,
     private_key: &[u8],
     commitment: &[u8],
     merkle_path: &[u8],
 ) -> Result<Vec<u8>> {
-    let sk = bytes_to_scalar(private_key)?;
-    let comm = bytes_to_scalar(commitment)?;
-    let path = bytes_to_scalar(merkle_path)?;
+    with_curve!(curve, C => {
+        let sk = bytes_to_scalar(private_key)?;
+        let comm = bytes_to_scalar(commitment)?;
+        let path = bytes_to_scalar(merkle_path)?;
 
-    let sig = poseidon2_hash3_internal::<Bn254>(sk, comm, path, Some(4u64.into()));
-    Ok(scalar_to_bytes(&sig))
+        Ok(scalar_to_bytes(&signature::<C>(sk, comm, path)))
+    })
 }
 
 /// Compute nullifier: hash(commitment, pathIndices, signature)
 ///
 /// Uses domain separation 0x02 for nullifiers
 pub fn compute_nullifier(
+    curve: Curve,
     commitment: &[u8],
     path_indices: &[u8],
     signature: &[u8],
 ) -> Result<Vec<u8>> {
-    let comm = bytes_to_scalar(commitment)?;
-    let indices = bytes_to_scalar(path_indices)?;
-    let sig = bytes_to_scalar(signature)?;
+    with_curve!(curve, C => {
+        let comm = bytes_to_scalar(commitment)?;
+        let indices = bytes_to_scalar(path_indices)?;
+        let sig = bytes_to_scalar(signature)?;
 
-    // Domain separation 0x02 for nullifier
-    let nullifier = poseidon2_hash3_internal::<Bn254>(comm, indices, sig, Some(2u64.into()));
-    Ok(scalar_to_bytes(&nullifier))
+        Ok(scalar_to_bytes(&nullifier::<C>(comm, indices, sig)))
+    })
 }
 
 /// Returns BN256 modulus as Big Endian bytes
@@ -165,6 +175,34 @@ pub(crate) fn derive_public_key_internal<C: ProvingCurve>(private_key: C::Fr) ->
     poseidon2_hash2_internal::<C>(private_key, C::Fr::from(0u64), Some(C::Fr::from(3u64)))
 }
 
+/// `Poseidon2(amount, publicKey, blinding)` with domain separation 0x01.
+pub(crate) fn commitment<C: ProvingCurve>(
+    amount: C::Fr,
+    public_key: C::Fr,
+    blinding: C::Fr,
+) -> C::Fr {
+    poseidon2_hash3_internal::<C>(amount, public_key, blinding, Some(1u64.into()))
+}
+
+/// `Poseidon2(privateKey, commitment, pathIndices)` with domain separation
+/// 0x04.
+pub(crate) fn signature<C: ProvingCurve>(
+    private_key: C::Fr,
+    commitment: C::Fr,
+    path_indices: C::Fr,
+) -> C::Fr {
+    poseidon2_hash3_internal::<C>(private_key, commitment, path_indices, Some(4u64.into()))
+}
+
+/// `Poseidon2(commitment, pathIndices, signature)` with domain separation 0x02.
+pub(crate) fn nullifier<C: ProvingCurve>(
+    commitment: C::Fr,
+    path_indices: C::Fr,
+    signature: C::Fr,
+) -> C::Fr {
+    poseidon2_hash3_internal::<C>(commitment, path_indices, signature, Some(2u64.into()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,21 +236,22 @@ mod tests {
         let h = |bytes: Vec<u8>| hex::encode(bytes);
 
         assert_eq!(
-            h(derive_public_key(&n(5)).expect("public key")),
+            h(derive_public_key(Curve::Bn254, &n(5)).expect("public key")),
             "188600ca9158a0d4226526b5d68e3f2d5f480fdeeb13b8127f1ef60a2478b82a"
         );
-        let commitment = compute_commitment(&n(1), &n(2), &n(3)).expect("commitment");
+        let commitment = compute_commitment(Curve::Bn254, &n(1), &n(2), &n(3)).expect("commitment");
         assert_eq!(
             h(commitment.clone()),
             "c5276960d78e83fd6a0b9be2e3217cb12924dd9f9833be216529f7a7f123e72b"
         );
-        let signature = compute_signature(&n(5), &commitment, &n(6)).expect("signature");
+        let signature =
+            compute_signature(Curve::Bn254, &n(5), &commitment, &n(6)).expect("signature");
         assert_eq!(
             h(signature.clone()),
             "7b9aa2600ada2a07d401c46273c283e8f0d1cd80d5732aa98508bf8c6b858c1b"
         );
         assert_eq!(
-            h(compute_nullifier(&commitment, &n(7), &signature).expect("nullifier")),
+            h(compute_nullifier(Curve::Bn254, &commitment, &n(7), &signature).expect("nullifier")),
             "0a478275d6ef0c2401d834c642eeff4e2f884dcff38f08b646c579881a01f31f"
         );
         let leaf = asp_membership_leaf(

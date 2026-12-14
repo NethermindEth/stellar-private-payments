@@ -195,7 +195,7 @@ fn save_owner_keys(
     // The blinding borrows the signature, so derive it first and then hand the
     // signature itself over: no second copy of the secret is made.
     let membership_blinding = derive_membership_blinding(&signature, network)?;
-    let (note_keypair, encryption_keypair) = derive_encryption_and_note_keypairs(signature)
+    let (note_keypair, encryption_keypair) = derive_encryption_and_note_keypairs(curve, signature)
         .context("derive privacy keypairs from wallet signature")?;
 
     storage

@@ -59,7 +59,7 @@ pub fn seeded_user_public_keys() -> Result<(
 )> {
     let signature = test_derivation_signature();
     let (note_keypair, encryption_keypair) =
-        encryption::derive_encryption_and_note_keypairs(signature)?;
+        encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature)?;
     Ok((note_keypair.public, encryption_keypair.public))
 }
 
@@ -67,7 +67,7 @@ pub fn seeded_user_public_keys() -> Result<(
 /// spent.
 pub fn seeded_note_nullifier(commitment: &Field, leaf_index: u32) -> Result<Field> {
     let (note_keypair, _) =
-        encryption::derive_encryption_and_note_keypairs(test_derivation_signature())?;
+        encryption::derive_encryption_and_note_keypairs(Curve::Bn254, test_derivation_signature())?;
     expected_nullifier_for_note(&note_keypair, commitment, leaf_index)
 }
 
@@ -93,7 +93,7 @@ pub fn seed_prove_wallet(
 
     let signature = test_derivation_signature();
     let (note_keypair, encryption_keypair) =
-        encryption::derive_encryption_and_note_keypairs(signature.clone())?;
+        encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature.clone())?;
     let membership_blinding = encryption::derive_membership_blinding(&signature, network)?;
 
     storage.save_encryption_and_note_keypairs(
@@ -121,6 +121,7 @@ pub fn seed_prove_wallet(
 
         let amount_field_le = Field::from(amount).to_le_bytes();
         let commitment_le = crypto::compute_commitment(
+            Curve::Bn254,
             &amount_field_le,
             note_keypair.public.as_ref(),
             &blinding.to_le_bytes(),
@@ -380,7 +381,7 @@ pub fn apply_proved_step(
 
     let signature = test_derivation_signature();
     let (note_keypair, encryption_keypair) =
-        encryption::derive_encryption_and_note_keypairs(signature.clone())?;
+        encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature.clone())?;
 
     let mut storage = open_storage(storage_path).context("open storage for apply step")?;
     let mut conn = open_connection(storage_path).context("open storage connection")?;
@@ -427,6 +428,7 @@ pub fn apply_proved_step(
         }
 
         let Some(derived) = notes::try_decrypt_and_derive_user_note(
+            Curve::Bn254,
             &note_keypair,
             &decryptor,
             &commitment,
@@ -490,7 +492,8 @@ fn chain_snapshot_from_storage(
 ) -> Result<TransactChainContext> {
     let storage = open_storage(storage_path).context("open storage for chain snapshot")?;
     let signature = test_derivation_signature();
-    let (note_keypair, _) = encryption::derive_encryption_and_note_keypairs(signature)?;
+    let (note_keypair, _) =
+        encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature)?;
     let note_pubkey_field = Field::try_from_le_bytes(*note_keypair.public.as_ref())?;
 
     let pool_leaves = storage.get_pool_commitment_leaves_ordered(pool_contract_id)?;
@@ -540,10 +543,14 @@ fn expected_nullifier_for_note(
     let commitment_le = commitment.to_le_bytes();
     let mut path_indices_le = [0u8; 32];
     path_indices_le[..8].copy_from_slice(&u64::from(leaf_index).to_le_bytes());
-    let signature =
-        crypto::compute_signature(&note_keypair.private.0, &commitment_le, &path_indices_le)?;
+    let signature = crypto::compute_signature(
+        Curve::Bn254,
+        &note_keypair.private.0,
+        &commitment_le,
+        &path_indices_le,
+    )?;
     let expected_nullifier =
-        crypto::compute_nullifier(&commitment_le, &path_indices_le, &signature)?;
+        crypto::compute_nullifier(Curve::Bn254, &commitment_le, &path_indices_le, &signature)?;
     let expected_nullifier: [u8; 32] = expected_nullifier
         .try_into()
         .map_err(|v: Vec<u8>| anyhow::anyhow!("nullifier: expected 32 bytes, got {}", v.len()))?;

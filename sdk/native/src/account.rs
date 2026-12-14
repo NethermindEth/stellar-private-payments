@@ -187,8 +187,11 @@ impl Account {
         )
         .context("check the key-derivation signature")?;
         let (note_keypair, encryption_keypair) =
-            crate::zk::encryption::derive_encryption_and_note_keypairs(signature.clone())
-                .context("derive privacy keypairs")?;
+            crate::zk::encryption::derive_encryption_and_note_keypairs(
+                self.contract_config.curve,
+                signature.clone(),
+            )
+            .context("derive privacy keypairs")?;
         let membership_blinding = crate::zk::encryption::derive_membership_blinding(
             &signature,
             &self.contract_config.network,

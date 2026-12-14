@@ -69,6 +69,8 @@ pub struct DisclosureInputs {
 pub struct DisclosureProveParams {
     pub notes: Vec<DisclosureInputs>,
     pub context: DisclosureContext,
+    /// Curve of the deployment the notes are in.
+    pub curve: Curve,
 }
 
 pub enum BuildDisclosureInputs {

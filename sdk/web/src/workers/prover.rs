@@ -414,6 +414,7 @@ pub(crate) async fn router(req: ProverWorkerRequest) -> Result<ProverWorkerRespo
             let params = SelectiveDisclosureParams {
                 notes,
                 ext_context_hash,
+                curve: req.curve,
             };
 
             let artifacts = selective_disclosure(params)?;

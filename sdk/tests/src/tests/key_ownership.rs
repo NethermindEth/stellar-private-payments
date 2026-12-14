@@ -4,7 +4,7 @@
 use anyhow::Result;
 use stellar_private_payments::{
     prover::ProverEngine,
-    types::{Field, KEY_OWNERSHIP_CIRCUIT, NotePrivateKey, NotePublicKey},
+    types::{Curve, Field, KEY_OWNERSHIP_CIRCUIT, NotePrivateKey, NotePublicKey},
     zk::{
         crypto::derive_public_key,
         encryption::{registration_digest, registration_hash},
@@ -26,13 +26,14 @@ fn engine() -> Result<ProverEngine> {
 fn params(private_key: u8, registration_hash: Field) -> Result<KeyOwnershipParams> {
     let mut note_private_key = [0u8; 32];
     note_private_key[0] = private_key;
-    let note_public_key: [u8; 32] = derive_public_key(&note_private_key)?
+    let note_public_key: [u8; 32] = derive_public_key(Curve::Bn254, &note_private_key)?
         .try_into()
         .map_err(|_| anyhow::anyhow!("public key is not 32 bytes"))?;
     Ok(KeyOwnershipParams {
         note_private_key: NotePrivateKey(note_private_key),
         note_public_key: NotePublicKey(note_public_key),
         registration_hash,
+        curve: Curve::Bn254,
     })
 }
 

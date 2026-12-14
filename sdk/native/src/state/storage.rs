@@ -2426,7 +2426,7 @@ mod tests {
         // Create an account with keypairs.
         let signature = KeyDerivationSignature(vec![1u8; 64]);
         let (note_keypair, enc_keypair) =
-            encryption::derive_encryption_and_note_keypairs(signature.clone())?;
+            encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature.clone())?;
         let membership_blinding = encryption::derive_membership_blinding(&signature, "testnet")?;
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
@@ -2451,6 +2451,7 @@ mod tests {
 
         let amount_field_le = Field::from(amount).to_le_bytes();
         let commitment_le = crypto::compute_commitment(
+            Curve::Bn254,
             &amount_field_le,
             note_keypair.public.as_ref(),
             &blinding.to_le_bytes(),
@@ -2482,6 +2483,7 @@ mod tests {
                           row: &PoolCommitmentRow|
          -> Result<Option<DerivedUserNoteRow>> {
             let opt = crate::zk::notes::try_decrypt_and_derive_user_note(
+                Curve::Bn254,
                 &account.keys.note_keypair,
                 account.decryptor()?,
                 &row.commitment,
@@ -2514,12 +2516,17 @@ mod tests {
         let mut path_indices_le = [0u8; 32];
         path_indices_le[..8].copy_from_slice(&(u64::from(leaf_index)).to_le_bytes());
         let signature = crypto::compute_signature(
+            Curve::Bn254,
             &note_keypair.private.0,
             &commitment.to_le_bytes(),
             &path_indices_le,
         )?;
-        let nullifier_le =
-            crypto::compute_nullifier(&commitment.to_le_bytes(), &path_indices_le, &signature)?;
+        let nullifier_le = crypto::compute_nullifier(
+            Curve::Bn254,
+            &commitment.to_le_bytes(),
+            &path_indices_le,
+            &signature,
+        )?;
         let nullifier_le: [u8; 32] = nullifier_le.try_into().map_err(|v: Vec<u8>| {
             anyhow::anyhow!("nullifier: expected 32 bytes, got {}", v.len())
         })?;
@@ -2555,7 +2562,7 @@ mod tests {
 
         let signature = KeyDerivationSignature(vec![1u8; 64]);
         let (note_keypair, enc_keypair) =
-            encryption::derive_encryption_and_note_keypairs(signature.clone())?;
+            encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature.clone())?;
         let membership_blinding = encryption::derive_membership_blinding(&signature, "testnet")?;
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
@@ -2569,6 +2576,7 @@ mod tests {
         let amount = NoteAmount::from(5);
         let blinding = Field::from(NoteAmount::from(7));
         let commitment_le: [u8; 32] = crypto::compute_commitment(
+            Curve::Bn254,
             &Field::from(amount).to_le_bytes(),
             note_keypair.public.as_ref(),
             &blinding.to_le_bytes(),
@@ -2762,9 +2770,9 @@ mod tests {
         let signature_1 = KeyDerivationSignature(vec![1u8; 64]);
         let signature_2 = KeyDerivationSignature(vec![3u8; 64]);
         let (note_keypair_1, enc_keypair_1) =
-            encryption::derive_encryption_and_note_keypairs(signature_1.clone())?;
+            encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature_1.clone())?;
         let (note_keypair_2, enc_keypair_2) =
-            encryption::derive_encryption_and_note_keypairs(signature_2.clone())?;
+            encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature_2.clone())?;
         let membership_blinding_1 =
             encryption::derive_membership_blinding(&signature_1, "testnet")?;
         let membership_blinding_2 =
@@ -2803,7 +2811,7 @@ mod tests {
     fn keys_for(seed: u8) -> Result<(NoteKeyPair, EncryptionKeyPair, Field)> {
         let signature = KeyDerivationSignature(vec![seed; 64]);
         let (note_keypair, enc_keypair) =
-            encryption::derive_encryption_and_note_keypairs(signature.clone())?;
+            encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature.clone())?;
         let membership_blinding = encryption::derive_membership_blinding(&signature, "testnet")?;
         Ok((note_keypair, enc_keypair, membership_blinding))
     }
@@ -2874,6 +2882,7 @@ mod tests {
         let blinding = Field::try_from_le_bytes([7; 32].map(|b| b & 0x0f))?;
         let commitment = Field::try_from_le_bytes(
             crypto::compute_commitment(
+                Curve::Bn254,
                 &Field::from(amount).to_le_bytes(),
                 note_b.public.as_ref(),
                 &blinding.to_le_bytes(),
@@ -2898,6 +2907,7 @@ mod tests {
                           row: &PoolCommitmentRow|
          -> Result<Option<DerivedUserNoteRow>> {
             let opt = crate::zk::notes::try_decrypt_and_derive_user_note(
+                Curve::Bn254,
                 &account.keys.note_keypair,
                 account.decryptor()?,
                 &row.commitment,
@@ -2933,7 +2943,7 @@ mod tests {
 
         let signature = KeyDerivationSignature(vec![1u8; 64]);
         let (note_keypair, enc_keypair) =
-            encryption::derive_encryption_and_note_keypairs(signature.clone())?;
+            encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature.clone())?;
         let membership_blinding = encryption::derive_membership_blinding(&signature, "testnet")?;
 
         storage.save_encryption_and_note_keypairs(
@@ -3285,7 +3295,7 @@ mod tests {
 
         let sig = KeyDerivationSignature(vec![1u8; 64]);
         let (note_keypair, enc_keypair) =
-            encryption::derive_encryption_and_note_keypairs(sig.clone())?;
+            encryption::derive_encryption_and_note_keypairs(Curve::Bn254, sig.clone())?;
         let membership_blinding = encryption::derive_membership_blinding(&sig, "testnet")?;
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
@@ -3303,6 +3313,7 @@ mod tests {
 
         let amount_field_le = Field::from(amount).to_le_bytes();
         let commitment_le = crypto::compute_commitment(
+            Curve::Bn254,
             &amount_field_le,
             note_keypair.public.as_ref(),
             &blinding.to_le_bytes(),
@@ -3332,6 +3343,7 @@ mod tests {
                           row: &PoolCommitmentRow|
          -> Result<Option<DerivedUserNoteRow>> {
             let opt = crate::zk::notes::try_decrypt_and_derive_user_note(
+                Curve::Bn254,
                 &account.keys.note_keypair,
                 account.decryptor()?,
                 &row.commitment,
@@ -3368,7 +3380,7 @@ mod tests {
 
         let sig = KeyDerivationSignature(vec![1u8; 64]);
         let (note_keypair, enc_keypair) =
-            encryption::derive_encryption_and_note_keypairs(sig.clone())?;
+            encryption::derive_encryption_and_note_keypairs(Curve::Bn254, sig.clone())?;
         let membership_blinding = encryption::derive_membership_blinding(&sig, "testnet")?;
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
@@ -3386,6 +3398,7 @@ mod tests {
 
         let amount_field_le = Field::from(amount).to_le_bytes();
         let commitment_le = crypto::compute_commitment(
+            Curve::Bn254,
             &amount_field_le,
             note_keypair.public.as_ref(),
             &blinding.to_le_bytes(),
@@ -3415,6 +3428,7 @@ mod tests {
                           row: &PoolCommitmentRow|
          -> Result<Option<DerivedUserNoteRow>> {
             let opt = crate::zk::notes::try_decrypt_and_derive_user_note(
+                Curve::Bn254,
                 &account.keys.note_keypair,
                 account.decryptor()?,
                 &row.commitment,
@@ -3434,12 +3448,17 @@ mod tests {
         let mut path_indices_le = [0u8; 32];
         path_indices_le[..8].copy_from_slice(&(u64::from(leaf_index)).to_le_bytes());
         let signature = crypto::compute_signature(
+            Curve::Bn254,
             &note_keypair.private.0,
             &commitment.to_le_bytes(),
             &path_indices_le,
         )?;
-        let nullifier_le =
-            crypto::compute_nullifier(&commitment.to_le_bytes(), &path_indices_le, &signature)?;
+        let nullifier_le = crypto::compute_nullifier(
+            Curve::Bn254,
+            &commitment.to_le_bytes(),
+            &path_indices_le,
+            &signature,
+        )?;
         let nullifier_le: [u8; 32] = nullifier_le.try_into().map_err(|v: Vec<u8>| {
             anyhow::anyhow!("nullifier: expected 32 bytes, got {}", v.len())
         })?;
@@ -3664,7 +3683,7 @@ mod tests {
     fn save_copies(storage: &mut Storage, pool: &str, leaf_indices: &[u32]) -> Result<Field> {
         let sig = KeyDerivationSignature(vec![1u8; 64]);
         let (note_keypair, enc_keypair) =
-            encryption::derive_encryption_and_note_keypairs(sig.clone())?;
+            encryption::derive_encryption_and_note_keypairs(Curve::Bn254, sig.clone())?;
         let membership_blinding = encryption::derive_membership_blinding(&sig, "testnet")?;
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
@@ -3680,6 +3699,7 @@ mod tests {
         blinding_le[0] = 7;
         let blinding = Field::try_from_le_bytes(blinding_le)?;
         let commitment_le = crypto::compute_commitment(
+            Curve::Bn254,
             &Field::from(amount).to_le_bytes(),
             note_keypair.public.as_ref(),
             &blinding.to_le_bytes(),
@@ -3728,6 +3748,7 @@ mod tests {
                           row: &PoolCommitmentRow|
          -> Result<Option<DerivedUserNoteRow>> {
             let opt = crate::zk::notes::try_decrypt_and_derive_user_note(
+                Curve::Bn254,
                 &account.keys.note_keypair,
                 account.decryptor()?,
                 &row.commitment,
@@ -4006,6 +4027,7 @@ mod tests {
         let ct = note.encrypt(&admin, &generate_gvk_nonce()?, 0)?;
 
         let commitment_le = crypto::compute_commitment(
+            Curve::Bn254,
             &note.amount.to_le_bytes(),
             &note.pk.to_le_bytes(),
             &note.blinding.to_le_bytes(),

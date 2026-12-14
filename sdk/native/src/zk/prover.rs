@@ -867,7 +867,7 @@ mod tests {
     #[ignore = "needs target/circuits-artifacts/keyOwnership.r1cs (make circuits)"]
     fn chunked_msm_assembly_equals_ark_groth16_on_key_ownership() {
         use crate::{
-            types::{Field, NotePrivateKey, NotePublicKey},
+            types::{Curve, Field, NotePrivateKey, NotePublicKey},
             zk::{
                 chunked_msm,
                 crypto::derive_public_key,
@@ -890,7 +890,7 @@ mod tests {
 
         let mut note_private_key = [0u8; 32];
         note_private_key[0] = 7;
-        let note_public_key = derive_public_key(&note_private_key)
+        let note_public_key = derive_public_key(Curve::Bn254, &note_private_key)
             .expect("derive public key")
             .try_into()
             .expect("32 bytes");
@@ -898,6 +898,7 @@ mod tests {
             note_private_key: NotePrivateKey(note_private_key),
             note_public_key: NotePublicKey(note_public_key),
             registration_hash: Field::ONE,
+            curve: Curve::Bn254,
         })
         .expect("circuit inputs");
         let witness_bytes = WitnessCalculator::from_graph(&read(

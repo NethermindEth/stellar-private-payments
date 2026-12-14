@@ -254,7 +254,7 @@ mod tests {
         state::Storage as SqliteStorage,
         storage::LocalStorage,
         types::{
-            BabyJubJubPoint, ContractEvent, ContractsEventData, NewCommitmentEvent,
+            BabyJubJubPoint, ContractEvent, ContractsEventData, Curve, NewCommitmentEvent,
             NewNullifierEvent, NoteAmount,
         },
         zk::{
@@ -270,6 +270,7 @@ mod tests {
 
     fn commitment_for(note: &GvkNote) -> anyhow::Result<Field> {
         let commitment_le = crypto::compute_commitment(
+            Curve::Bn254,
             &note.amount.to_le_bytes(),
             &note.pk.to_le_bytes(),
             &note.blinding.to_le_bytes(),

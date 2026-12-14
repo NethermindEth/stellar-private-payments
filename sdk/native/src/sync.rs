@@ -2131,7 +2131,7 @@ mod tests {
         use crate::{
             Client, LocalSigner, SignerHandle,
             chain::field_to_scval_u256,
-            types::{Field, NoteAmount, NoteOwnerAddress, SignerAddress},
+            types::{Curve, Field, NoteAmount, NoteOwnerAddress, SignerAddress},
             zk::{crypto::compute_commitment, encryption},
         };
         use stellar_xdr::{self as xdr, WriteXdr};
@@ -2164,6 +2164,7 @@ mod tests {
         let forged_amount = NoteAmount::from(1_000_000_000u128);
         let blinding = encryption::generate_random_blinding().expect("blinding");
         let commitment: [u8; 32] = compute_commitment(
+            Curve::Bn254,
             &Field::from(forged_amount).to_le_bytes(),
             note_public_key.as_ref(),
             &blinding.to_le_bytes(),

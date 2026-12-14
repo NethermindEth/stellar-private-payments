@@ -11,8 +11,8 @@
 
 use crate::{
     types::{
-        BabyJubJubPoint, Field, GlobalViewKeyCiphertext, GlobalViewKeyMemo, GlobalViewKeyMode,
-        GvkMode, NoteAmount,
+        BabyJubJubPoint, Curve, Field, GlobalViewKeyCiphertext, GlobalViewKeyMemo,
+        GlobalViewKeyMode, GvkMode, NoteAmount,
     },
     zk::{
         babyjub::{self, Point},
@@ -133,6 +133,7 @@ impl GvkRecoveredNote {
         }
 
         let computed = crypto::compute_commitment(
+            Curve::Bn254,
             &self.amount.to_le_bytes(),
             &self.pk.to_le_bytes(),
             &self.blinding.to_le_bytes(),
@@ -384,6 +385,7 @@ mod tests {
         let note = sample_note();
         let ct = note.encrypt(&admin, &field(5), 0)?;
         let commitment_le = crypto::compute_commitment(
+            Curve::Bn254,
             &note.amount.to_le_bytes(),
             &note.pk.to_le_bytes(),
             &note.blinding.to_le_bytes(),

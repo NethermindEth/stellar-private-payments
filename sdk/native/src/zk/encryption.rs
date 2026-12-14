@@ -32,10 +32,10 @@
 //! think)
 use crate::{
     types::{
-        EncryptionKeyPair, EncryptionPrivateKey, EncryptionPublicKey, Field,
+        Curve, EncryptionKeyPair, EncryptionPrivateKey, EncryptionPublicKey, Field,
         KeyDerivationSignature, NoteAmount, NoteKeyPair, NotePrivateKey, NotePublicKey,
     },
-    zk::crypto::derive_public_key,
+    zk::crypto::derive_public_key_internal,
 };
 use anyhow::{Result, anyhow};
 use ark_ff::PrimeField;
@@ -50,7 +50,7 @@ use sha2::{
     digest::{Output, array::Array},
 };
 use zeroize::Zeroizing;
-use zk_primitives::{Bn254, ProvingCurve};
+use zk_primitives::{Bn254, ProvingCurve, with_curve};
 
 type Fr = <Bn254 as ProvingCurve>::Fr;
 
@@ -152,25 +152,17 @@ protected only on a best-effort basis by zeroizing memory after use. Protection 
 side-channel or timing attacks, a weak system random number generator, or other memory \
 disclosure cannot be guaranteed.";
 
-/// Keypairs derivation.
+/// Keypairs derivation. The note key is a scalar of `curve`; the encryption
+/// key does not depend on the curve.
 ///
 /// # Security
 /// Secret material is wiped from memory on a best-effort basis only (see
 /// [`MEMORY_PROTECTION_WARNING`]).
 pub fn derive_encryption_and_note_keypairs(
+    curve: Curve,
     signature: KeyDerivationSignature,
 ) -> Result<(NoteKeyPair, EncryptionKeyPair)> {
-    let note_private_key = derive_note_private_key(&signature)?;
-    let pubkey = derive_public_key(&note_private_key.0)?;
-    let note_public_key = NotePublicKey(
-        pubkey
-            .try_into()
-            .map_err(|e: Vec<u8>| anyhow::anyhow!("Expected 32 bytes, but got {}", e.len()))?,
-    );
-    let note_keypair = NoteKeyPair {
-        private: note_private_key,
-        public: note_public_key,
-    };
+    let note_keypair = with_curve!(curve, C => derive_note_keypair::<C>(&signature))?;
     let encryption_keypair = derive_keypair_from_signature(&signature)?;
     Ok((note_keypair, encryption_keypair))
 }
@@ -259,26 +251,40 @@ fn derive_keypair_from_signature(signature: &KeyDerivationSignature) -> Result<E
 ///
 /// # Returns
 /// 32 bytes: Note private key (BN254 scalar, little-endian)
-fn derive_note_private_key(signature: &KeyDerivationSignature) -> Result<NotePrivateKey> {
+fn derive_note_keypair<C: ProvingCurve>(signature: &KeyDerivationSignature) -> Result<NoteKeyPair> {
+    let (private, scalar) = derive_note_private_key::<C>(signature)?;
+    let public = derive_public_key_internal::<C>(scalar);
+    let mut public_key = NotePublicKey([0u8; 32]);
+    public
+        .serialize_compressed(&mut public_key.0[..])
+        .expect("Serialization failed");
+    Ok(NoteKeyPair {
+        private,
+        public: public_key,
+    })
+}
+
+/// The note private key, as bytes and as a scalar of `C`.
+fn derive_note_private_key<C: ProvingCurve>(
+    signature: &KeyDerivationSignature,
+) -> Result<(NotePrivateKey, C::Fr)> {
     let KeyDerivationSignature(signature) = signature;
     if signature.len() != 64 {
         return Err(anyhow!("Signature must be 64 bytes (Ed25519)"));
     }
 
     // Hash the shared signature with an explicit domain tag before reducing to
-    // the BN254 field.
+    // the curve's scalar field.
     let key = hash_signature_with_domain(signature, NOTE_KEY_DOMAIN);
 
-    // Reduce to BN254 module
-    let field = Fr::from_le_bytes_mod_order(&key[..]);
-
-    // Serialize into bytes
-    // Serialized in place into the key's own storage, for the same reason.
+    // Serialized in place into the key's own storage, so there is no extra
+    // copy to wipe.
+    let scalar = C::Fr::from_le_bytes_mod_order(&key[..]);
     let mut private = NotePrivateKey([0u8; 32]);
-    field
+    scalar
         .serialize_compressed(&mut private.0[..])
         .expect("Serialization failed");
-    Ok(private)
+    Ok((private, scalar))
 }
 
 /// Finishes `hasher` straight into a buffer that is wiped on drop. `finalize()`
@@ -728,7 +734,8 @@ mod tests {
     #[test]
     fn test_domain_separation_between_note_and_encryption_keys() {
         let signature = KeyDerivationSignature(vec![7u8; 64]);
-        let note_key = derive_note_private_key(&signature).expect("note derivation failed");
+        let (note_key, _) =
+            derive_note_private_key::<Bn254>(&signature).expect("note derivation failed");
         let enc_key =
             derive_keypair_from_signature(&signature).expect("encryption derivation failed");
         assert_ne!(note_key.0, enc_key.private.0);
@@ -1030,7 +1037,8 @@ mod known_answer_tests {
     #[cfg_attr(not(target_arch = "wasm32"), test)]
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
     fn keys_derived_from_a_fixed_signature_are_pinned() {
-        let (note, enc) = derive_encryption_and_note_keypairs(signature()).expect("derivation");
+        let (note, enc) =
+            derive_encryption_and_note_keypairs(Curve::Bn254, signature()).expect("derivation");
         assert_eq!(hex::encode(note.private.0), NOTE_PRIVATE_KEY);
         assert_eq!(hex::encode(note.public.0), NOTE_PUBLIC_KEY);
         assert_eq!(hex::encode(enc.private.0), ENCRYPTION_PRIVATE_KEY);
@@ -1057,7 +1065,8 @@ mod known_answer_tests {
     #[cfg_attr(not(target_arch = "wasm32"), test)]
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
     fn a_pinned_ciphertext_still_decrypts() {
-        let (_, enc) = derive_encryption_and_note_keypairs(signature()).expect("derivation");
+        let (_, enc) =
+            derive_encryption_and_note_keypairs(Curve::Bn254, signature()).expect("derivation");
         let ciphertext = hex::decode(NOTE_CIPHERTEXT.trim()).expect("hex");
         assert_eq!(ciphertext.len(), 1184);
         let (amount, blinding) = NoteDecryptor::new(&enc.private)
@@ -1076,7 +1085,8 @@ mod known_answer_tests {
     #[cfg_attr(not(target_arch = "wasm32"), test)]
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
     fn a_prepared_key_decrypts_many_outputs() {
-        let (_, enc) = derive_encryption_and_note_keypairs(signature()).expect("derivation");
+        let (_, enc) =
+            derive_encryption_and_note_keypairs(Curve::Bn254, signature()).expect("derivation");
         let decryptor = NoteDecryptor::new(&enc.private).expect("key");
         let ciphertext = hex::decode(NOTE_CIPHERTEXT.trim()).expect("hex");
 
@@ -1099,14 +1109,16 @@ mod known_answer_tests {
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
     fn a_prepared_key_skips_what_is_not_addressed_to_it() {
         let other = KeyDerivationSignature(vec![1u8; 64]);
-        let (_, enc) = derive_encryption_and_note_keypairs(other).expect("derivation");
+        let (_, enc) =
+            derive_encryption_and_note_keypairs(Curve::Bn254, other).expect("derivation");
         let decryptor = NoteDecryptor::new(&enc.private).expect("key");
         let ciphertext = hex::decode(NOTE_CIPHERTEXT.trim()).expect("hex");
         assert!(decryptor.decrypt_output_note(&ciphertext).is_none());
 
         let mut tampered = ciphertext.clone();
         tampered[ENCRYPTED_OUTPUT_LEN - 1] ^= 1;
-        let (_, mine) = derive_encryption_and_note_keypairs(signature()).expect("derivation");
+        let (_, mine) =
+            derive_encryption_and_note_keypairs(Curve::Bn254, signature()).expect("derivation");
         let mine = NoteDecryptor::new(&mine.private).expect("key");
         assert!(mine.decrypt_output_note(&tampered).is_none());
         for len in [0, 1, ENCRYPTED_OUTPUT_LEN - 1, ENCRYPTED_OUTPUT_LEN + 1] {
@@ -1117,7 +1129,8 @@ mod known_answer_tests {
     #[cfg_attr(not(target_arch = "wasm32"), test)]
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
     fn a_prepared_key_does_not_print() {
-        let (_, enc) = derive_encryption_and_note_keypairs(signature()).expect("derivation");
+        let (_, enc) =
+            derive_encryption_and_note_keypairs(Curve::Bn254, signature()).expect("derivation");
         let decryptor = NoteDecryptor::new(&enc.private).expect("key");
         let printed = format!("{decryptor:?}");
         assert_eq!(printed, "NoteDecryptor(<redacted>)");
@@ -1128,7 +1141,8 @@ mod known_answer_tests {
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
     fn a_pinned_ciphertext_is_not_readable_by_another_key() {
         let other = KeyDerivationSignature(vec![1u8; 64]);
-        let (_, enc) = derive_encryption_and_note_keypairs(other).expect("derivation");
+        let (_, enc) =
+            derive_encryption_and_note_keypairs(Curve::Bn254, other).expect("derivation");
         let ciphertext = hex::decode(NOTE_CIPHERTEXT.trim()).expect("hex");
         let decryptor = NoteDecryptor::new(&enc.private).expect("key");
         assert!(decryptor.decrypt_output_note(&ciphertext).is_none());
@@ -1147,7 +1161,8 @@ mod known_answer_tests {
         use base64::{Engine as _, engine::general_purpose::STANDARD};
         let bytes = STANDARD.decode(CLI_SIGNATURE_B64).expect("base64");
         let (note, enc) =
-            derive_encryption_and_note_keypairs(KeyDerivationSignature(bytes)).expect("keys");
+            derive_encryption_and_note_keypairs(Curve::Bn254, KeyDerivationSignature(bytes))
+                .expect("keys");
         assert_eq!(
             hex::encode(note.private.0),
             "427ef402c9f0a1acfce1a241ef21941fd06d5702c01cd91a77ba25b441bac029"
