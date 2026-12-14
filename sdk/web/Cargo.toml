@@ -73,6 +73,7 @@ wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
 web-sys = { workspace = true, features = ["DomException"] }
 zeroize = { workspace = true }
+zk-primitives = { workspace = true }
 
 # `wasm-bindgen-rayon` refuses to compile without atomics, so it is only a
 # dependency of builds that have them.

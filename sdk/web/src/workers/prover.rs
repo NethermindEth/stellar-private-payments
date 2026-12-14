@@ -39,12 +39,15 @@ use stellar_private_payments::{
             DisclosureNote, KeyOwnershipParams, SelectiveDisclosureParams, TransactParams,
             selective_disclosure,
         },
-        prover::Prover as Groth16Prover,
+        prover,
         witness::WitnessCalculator,
     },
 };
 use tracing::Instrument;
 use wasm_bindgen::prelude::*;
+use zk_primitives::Bn254;
+
+type Groth16Prover = prover::Prover<Bn254>;
 
 const WORKER_NAME: &str = "WORKER-PROVER";
 

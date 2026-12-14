@@ -33,6 +33,7 @@ use soroban_utils::utils::MockToken;
 
 use ark_bn254::Fr as Scalar;
 use ark_ff::{BigInteger, PrimeField, Zero};
+use zk_primitives::{Bn254, ProvingCurve};
 
 /// Number of levels in the pool's commitment Merkle tree
 pub const LEVELS: usize = 20;
@@ -131,7 +132,7 @@ pub struct ProofResult {
     /// True when the proof verifies locally against the proving key's own
     /// verification key.
     pub verified: bool,
-    /// Uncompressed Soroban proof bytes: `A (64) || B (128) || C (64)`.
+    /// Uncompressed Soroban proof bytes: `A || B || C`.
     pub proof_uncompressed: Vec<u8>,
     /// Public inputs as little-endian field elements, 32 bytes each.
     pub public_inputs: Vec<u8>,
@@ -163,13 +164,13 @@ pub fn prove_with_graph(stem: &str, inputs: &Inputs) -> Result<ProofResult> {
     let pk_bytes = std::fs::read(&pk_path)
         .with_context(|| format!("failed to read proving key {}", pk_path.display()))?;
 
-    let prover = Prover::new(&pk_bytes, &r1cs_bytes)?;
+    let prover = Prover::<Bn254>::new(&pk_bytes, &r1cs_bytes)?;
     let proof_compressed = prover.prove_bytes(&witness_bytes)?;
     let public_inputs = prover.extract_public_inputs(&witness_bytes)?;
     let verified = prover.verify(&proof_compressed, &public_inputs)?;
     let proof_uncompressed = prover.proof_bytes_to_uncompressed(&proof_compressed)?;
     ensure!(
-        proof_uncompressed.len() == 256,
+        proof_uncompressed.len() == Bn254::ID.proof_bytes(),
         "unexpected uncompressed proof length: {}",
         proof_uncompressed.len()
     );

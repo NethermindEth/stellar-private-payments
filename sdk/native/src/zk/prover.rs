@@ -21,8 +21,7 @@ use crate::{
     },
 };
 use anyhow::{Result, anyhow};
-use ark_bn254::{Bn254, Fr, G1Affine, G2Affine};
-use ark_ff::{AdditiveGroup, BigInteger, Field, PrimeField};
+use ark_ff::PrimeField;
 use ark_groth16::{PreparedVerifyingKey, Proof, ProvingKey, VerifyingKey};
 use ark_relations::{
     gr1cs::{ConstraintSynthesizer, ConstraintSystemRef, SynthesisError, Variable},
@@ -33,66 +32,19 @@ use ark_snark::SNARK;
 use ark_std::rand::rngs::OsRng;
 use core::ops::AddAssign;
 use web_time::Instant;
+use zk_primitives::{ProvingCurve, soroban};
 
 use crate::zk::circom_reduction::CircomReduction;
 
-// Soroban-compatible encoding helpers.
-// Soroban's BN254 G2 uses c1||c0 (imaginary||real) ordering, while arkworks
-// uses c0||c1.
-
-/// Converts a BigInteger to 32-byte big-endian representation.
-fn bigint_to_be_32<B: BigInteger>(value: B) -> [u8; 32] {
-    let bytes = value.to_bytes_be();
-    let mut out = [0u8; 32];
-    let start = 32usize.saturating_sub(bytes.len());
-    out[start..].copy_from_slice(&bytes[..bytes.len().min(32)]);
-    out
+/// Uncompressed proof in Soroban's encoding, `A || B || C`.
+fn proof_to_uncompressed_bytes<C: ProvingCurve>(proof: &Proof<C::Engine>) -> Vec<u8> {
+    soroban::proof_bytes::<C>(&proof.a, &proof.b, &proof.c)
 }
 
-/// Converts a G1Affine point to 64-byte uncompressed big-endian format.
-/// Format: x (32 bytes BE) || y (32 bytes BE)
-fn g1_bytes_uncompressed(p: &G1Affine) -> [u8; 64] {
-    let mut out = [0u8; 64];
-    let x_bytes = bigint_to_be_32(p.x.into_bigint());
-    let y_bytes = bigint_to_be_32(p.y.into_bigint());
-    out[..32].copy_from_slice(&x_bytes);
-    out[32..].copy_from_slice(&y_bytes);
-    out
-}
-
-/// Converts a G2Affine point to 128-byte uncompressed format with Soroban
-/// ordering. Soroban/Ethereum-compatible: c1 (imaginary) || c0 (real) for each
-/// coordinate. Format: x.c1 || x.c0 || y.c1 || y.c0 (each 32 bytes BE)
-fn g2_bytes_uncompressed(p: &G2Affine) -> [u8; 128] {
-    let mut out = [0u8; 128];
-    let x0 = bigint_to_be_32(p.x.c0.into_bigint());
-    let x1 = bigint_to_be_32(p.x.c1.into_bigint());
-    let y0 = bigint_to_be_32(p.y.c0.into_bigint());
-    let y1 = bigint_to_be_32(p.y.c1.into_bigint());
-
-    // Soroban ordering: c1 || c0 for each coordinate
-    out[..32].copy_from_slice(&x1);
-    out[32..64].copy_from_slice(&x0);
-    out[64..96].copy_from_slice(&y1);
-    out[96..].copy_from_slice(&y0);
-    out
-}
-
-/// Converts a compressed arkworks proof to uncompressed bytes for Soroban
-/// contracts. Output: A (64 bytes) || B (128 bytes) || C (64 bytes) = 256 bytes
-/// total
-fn proof_to_uncompressed_bytes(proof: &Proof<Bn254>) -> Vec<u8> {
-    let mut out = Vec::with_capacity(256);
-    out.extend_from_slice(&g1_bytes_uncompressed(&proof.a));
-    out.extend_from_slice(&g2_bytes_uncompressed(&proof.b));
-    out.extend_from_slice(&g1_bytes_uncompressed(&proof.c));
-    out
-}
-
-fn verify_proof_with_processed_vk(
-    pvk: &PreparedVerifyingKey<Bn254>,
+fn verify_proof_with_processed_vk<C: ProvingCurve>(
+    pvk: &PreparedVerifyingKey<C::Engine>,
     expected_inputs: usize,
-    proof: &Proof<Bn254>,
+    proof: &Proof<C::Engine>,
     public_inputs_bytes: &[u8],
 ) -> Result<bool> {
     if !public_inputs_bytes.len().is_multiple_of(FIELD_SIZE) {
@@ -113,33 +65,31 @@ fn verify_proof_with_processed_vk(
         public_inputs.push(bytes_to_scalar(chunk)?);
     }
 
-    <ark_groth16::Groth16<Bn254, CircomReduction> as SNARK<Fr>>::verify_with_processed_vk(
-        pvk,
-        &public_inputs,
-        proof,
-    )
-    .map_err(|e| anyhow!("Verification error: {}", e))
+    <Groth16<C> as SNARK<C::Fr>>::verify_with_processed_vk(pvk, &public_inputs, proof)
+        .map_err(|e| anyhow!("Verification error: {}", e))
 }
+
+type Groth16<C> = ark_groth16::Groth16<<C as ProvingCurve>::Engine, CircomReduction>;
 
 /// A circuit that replays R1CS constraints with pre-computed witness
 ///
 /// This is used to create proofs from:
 /// 1. Pre-computed witness values (from Circom's witness calculator in JS)
 /// 2. Parsed R1CS constraints (from the .r1cs file)
-struct R1CSCircuit {
+struct R1CSCircuit<F> {
     /// The parsed R1CS constraints
-    r1cs: R1CS,
+    r1cs: R1CS<F>,
     /// Full witness including the "one" element at index 0
-    witness: Vec<Fr>,
+    witness: Vec<F>,
 }
 
-impl ConstraintSynthesizer<Fr> for R1CSCircuit {
-    fn generate_constraints(self, cs: ConstraintSystemRef<Fr>) -> Result<(), SynthesisError> {
+impl<F: PrimeField> ConstraintSynthesizer<F> for R1CSCircuit<F> {
+    fn generate_constraints(self, cs: ConstraintSystemRef<F>) -> Result<(), SynthesisError> {
         // The witness from Circom is structured as:
         // [0]: constant "1" (wire 0)
         // [1..=num_public]: public inputs (outputs first, then inputs)
         // [num_public+1..]: private witness values
-        if self.witness.first() != Some(&Fr::ONE) {
+        if self.witness.first() != Some(&F::ONE) {
             return Err(SynthesisError::Unsatisfiable);
         }
         if self
@@ -183,7 +133,7 @@ impl ConstraintSynthesizer<Fr> for R1CSCircuit {
             let value = if i < self.witness.len() {
                 self.witness[i]
             } else {
-                Fr::ZERO
+                F::ZERO
             };
             let var = cs.new_witness_variable(|| Ok(value))?;
             variables.push(var);
@@ -244,34 +194,34 @@ impl ConstraintSynthesizer<Fr> for R1CSCircuit {
 /// This is `ark-groth16`'s prover, except with the `parallel` feature: there
 /// the proof is assembled by `chunked_msm.rs`, which samples `r` and `s` the
 /// same way and returns the same proof for the same randomness.
-fn create_random_proof(
-    pk: &ProvingKey<Bn254>,
-    circuit: R1CSCircuit,
+fn create_random_proof<C: ProvingCurve>(
+    pk: &ProvingKey<C::Engine>,
+    circuit: R1CSCircuit<C::Fr>,
     rng: &mut OsRng,
-) -> Result<Proof<Bn254>, SynthesisError> {
+) -> Result<Proof<C::Engine>, SynthesisError> {
     #[cfg(feature = "parallel")]
     {
-        crate::zk::chunked_msm::create_random_proof::<Bn254, CircomReduction, _, _>(
+        crate::zk::chunked_msm::create_random_proof::<C::Engine, CircomReduction, _, _>(
             pk, circuit, rng,
         )
     }
     #[cfg(not(feature = "parallel"))]
     {
-        <ark_groth16::Groth16<Bn254, CircomReduction> as SNARK<Fr>>::prove(pk, circuit, rng)
+        <Groth16<C> as SNARK<C::Fr>>::prove(pk, circuit, rng)
     }
 }
 
 /// Prover instance holding the loaded keys and R1CS
-pub struct Prover {
+pub struct Prover<C: ProvingCurve> {
     /// Groth16 proving key
-    pk: ProvingKey<Bn254>,
+    pk: ProvingKey<C::Engine>,
     /// Processed verifying key (for fast verification)
-    pvk: PreparedVerifyingKey<Bn254>,
+    pvk: PreparedVerifyingKey<C::Engine>,
     /// Parsed R1CS constraints
-    r1cs: R1CS,
+    r1cs: R1CS<C::Fr>,
 }
 
-impl Prover {
+impl<C: ProvingCurve> Prover<C> {
     /// Create a new Prover instance from serialized keys and R1CS
     ///
     /// Uses unchecked deserialization since the proving key is trusted.
@@ -285,11 +235,11 @@ impl Prover {
         skip_all,
         fields(correlation_id = %correlation_id_or_new(), pk_len = pk_bytes.len(), r1cs_len = r1cs_bytes.len())
     )]
-    pub fn new(pk_bytes: &[u8], r1cs_bytes: &[u8]) -> Result<Prover> {
+    pub fn new(pk_bytes: &[u8], r1cs_bytes: &[u8]) -> Result<Self> {
         let start = Instant::now();
         tracing::debug!("loading compressed proving key and R1CS");
         // Deserialize proving key. Unchecked, proving key is trusted
-        let result = ProvingKey::<Bn254>::deserialize_compressed_unchecked(pk_bytes)
+        let result = ProvingKey::<C::Engine>::deserialize_compressed_unchecked(pk_bytes)
             .map_err(|e| anyhow!("Failed to load proving key: {}", e))
             .and_then(|pk| Self::from_pk(pk, r1cs_bytes));
         tracing::debug!(
@@ -319,11 +269,11 @@ impl Prover {
         skip_all,
         fields(correlation_id = %correlation_id_or_new(), pk_len = pk_bytes.len(), r1cs_len = r1cs_bytes.len())
     )]
-    pub fn new_from_uncompressed_pk(pk_bytes: &[u8], r1cs_bytes: &[u8]) -> Result<Prover> {
+    pub fn new_from_uncompressed_pk(pk_bytes: &[u8], r1cs_bytes: &[u8]) -> Result<Self> {
         let start = Instant::now();
         tracing::debug!("loading uncompressed proving key and R1CS");
         // Deserialize proving key. Unchecked, proving key is trusted.
-        let result = ProvingKey::<Bn254>::deserialize_uncompressed_unchecked(pk_bytes)
+        let result = ProvingKey::<C::Engine>::deserialize_uncompressed_unchecked(pk_bytes)
             .map_err(|e| anyhow!("Failed to load uncompressed proving key: {}", e))
             .and_then(|pk| Self::from_pk(pk, r1cs_bytes));
         tracing::debug!(
@@ -338,7 +288,7 @@ impl Prover {
     /// parse the R1CS, and validate that the key and circuit agree on the
     /// public-input count. Only the proving-key *encoding* differs between the
     /// two constructors; everything from here on is identical.
-    fn from_pk(pk: ProvingKey<Bn254>, r1cs_bytes: &[u8]) -> Result<Prover> {
+    fn from_pk(pk: ProvingKey<C::Engine>, r1cs_bytes: &[u8]) -> Result<Self> {
         // Extract verifying key from proving key
         let vk = pk.vk.clone();
 
@@ -351,7 +301,7 @@ impl Prover {
         }
 
         // Process verifying key for faster verification
-        let pvk = <ark_groth16::Groth16<Bn254, CircomReduction> as SNARK<Fr>>::process_vk(&vk)
+        let pvk = <Groth16<C> as SNARK<C::Fr>>::process_vk(&vk)
             .map_err(|e| anyhow!("Failed to process VK: {}", e))?;
 
         Ok(Prover { pk, pvk, r1cs })
@@ -434,7 +384,7 @@ impl Prover {
         }
 
         // Parse witness elements
-        let mut witness: Vec<Fr> = Vec::with_capacity(num_witness_elements);
+        let mut witness: Vec<C::Fr> = Vec::with_capacity(num_witness_elements);
         for chunk in witness_bytes.as_chunks::<FIELD_SIZE>().0 {
             witness.push(bytes_to_scalar(chunk)?);
         }
@@ -447,7 +397,7 @@ impl Prover {
 
         // Generate proof
         let mut rng = OsRng;
-        let result = create_random_proof(&self.pk, circuit, &mut rng)
+        let result = create_random_proof::<C>(&self.pk, circuit, &mut rng)
             .map_err(|e| anyhow!("Proof generation failed: {}", e));
         tracing::debug!(
             elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -492,8 +442,7 @@ impl Prover {
     /// Generate proof and return as uncompressed bytes compatiblew with
     /// Soroban.
     ///
-    /// Format: [A (64 bytes) || B (128 bytes) || C (64 bytes)] = 256 bytes
-    /// G2 points use Soroban-compatible c1||c0 (imaginary||real) ordering.
+    /// Format: [A || B || C], see [`soroban::proof_bytes`].
     #[tracing::instrument(
         name = "prove_bytes_uncompressed",
         skip_all,
@@ -521,7 +470,7 @@ impl Prover {
             ));
         }
 
-        let mut witness: Vec<Fr> = Vec::with_capacity(num_witness_elements);
+        let mut witness: Vec<C::Fr> = Vec::with_capacity(num_witness_elements);
         for chunk in witness_bytes.as_chunks::<FIELD_SIZE>().0 {
             witness.push(bytes_to_scalar(chunk)?);
         }
@@ -532,7 +481,7 @@ impl Prover {
         };
 
         let mut rng = OsRng;
-        let result = create_random_proof(&self.pk, circuit, &mut rng)
+        let result = create_random_proof::<C>(&self.pk, circuit, &mut rng)
             .map_err(|e| anyhow!("Proof generation failed: {}", e));
         tracing::debug!(
             elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -540,17 +489,17 @@ impl Prover {
         );
         let proof = result?;
 
-        Ok(proof_to_uncompressed_bytes(&proof))
+        Ok(proof_to_uncompressed_bytes::<C>(&proof))
     }
 
     /// Convert compressed proof bytes to uncompressed Soroban format.
     ///
     /// Input: compressed proof [A || B || C]
-    /// Output: uncompressed [A (64) || B (128) || C (64)] = 256 bytes
+    /// Output: uncompressed [A || B || C], see [`soroban::proof_bytes`]
     pub fn proof_bytes_to_uncompressed(&self, proof_bytes: &[u8]) -> Result<Vec<u8>> {
-        let proof = Proof::<Bn254>::deserialize_compressed(proof_bytes)
+        let proof = Proof::<C::Engine>::deserialize_compressed(proof_bytes)
             .map_err(|e| anyhow!("Failed to load proof: {}", e))?;
-        Ok(proof_to_uncompressed_bytes(&proof))
+        Ok(proof_to_uncompressed_bytes::<C>(&proof))
     }
 
     /// Get public inputs from witness
@@ -592,7 +541,7 @@ impl Prover {
     pub fn verify(&self, proof_bytes: &[u8], public_inputs_bytes: &[u8]) -> Result<bool> {
         let start = Instant::now();
         tracing::debug!("verifying proof");
-        let proof = Proof::<Bn254>::deserialize_compressed(proof_bytes)
+        let proof = Proof::<C::Engine>::deserialize_compressed(proof_bytes)
             .map_err(|e| anyhow!("Failed to load proof: {}", e))?;
         let expected_inputs = self
             .pk
@@ -601,8 +550,12 @@ impl Prover {
             .len()
             .checked_sub(1)
             .ok_or_else(|| anyhow!("Invalid verifying key"))?;
-        let result =
-            verify_proof_with_processed_vk(&self.pvk, expected_inputs, &proof, public_inputs_bytes);
+        let result = verify_proof_with_processed_vk::<C>(
+            &self.pvk,
+            expected_inputs,
+            &proof,
+            public_inputs_bytes,
+        );
         tracing::debug!(
             elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),
             "proof verification completed"
@@ -619,7 +572,7 @@ impl Prover {
     skip_all,
     fields(correlation_id = %correlation_id_or_new(), vk_len = vk_bytes.len(), proof_len = proof_bytes.len(), num_public_inputs = public_inputs_bytes.len() / FIELD_SIZE)
 )]
-pub fn verify_proof(
+pub fn verify_proof<C: ProvingCurve>(
     vk_bytes: &[u8],
     proof_bytes: &[u8],
     public_inputs_bytes: &[u8],
@@ -627,20 +580,20 @@ pub fn verify_proof(
     let start = Instant::now();
     tracing::debug!("verifying proof with standalone verifying key");
     // Deserialize verifying key
-    let vk = VerifyingKey::<Bn254>::deserialize_compressed(vk_bytes)
+    let vk = VerifyingKey::<C::Engine>::deserialize_compressed(vk_bytes)
         .map_err(|e| anyhow!("Failed to load VK: {}", e))?;
 
-    let result = <ark_groth16::Groth16<Bn254, CircomReduction> as SNARK<Fr>>::process_vk(&vk)
+    let result = <Groth16<C> as SNARK<C::Fr>>::process_vk(&vk)
         .map_err(|e| anyhow!("Failed to process VK: {}", e))
         .and_then(|pvk| {
-            let proof = Proof::<Bn254>::deserialize_compressed(proof_bytes)
+            let proof = Proof::<C::Engine>::deserialize_compressed(proof_bytes)
                 .map_err(|e| anyhow!("Failed to load proof: {}", e))?;
             let expected_inputs = vk
                 .gamma_abc_g1
                 .len()
                 .checked_sub(1)
                 .ok_or_else(|| anyhow!("Invalid verifying key"))?;
-            verify_proof_with_processed_vk(&pvk, expected_inputs, &proof, public_inputs_bytes)
+            verify_proof_with_processed_vk::<C>(&pvk, expected_inputs, &proof, public_inputs_bytes)
         });
     tracing::debug!(
         elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -665,9 +618,12 @@ mod tests {
         r1cs::{Constraint, LinearCombination, Term},
         serialization::scalar_to_bytes,
     };
-    use ark_bn254::{Fq, Fq2};
+    use ark_bn254::{Bn254 as Engine, Fq, Fq2, Fr, G1Affine, G2Affine};
+    use ark_ff::{AdditiveGroup, BigInteger, Field};
     use ark_groth16::Groth16;
     use std::vec;
+
+    type C = zk_primitives::Bn254;
 
     /// Trivial one-public-input circuit (`a * 1 = a`) used only to produce a
     /// real Groth16 proving key for serialization round-trip tests. It has
@@ -696,7 +652,7 @@ mod tests {
         // num_constraints(4) = 64 bytes.
         let mut header = Vec::new();
         header.extend_from_slice(&32u32.to_le_bytes()); // field_size
-        header.extend_from_slice(&[0u8; 32]); // prime (skipped by parser)
+        header.extend_from_slice(&Fr::MODULUS.to_bytes_le());
         header.extend_from_slice(&num_wires.to_le_bytes());
         header.extend_from_slice(&num_pub_out.to_le_bytes());
         header.extend_from_slice(&num_pub_in.to_le_bytes());
@@ -720,7 +676,7 @@ mod tests {
     /// verifying key.
     #[test]
     fn uncompressed_proving_key_round_trips() {
-        let pk = Groth16::<Bn254, CircomReduction>::generate_random_parameters_with_reduction(
+        let pk = Groth16::<Engine, CircomReduction>::generate_random_parameters_with_reduction(
             DummyCircuit,
             &mut OsRng,
         )
@@ -733,8 +689,8 @@ mod tests {
         // One public input => gamma_abc_g1.len() == 2 => num_public == 1.
         let r1cs_bytes = minimal_r1cs(1, 0, 2);
 
-        let prover =
-            Prover::new(&pk_compressed, &r1cs_bytes).expect("compressed construction should work");
+        let prover = Prover::<C>::new(&pk_compressed, &r1cs_bytes)
+            .expect("compressed construction should work");
 
         let uncompressed = prover
             .get_uncompressed_proving_key()
@@ -748,7 +704,7 @@ mod tests {
             pk_compressed.len()
         );
 
-        let prover2 = Prover::new_from_uncompressed_pk(&uncompressed, &r1cs_bytes)
+        let prover2 = Prover::<C>::new_from_uncompressed_pk(&uncompressed, &r1cs_bytes)
             .expect("uncompressed construction should work");
 
         // Full proving key survived the round trip byte-for-byte.
@@ -771,7 +727,7 @@ mod tests {
     /// In-memory R1CS for `y = x^7` with public `y` and private `x`, and a
     /// witness that satisfies it. Wires: 0 is one, 1 is `y`, 2 is `x`, 3..=7
     /// are `x^2..=x^6`.
-    fn power_r1cs() -> (R1CS, Vec<Fr>) {
+    fn power_r1cs() -> (R1CS<Fr>, Vec<Fr>) {
         let wire = |wire_id: u32| LinearCombination {
             terms: vec![Term {
                 wire_id,
@@ -807,8 +763,8 @@ mod tests {
     /// Decodes the Soroban proof encoding written by
     /// `proof_to_uncompressed_bytes`. `G1Affine::new` and `G2Affine::new`
     /// panic on a point that is off the curve or outside the subgroup.
-    fn proof_from_uncompressed_bytes(bytes: &[u8]) -> Proof<Bn254> {
-        assert_eq!(bytes.len(), 256);
+    fn proof_from_uncompressed_bytes(bytes: &[u8]) -> Proof<Engine> {
+        assert_eq!(bytes.len(), C::ID.proof_bytes());
         let fq = |i: usize| Fq::from_be_bytes_mod_order(&bytes[i * 32..(i + 1) * 32]);
         Proof {
             a: G1Affine::new(fq(0), fq(1)),
@@ -825,7 +781,7 @@ mod tests {
     #[test]
     fn proofs_from_every_entry_point_verify() {
         let (r1cs, witness) = power_r1cs();
-        let pk = Groth16::<Bn254, CircomReduction>::generate_random_parameters_with_reduction(
+        let pk = Groth16::<Engine, CircomReduction>::generate_random_parameters_with_reduction(
             R1CSCircuit {
                 r1cs: r1cs.clone(),
                 witness: witness.clone(),
@@ -833,9 +789,9 @@ mod tests {
             &mut OsRng,
         )
         .expect("groth16 setup should succeed");
-        let pvk =
-            <Groth16<Bn254, CircomReduction> as SNARK<Fr>>::process_vk(&pk.vk).expect("process vk");
-        let prover = Prover { pk, pvk, r1cs };
+        let pvk = <Groth16<Engine, CircomReduction> as SNARK<Fr>>::process_vk(&pk.vk)
+            .expect("process vk");
+        let prover = Prover::<C> { pk, pvk, r1cs };
 
         let witness_bytes: Vec<u8> = witness.iter().flat_map(scalar_to_bytes).collect();
         let public_inputs = prover
@@ -877,7 +833,7 @@ mod tests {
                     .proof_bytes_to_uncompressed(proof)
                     .expect("uncompressed")
                     .len(),
-                256
+                C::ID.proof_bytes()
             );
         }
 
@@ -925,7 +881,7 @@ mod tests {
             let path = format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"));
             std::fs::read(&path).unwrap_or_else(|e| panic!("read {path}: {e}"))
         };
-        let prover = Prover::new(
+        let prover = Prover::<C>::new(
             &read("deployments/testnet/circuit_keys/keyOwnership_proving_key.bin"),
             &read("target/circuits-artifacts/keyOwnership.r1cs"),
         )
@@ -969,16 +925,20 @@ mod tests {
             <Fr as ark_ff::UniformRand>::rand(&mut rng),
         );
         for (r, s) in [(r, s), (Fr::ZERO, s)] {
-            let reference = Groth16::<Bn254, CircomReduction>::create_proof_with_reduction(
+            let reference = Groth16::<Engine, CircomReduction>::create_proof_with_reduction(
                 circuit(),
                 &prover.pk,
                 r,
                 s,
             )
             .expect("reference proof");
-            let chunked =
-                chunked_msm::create_proof::<Bn254, CircomReduction, _>(circuit(), &prover.pk, r, s)
-                    .expect("chunked proof");
+            let chunked = chunked_msm::create_proof::<Engine, CircomReduction, _>(
+                circuit(),
+                &prover.pk,
+                r,
+                s,
+            )
+            .expect("chunked proof");
             assert_eq!(chunked, reference);
 
             let (mut chunked_bytes, mut reference_bytes) = (Vec::new(), Vec::new());

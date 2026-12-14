@@ -7,8 +7,11 @@
 
 #![no_std]
 
+extern crate alloc;
+
 mod curve;
 mod proving;
+pub mod soroban;
 
 pub use curve::{Curve, UnknownCurve};
 pub use proving::{Bn254, ProvingCurve};

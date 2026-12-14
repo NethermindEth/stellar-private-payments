@@ -17,6 +17,7 @@ use anyhow::{Context, Result, anyhow};
 use sha2::{Digest, Sha256};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use web_time::Instant;
+use zk_primitives::{Bn254, ProvingCurve};
 
 /// Domain prefix for `ext_context_hash` derivation.
 const CONTEXT_HASH_DOMAIN: &[u8] = b"disclosure-context-v1";
@@ -455,7 +456,7 @@ pub fn prove_receipt_proof(
     witness_bytes: &[u8],
 ) -> Result<ProvedReceiptProof> {
     let start = Instant::now();
-    let result = Prover::new(proving_key_bytes, r1cs_bytes)
+    let result = Prover::<Bn254>::new(proving_key_bytes, r1cs_bytes)
         .and_then(|prover| prove_receipt_proof_with_prover(&prover, witness_bytes));
     tracing::debug!(
         elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -483,8 +484,8 @@ pub fn prove_receipt_proof(
 /// Returns an error if proving fails, public input extraction fails, or the
 /// generated proof does not verify locally.
 #[tracing::instrument(skip(prover, witness_bytes), fields(correlation_id = %correlation_id_or_new(), stage = "disclosure_proof_generation_cached", witness_size = witness_bytes.len()))]
-pub fn prove_receipt_proof_with_prover(
-    prover: &Prover,
+pub fn prove_receipt_proof_with_prover<C: ProvingCurve>(
+    prover: &Prover<C>,
     witness_bytes: &[u8],
 ) -> Result<ProvedReceiptProof> {
     let start = Instant::now();
@@ -567,7 +568,7 @@ pub fn verify_receipt_proof(
         let circuit = validate_registered_receipt(receipt, expected_vk_hash)?;
         let proof_bytes = receipt.proof_compressed_bytes()?;
         let public_inputs = circuit.public_inputs_bytes(receipt)?;
-        verify_proof(vk_bytes, &proof_bytes, &public_inputs)
+        verify_proof::<Bn254>(vk_bytes, &proof_bytes, &public_inputs)
     })();
     tracing::debug!(
         elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),

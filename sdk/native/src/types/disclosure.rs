@@ -41,7 +41,8 @@ pub const SELECTIVE_DISCLOSURE_4_LEVELS: u32 = 20;
 /// Number of notes disclosed by `selectiveDisclosure_4`.
 pub const SELECTIVE_DISCLOSURE_4_N_NOTES: u32 = 4;
 /// Compressed Groth16 proof size used by arkworks for BN254 proofs.
-pub const COMPRESSED_GROTH16_PROOF_BYTES: usize = 128;
+pub const COMPRESSED_GROTH16_PROOF_BYTES: usize =
+    zk_primitives::Curve::Bn254.compressed_proof_bytes();
 
 /// Portable receipt proving ownership of one or more disclosed notes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

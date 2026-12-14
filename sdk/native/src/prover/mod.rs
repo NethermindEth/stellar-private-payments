@@ -18,6 +18,7 @@ use crate::{
     },
 };
 use anyhow::{Context, Result};
+use zk_primitives::{Bn254, ProvingCurve};
 
 use crate::{
     disclosure::{DisclosureProveParams, RegisteredCircuit},
@@ -29,7 +30,7 @@ use crate::{
 /// In-process Groth16 prover for transact circuits.
 pub struct ProverEngine {
     witness: WitnessCalculator,
-    prover: Groth16Prover,
+    prover: Groth16Prover<Bn254>,
 }
 
 impl ProverEngine {
@@ -150,7 +151,7 @@ impl ProverEngine {
     }
 
     /// Proves the `keyOwnership` circuit and returns the uncompressed proof
-    /// (256 bytes, the registry's `Groth16Proof` encoding).
+    /// (the registry's `Groth16Proof` encoding).
     pub fn prove_key_ownership(&self, params: KeyOwnershipParams) -> Result<Vec<u8>> {
         let circuit_inputs_json = serde_json::to_string(&key_ownership(&params)?)?;
         let witness_bytes = self
@@ -173,7 +174,7 @@ impl ProverEngine {
             anyhow::bail!("key ownership proof verification failed");
         }
         let proof_uncompressed = self.prover.proof_bytes_to_uncompressed(&proof_compressed)?;
-        if proof_uncompressed.len() != 256 {
+        if proof_uncompressed.len() != Bn254::ID.proof_bytes() {
             anyhow::bail!(
                 "unexpected uncompressed proof length: {}",
                 proof_uncompressed.len()
@@ -198,7 +199,7 @@ impl ProverEngine {
         }
 
         let proof_uncompressed = self.prover.proof_bytes_to_uncompressed(&proof_compressed)?;
-        if proof_uncompressed.len() != 256 {
+        if proof_uncompressed.len() != Bn254::ID.proof_bytes() {
             anyhow::bail!(
                 "unexpected uncompressed proof length: {}",
                 proof_uncompressed.len()
@@ -248,7 +249,7 @@ pub trait Prover {
     ) -> Result<bool, Error>;
 
     /// Proves ownership of a note key for the public key registry and returns
-    /// the uncompressed proof (256 bytes).
+    /// the uncompressed proof.
     async fn prove_key_ownership(&self, _params: KeyOwnershipParams) -> Result<Vec<u8>, Error> {
         Err(Error::Other(anyhow::anyhow!(
             "this prover cannot prove note key ownership"
