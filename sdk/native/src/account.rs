@@ -113,6 +113,7 @@ impl Account {
             .list_portfolio_balances(
                 self.user_address.as_str(),
                 &self.contract_config.key_derivation_message()?,
+                self.contract_config.curve,
                 &self.contract_config.portfolio_pools(),
             )
             .await
@@ -142,7 +143,11 @@ impl Account {
     pub async fn privacy_keys(&self) -> Result<(NotePublicKey, EncryptionPublicKey), Error> {
         let message = self.contract_config.key_derivation_message()?;
         self.storage
-            .privacy_keys(self.user_address.as_str(), &message)
+            .privacy_keys(
+                self.user_address.as_str(),
+                &message,
+                self.contract_config.curve,
+            )
             .await
     }
 
@@ -159,7 +164,11 @@ impl Account {
         let message = self.contract_config.key_derivation_message()?;
         if self
             .storage
-            .privacy_keys_exist(self.user_address.as_str(), &message)
+            .privacy_keys_exist(
+                self.user_address.as_str(),
+                &message,
+                self.contract_config.curve,
+            )
             .await?
         {
             return self.privacy_keys().await;
@@ -190,6 +199,7 @@ impl Account {
             .save_private_keys(
                 self.user_address.as_str(),
                 &message,
+                self.contract_config.curve,
                 &note_keypair,
                 &encryption_keypair,
                 &membership_blinding,
@@ -203,7 +213,11 @@ impl Account {
     pub async fn asp_secret(&self) -> Result<Field, Error> {
         let message = self.contract_config.key_derivation_message()?;
         self.storage
-            .asp_secret(self.user_address.as_str(), &message)
+            .asp_secret(
+                self.user_address.as_str(),
+                &message,
+                self.contract_config.curve,
+            )
             .await
     }
 
@@ -212,12 +226,20 @@ impl Account {
         let message = self.contract_config.key_derivation_message()?;
         let note = self
             .storage
-            .privacy_keys(self.user_address.as_str(), &message)
+            .privacy_keys(
+                self.user_address.as_str(),
+                &message,
+                self.contract_config.curve,
+            )
             .await?
             .0;
         let blinding = self
             .storage
-            .asp_secret(self.user_address.as_str(), &message)
+            .asp_secret(
+                self.user_address.as_str(),
+                &message,
+                self.contract_config.curve,
+            )
             .await?;
         crate::crypto::derive_asp_user_leaf(&note, &blinding)
     }
@@ -231,6 +253,7 @@ impl Account {
             .list_user_notes(
                 self.user_address.as_str(),
                 &self.contract_config.key_derivation_message()?,
+                self.contract_config.curve,
                 limit,
             )
             .await
@@ -285,6 +308,7 @@ impl Account {
             .build_registration_inputs(&RegistrationRequest {
                 user_address: self.user_address.as_str().to_string(),
                 kdf_domain: self.contract_config.key_derivation_message()?,
+                curve: self.contract_config.curve,
                 public_key_registry: self.contract_config.public_key_registry.clone(),
             })
             .await?;

@@ -14,7 +14,7 @@ use std::io::Write;
 use anyhow::{Context, Result, bail};
 use stellar_private_payments::{
     state::{DEFAULT_BOOTNODE_URL, SqliteStorage},
-    types::{ContractConfig, KeyDerivationSignature},
+    types::{ContractConfig, Curve, KeyDerivationSignature},
     zk::encryption::{
         derive_encryption_and_note_keypairs, derive_membership_blinding, verify_owner_signature,
     },
@@ -72,7 +72,11 @@ fn ensure_account_ready(
         );
     }
     if storage
-        .get_private_keys(&account.address, &deployment.key_derivation_message()?)?
+        .get_private_keys(
+            &account.address,
+            &deployment.key_derivation_message()?,
+            deployment.curve,
+        )?
         .is_none()
     {
         bail!(
@@ -118,7 +122,7 @@ pub fn run(config: &CliConfig, args: &OnboardArgs, json: bool) -> Result<()> {
     // 4. Derive privacy keys.
     let message = config.deployment.key_derivation_message()?;
     if storage
-        .get_private_keys(&account.address, &message)?
+        .get_private_keys(&account.address, &message, config.deployment.curve)?
         .is_some()
     {
         say(interactive, "Privacy keys already present.");
@@ -169,6 +173,7 @@ fn derive_and_save_keys(
         &account.address,
         &config.deployment.network,
         message,
+        config.deployment.curve,
         signature,
     )
 }
@@ -181,6 +186,7 @@ fn save_owner_keys(
     owner_address: &str,
     network: &str,
     message: &str,
+    curve: Curve,
     signature: KeyDerivationSignature,
 ) -> Result<()> {
     verify_owner_signature(owner_address, message, &signature)
@@ -196,6 +202,7 @@ fn save_owner_keys(
         .save_encryption_and_note_keypairs(
             owner_address,
             message,
+            curve,
             &note_keypair,
             &encryption_keypair,
             &membership_blinding,
@@ -344,6 +351,7 @@ mod tests {
             &account.address,
             "custom-network",
             &message(),
+            deployment().curve,
             derivation_signature(&owner),
         )
         .expect("store keys");
@@ -379,13 +387,14 @@ mod tests {
             owner.public_key(),
             "testnet",
             &message(),
+            deployment().curve,
             derivation_signature(&owner),
         )
         .expect("the owner's own signature must store keys");
 
         assert!(
             storage
-                .get_private_keys(owner.public_key(), &message())
+                .get_private_keys(owner.public_key(), &message(), deployment().curve)
                 .expect("read keys")
                 .is_some()
         );
@@ -402,6 +411,7 @@ mod tests {
             owner.public_key(),
             "testnet",
             &message(),
+            deployment().curve,
             derivation_signature(&other),
         )
         .expect_err("another account's signature must be refused");
@@ -412,7 +422,7 @@ mod tests {
         );
         assert!(
             storage
-                .get_private_keys(owner.public_key(), &message())
+                .get_private_keys(owner.public_key(), &message(), deployment().curve)
                 .expect("read keys")
                 .is_none()
         );

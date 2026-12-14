@@ -6,7 +6,7 @@ use crate::{
     planner::{SpendableNote, Transact},
     state::{SqliteStorage, StoredPrivateKeys},
     types::{
-        AspMembershipProof, AspMembershipSync, AspNonMembershipProof, BabyJubJubPoint,
+        AspMembershipProof, AspMembershipSync, AspNonMembershipProof, BabyJubJubPoint, Curve,
         EncryptionKeyPair, EncryptionPublicKey, ExtAmount, ExtData, Field, GlobalViewKeyCiphertext,
         GvkMode, NoteAmount, NoteKeyPair, NotePrivateKey, NotePublicKey, PolicyFlags, PoolInfo,
         SMT_DEPTH, TransactChainContext,
@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 pub struct TransactRequest {
     pub user_address: String,
     pub kdf_domain: String,
+    pub curve: Curve,
     pub pool_root: Option<Field>,
     pub pool_next_index: u32,
     pub pool_address: String,
@@ -100,12 +101,14 @@ pub(crate) fn transact_request_from_step(
     step: &Transact,
     user_address: &str,
     kdf_domain: &str,
+    curve: Curve,
     pool_address: &str,
     chain: &TransactChainContext,
 ) -> TransactRequest {
     TransactRequest {
         user_address: user_address.to_string(),
         kdf_domain: kdf_domain.to_string(),
+        curve,
         pool_root: Some(chain.pool_root),
         pool_next_index: chain.pool_next_index,
         pool_address: pool_address.to_string(),
@@ -303,7 +306,7 @@ pub fn build_transact_params(
     }
 
     let (note_privkey, note_pubkey, encryption_pubkey, membership_blinding) =
-        load_user_key_material(storage, &req.user_address, &req.kdf_domain)?;
+        load_user_key_material(storage, &req.user_address, &req.kdf_domain, req.curve)?;
 
     let membership_proof = if req.policy_flags.requires_membership_proofs() {
         match build_membership_proof(
@@ -374,6 +377,7 @@ pub(crate) fn load_user_key_material(
     storage: &SqliteStorage,
     user_address: &str,
     kdf_domain: &str,
+    curve: Curve,
 ) -> Result<(NotePrivateKey, NotePublicKey, EncryptionPublicKey, Field), Error> {
     let StoredPrivateKeys {
         note_keypair: NoteKeyPair {
@@ -384,7 +388,7 @@ pub(crate) fn load_user_key_material(
             public: enc_pub, ..
         },
         membership_blinding,
-    } = crate::storage::map_private_keys(storage, user_address, kdf_domain)?;
+    } = crate::storage::map_private_keys(storage, user_address, kdf_domain, curve)?;
 
     Ok((private, note_pub, enc_pub, membership_blinding))
 }
@@ -453,6 +457,7 @@ fn build_pool_inputs(
         &req.pool_address,
         &req.user_address,
         &req.kdf_domain,
+        req.curve,
         &req.input_commitments,
     )?;
     let mut out = Vec::with_capacity(req.input_commitments.len());
@@ -607,7 +612,14 @@ mod tests {
             [None, None],
             [None, None],
         );
-        let req = transact_request_from_step(&step, ADDRESS, "tests", "POOL", &chain(false));
+        let req = transact_request_from_step(
+            &step,
+            ADDRESS,
+            "tests",
+            crate::types::Curve::Bn254,
+            "POOL",
+            &chain(false),
+        );
         assert_eq!(req.fee, NoteAmount::from(5));
     }
 
@@ -863,8 +875,8 @@ mod tests {
         set_reveal_sensitive(false);
         let storage = SqliteStorage::connect_in_memory().expect("in-memory storage");
 
-        let err =
-            load_user_key_material(&storage, ADDRESS, "tests").expect_err("no keys are stored");
+        let err = load_user_key_material(&storage, ADDRESS, "tests", crate::types::Curve::Bn254)
+            .expect_err("no keys are stored");
         let rendered = format!("{err:#}");
 
         assert!(!rendered.contains(ADDRESS), "address leaked: {rendered}");

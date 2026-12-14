@@ -240,6 +240,7 @@ async fn recover_deposit(extra_pools: bool, port: u16) {
                 .save_private_keys(
                     "GTESTACCOUNT",
                     &config.kdf_domain,
+                    config.curve,
                     &note_keys,
                     &enc_keys,
                     &membership,
@@ -268,6 +269,7 @@ async fn recover_deposit(extra_pools: bool, port: u16) {
                 &config.pools[0].pool_contract_id,
                 "GTESTACCOUNT",
                 &config.kdf_domain,
+                config.curve,
             )
             .await
             .expect("notes");
@@ -277,6 +279,7 @@ async fn recover_deposit(extra_pools: bool, port: u16) {
             .list_portfolio_balances(
                 "GTESTACCOUNT",
                 &config.kdf_domain,
+                config.curve,
                 &config.portfolio_pools(),
             )
             .await

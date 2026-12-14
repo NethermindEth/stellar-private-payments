@@ -5,7 +5,7 @@ use crate::{
     Error,
     state::SqliteStorage,
     storage::map_private_keys,
-    types::EncryptionPublicKey,
+    types::{Curve, EncryptionPublicKey},
     zk::{
         encryption::{registration_digest, registration_hash, registration_message},
         flows::KeyOwnershipParams,
@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 pub struct RegistrationRequest {
     pub user_address: String,
     pub kdf_domain: String,
+    pub curve: Curve,
     pub public_key_registry: String,
 }
 
@@ -43,12 +44,12 @@ pub struct RegistrationProof {
 }
 
 /// Builds the registration inputs from the keys stored for
-/// `req.user_address` under `req.kdf_domain`.
+/// `req.user_address` under `req.kdf_domain` and `req.curve`.
 pub fn build_registration_inputs(
     storage: &SqliteStorage,
     req: &RegistrationRequest,
 ) -> Result<RegistrationInputs, Error> {
-    let keys = map_private_keys(storage, &req.user_address, &req.kdf_domain)?;
+    let keys = map_private_keys(storage, &req.user_address, &req.kdf_domain, req.curve)?;
     let note_key = keys.note_keypair.public;
     let encryption_key = keys.encryption_keypair.public.clone();
     let message = registration_message(
@@ -86,6 +87,7 @@ mod tests {
         RegistrationRequest {
             user_address: OWNER.to_string(),
             kdf_domain: KDF_DOMAIN.to_string(),
+            curve: Curve::Bn254,
             public_key_registry: REGISTRY.to_string(),
         }
     }
@@ -98,7 +100,14 @@ mod tests {
             derive_encryption_and_note_keypairs(signature.clone()).expect("derive keys");
         let blinding = derive_membership_blinding(&signature, "test").expect("blinding");
         storage
-            .save_encryption_and_note_keypairs(OWNER, KDF_DOMAIN, &note, &encryption, &blinding)
+            .save_encryption_and_note_keypairs(
+                OWNER,
+                KDF_DOMAIN,
+                Curve::Bn254,
+                &note,
+                &encryption,
+                &blinding,
+            )
             .expect("save keys");
 
         let inputs = build_registration_inputs(&storage, &request()).expect("inputs");

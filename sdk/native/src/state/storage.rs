@@ -2,11 +2,12 @@ use super::disclaimer::{CURRENT_DISCLAIMER_HASH_HEX, CURRENT_DISCLAIMER_TEXT_MD}
 use crate::{
     chain::{EventChain, EventChainCheck},
     types::{
-        AspMembershipSync, BootnodeSetting, ContractEvent, EncryptionKeyPair, EncryptionPrivateKey,
-        EncryptionPublicKey, Field, GlobalViewKeyCiphertext, GvkAuthoritySetting, LeafAddedEvent,
-        NewCommitmentEvent, NewNullifierEvent, NoteAmount, NoteKeyOwner, NoteKeyOwnerLookup,
-        NoteKeyPair, NotePrivateKey, NotePublicKey, OperationalFeedItem, PortfolioBalance,
-        PortfolioPoolEntry, PublicKeyEvent, RecipientLookup, UserNoteSummary, UserOperation,
+        AspMembershipSync, BootnodeSetting, ContractEvent, Curve, EncryptionKeyPair,
+        EncryptionPrivateKey, EncryptionPublicKey, Field, GlobalViewKeyCiphertext,
+        GvkAuthoritySetting, LeafAddedEvent, NewCommitmentEvent, NewNullifierEvent, NoteAmount,
+        NoteKeyOwner, NoteKeyOwnerLookup, NoteKeyPair, NotePrivateKey, NotePublicKey,
+        OperationalFeedItem, PortfolioBalance, PortfolioPoolEntry, PublicKeyEvent, RecipientLookup,
+        UserNoteSummary, UserOperation,
     },
     zk::encryption::NoteDecryptor,
 };
@@ -70,6 +71,7 @@ pub struct DisclaimerState {
 
 pub(crate) struct AccountKeys {
     pub account_id: i64,
+    pub curve: Curve,
     pub keys: StoredPrivateKeys,
     decryptor: OnceCell<NoteDecryptor>,
 }
@@ -88,6 +90,7 @@ impl std::fmt::Debug for AccountKeys {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AccountKeys")
             .field("account_id", &self.account_id)
+            .field("curve", &self.curve)
             .finish_non_exhaustive()
     }
 }
@@ -546,6 +549,7 @@ impl Storage {
         &self,
         address: &str,
         kdf_domain: &str,
+        curve: Curve,
     ) -> Result<Option<StoredPrivateKeys>> {
         self.conn
             .query_row(
@@ -557,8 +561,8 @@ impl Storage {
                 membership_blinding
                 FROM keypairs
                 JOIN accounts ON keypairs.account_id = accounts.id
-                WHERE accounts.address = ?1 AND accounts.kdf_domain = ?2",
-                params![address, kdf_domain],
+                WHERE accounts.address = ?1 AND accounts.kdf_domain = ?2 AND accounts.curve = ?3",
+                params![address, kdf_domain, curve.name()],
                 |row| {
                     let enc_priv: EncryptionPrivateKey = row.get(0)?;
                     let enc_pub: EncryptionPublicKey = row.get(1)?;
@@ -587,6 +591,7 @@ impl Storage {
         &mut self,
         account_address: &str,
         kdf_domain: &str,
+        curve: Curve,
         note_keypair: &NoteKeyPair,
         encryption_keypair: &EncryptionKeyPair,
         membership_blinding: &Field,
@@ -596,7 +601,7 @@ impl Storage {
             .transaction()
             .context("failed to start transaction")?;
 
-        let account_id = Self::get_or_create_account(&tx, account_address, kdf_domain)?;
+        let account_id = Self::get_or_create_account(&tx, account_address, kdf_domain, curve)?;
 
         tx.execute(
             "INSERT INTO keypairs (
@@ -734,17 +739,18 @@ impl Storage {
         tx: &rusqlite::Transaction,
         address: &str,
         kdf_domain: &str,
+        curve: Curve,
     ) -> Result<i64> {
         tx.execute(
-            "INSERT OR IGNORE INTO accounts (address, kdf_domain) VALUES (?1, ?2)",
-            params![address, kdf_domain],
+            "INSERT OR IGNORE INTO accounts (address, kdf_domain, curve) VALUES (?1, ?2, ?3)",
+            params![address, kdf_domain, curve.name()],
         )
         .context("failed to insert account")?;
 
         let id: i64 = tx
             .query_row(
-                "SELECT id FROM accounts WHERE address = ?1 AND kdf_domain = ?2",
-                params![address, kdf_domain],
+                "SELECT id FROM accounts WHERE address = ?1 AND kdf_domain = ?2 AND curve = ?3",
+                params![address, kdf_domain, curve.name()],
                 |row| row.get(0),
             )
             .context("failed to fetch account id")?;
@@ -841,6 +847,7 @@ impl Storage {
         &self,
         address: &str,
         kdf_domain: &str,
+        curve: Curve,
         limit: u32,
     ) -> Result<Vec<UserNoteSummary>> {
         let sql = format!(
@@ -858,13 +865,13 @@ impl Storage {
              JOIN pool_commitments c ON c.id = n.commitment_id
              JOIN raw_contract_events r ON r.id = c.event_id
              JOIN contracts pool ON pool.contract_id = r.contract_id
-             WHERE a.address = ?1 AND a.kdf_domain = ?2
+             WHERE a.address = ?1 AND a.kdf_domain = ?2 AND a.curve = ?4
              ORDER BY r.ledger DESC
              LIMIT ?3"
         );
         let mut stmt = self.conn.prepare(&sql)?;
 
-        let rows = stmt.query_map(params![address, kdf_domain, limit], |row| {
+        let rows = stmt.query_map(params![address, kdf_domain, limit, curve.name()], |row| {
             let id: Field = row.get(0)?;
             let pool_contract_id: String = row.get(1)?;
             let amount: NoteAmount = row.get(2)?;
@@ -902,6 +909,7 @@ impl Storage {
         pool_contract_id: &str,
         address: &str,
         kdf_domain: &str,
+        curve: Curve,
     ) -> Result<Vec<UserNoteSummary>> {
         let sql = format!(
             "SELECT
@@ -917,33 +925,36 @@ impl Storage {
              JOIN pool_commitments c ON c.id = n.commitment_id
              JOIN raw_contract_events r ON r.id = c.event_id
              JOIN contracts pool ON pool.contract_id = r.contract_id
-             WHERE a.address = ?1 AND pool.address = ?2 AND a.kdf_domain = ?3
+             WHERE a.address = ?1 AND pool.address = ?2 AND a.kdf_domain = ?3 AND a.curve = ?4
              ORDER BY r.ledger DESC"
         );
         let mut stmt = self.conn.prepare(&sql)?;
 
-        let rows = stmt.query_map(params![address, pool_contract_id, kdf_domain], |row| {
-            let id: Field = row.get(0)?;
-            let amount: NoteAmount = row.get(1)?;
-            let leaf_index_i64: i64 = row.get(2)?;
-            let leaf_index = col_u32(leaf_index_i64, 2)?;
-            let created_at_ledger_i64: i64 = row.get(3)?;
-            let created_at_ledger = col_u32(created_at_ledger_i64, 3)?;
-            let spent_i64: i64 = row.get(4)?;
-            let gvk_ciphertext = optional_gvk_ciphertext_col(row, 5)?;
-            let checked_i64: i64 = row.get(6)?;
+        let rows = stmt.query_map(
+            params![address, pool_contract_id, kdf_domain, curve.name()],
+            |row| {
+                let id: Field = row.get(0)?;
+                let amount: NoteAmount = row.get(1)?;
+                let leaf_index_i64: i64 = row.get(2)?;
+                let leaf_index = col_u32(leaf_index_i64, 2)?;
+                let created_at_ledger_i64: i64 = row.get(3)?;
+                let created_at_ledger = col_u32(created_at_ledger_i64, 3)?;
+                let spent_i64: i64 = row.get(4)?;
+                let gvk_ciphertext = optional_gvk_ciphertext_col(row, 5)?;
+                let checked_i64: i64 = row.get(6)?;
 
-            Ok(UserNoteSummary {
-                id,
-                pool_contract_id: pool_contract_id.to_string(),
-                amount,
-                leaf_index,
-                created_at_ledger,
-                spent: spent_i64 != 0,
-                pending: checked_i64 == 0,
-                gvk_ciphertext,
-            })
-        })?;
+                Ok(UserNoteSummary {
+                    id,
+                    pool_contract_id: pool_contract_id.to_string(),
+                    amount,
+                    leaf_index,
+                    created_at_ledger,
+                    spent: spent_i64 != 0,
+                    pending: checked_i64 == 0,
+                    gvk_ciphertext,
+                })
+            },
+        )?;
 
         let mut out = Vec::new();
         for r in rows {
@@ -959,6 +970,7 @@ impl Storage {
         pool_contract_id: &str,
         address: &str,
         kdf_domain: &str,
+        curve: Curve,
     ) -> Result<Vec<UserNoteSummary>> {
         let sql = format!(
             "SELECT
@@ -976,33 +988,37 @@ impl Storage {
              WHERE a.address = ?1
                AND pool.address = ?2
                AND a.kdf_domain = ?3
+               AND a.curve = ?4
                AND r.checked = 1
                AND NOT {SAVED_NULLIFIER}
              ORDER BY r.ledger DESC"
         );
         let mut stmt = self.conn.prepare(&sql)?;
 
-        let rows = stmt.query_map(params![address, pool_contract_id, kdf_domain], |row| {
-            let id: Field = row.get(0)?;
-            let pool_contract_id: String = row.get(1)?;
-            let amount: NoteAmount = row.get(2)?;
-            let leaf_index_i64: i64 = row.get(3)?;
-            let leaf_index = col_u32(leaf_index_i64, 3)?;
-            let created_at_ledger_i64: i64 = row.get(4)?;
-            let created_at_ledger = col_u32(created_at_ledger_i64, 4)?;
-            let gvk_ciphertext = optional_gvk_ciphertext_col(row, 5)?;
+        let rows = stmt.query_map(
+            params![address, pool_contract_id, kdf_domain, curve.name()],
+            |row| {
+                let id: Field = row.get(0)?;
+                let pool_contract_id: String = row.get(1)?;
+                let amount: NoteAmount = row.get(2)?;
+                let leaf_index_i64: i64 = row.get(3)?;
+                let leaf_index = col_u32(leaf_index_i64, 3)?;
+                let created_at_ledger_i64: i64 = row.get(4)?;
+                let created_at_ledger = col_u32(created_at_ledger_i64, 4)?;
+                let gvk_ciphertext = optional_gvk_ciphertext_col(row, 5)?;
 
-            Ok(UserNoteSummary {
-                id,
-                pool_contract_id,
-                amount,
-                leaf_index,
-                created_at_ledger,
-                spent: false,
-                pending: false,
-                gvk_ciphertext,
-            })
-        })?;
+                Ok(UserNoteSummary {
+                    id,
+                    pool_contract_id,
+                    amount,
+                    leaf_index,
+                    created_at_ledger,
+                    spent: false,
+                    pending: false,
+                    gvk_ciphertext,
+                })
+            },
+        )?;
 
         let mut out = Vec::new();
         for r in rows {
@@ -1015,6 +1031,7 @@ impl Storage {
         &self,
         address: &str,
         kdf_domain: &str,
+        curve: Curve,
         enabled_pools: &[PortfolioPoolEntry],
     ) -> Result<Vec<PortfolioBalance>> {
         let sql = format!(
@@ -1024,12 +1041,13 @@ impl Storage {
              JOIN pool_commitments c ON c.id = n.commitment_id
              JOIN raw_contract_events r ON r.id = c.event_id
              JOIN contracts pool ON pool.contract_id = r.contract_id
-             WHERE a.address = ?1 AND a.kdf_domain = ?2 AND NOT {SAVED_NULLIFIER}
+             WHERE a.address = ?1 AND a.kdf_domain = ?2 AND a.curve = ?3
+               AND NOT {SAVED_NULLIFIER}
              ORDER BY pool.address"
         );
         let mut stmt = self.conn.prepare(&sql)?;
 
-        let rows = stmt.query_map(params![address, kdf_domain], |row| {
+        let rows = stmt.query_map(params![address, kdf_domain, curve.name()], |row| {
             let pool_contract_id: String = row.get(0)?;
             let amount: NoteAmount = row.get(1)?;
             let checked_i64: i64 = row.get(2)?;
@@ -1312,6 +1330,7 @@ impl Storage {
         pool_contract_id: &str,
         account_address: &str,
         kdf_domain: &str,
+        curve: Curve,
         commitments: &[Field],
     ) -> Result<Vec<Option<(NoteAmount, Field, u32)>>> {
         let sql = format!(
@@ -1325,6 +1344,7 @@ impl Storage {
                AND c.address = ?1
                AND pc.commitment = ?3
                AND a.kdf_domain = ?4
+               AND a.curve = ?6
                AND r.checked = 1
                AND n.nullifier_id IS NULL
                AND NOT {SAVED_NULLIFIER}
@@ -1350,7 +1370,8 @@ impl Storage {
                         account_address,
                         commitment,
                         kdf_domain,
-                        copy
+                        copy,
+                        curve.name()
                     ],
                     |row| {
                         let amount: NoteAmount = row.get(0)?;
@@ -1382,6 +1403,7 @@ impl Storage {
         pool_contract_id: &str,
         account_address: &str,
         kdf_domain: &str,
+        curve: Curve,
         commitment: &Field,
     ) -> Result<Option<(NoteAmount, Field, u32)>> {
         let sql = format!(
@@ -1395,6 +1417,7 @@ impl Storage {
                AND c.address = ?1
                AND pc.commitment = ?3
                AND a.kdf_domain = ?4
+               AND a.curve = ?5
              ORDER BY {SAVED_NULLIFIER}, pc.leaf_index
              LIMIT 1"
         );
@@ -1402,7 +1425,13 @@ impl Storage {
 
         let row = stmt
             .query_row(
-                params![pool_contract_id, account_address, commitment, kdf_domain],
+                params![
+                    pool_contract_id,
+                    account_address,
+                    commitment,
+                    kdf_domain,
+                    curve.name()
+                ],
                 |row| {
                     let amount: NoteAmount = row.get(0)?;
                     let blinding: Field = row.get(1)?;
@@ -1838,7 +1867,8 @@ impl Storage {
                 k.encryption_public_key,
                 k.note_private_key,
                 k.note_public_key,
-                k.membership_blinding
+                k.membership_blinding,
+                a.curve
              FROM accounts a
              JOIN keypairs k ON k.account_id = a.id
              ORDER BY a.id ASC",
@@ -1851,9 +1881,11 @@ impl Storage {
             let note_priv: NotePrivateKey = row.get(3)?;
             let note_pub: NotePublicKey = row.get(4)?;
             let membership_blinding: Field = row.get(5)?;
+            let curve = col_curve(&row.get::<_, String>(6)?, 6)?;
 
             Ok((
                 account_id,
+                curve,
                 StoredPrivateKeys {
                     note_keypair: NoteKeyPair {
                         private: note_priv,
@@ -1870,9 +1902,10 @@ impl Storage {
 
         let mut out = Vec::new();
         for r in rows {
-            let (account_id, keys) = r?;
+            let (account_id, curve, keys) = r?;
             out.push(AccountKeys {
                 account_id,
+                curve,
                 keys,
                 decryptor: OnceCell::new(),
             });
@@ -2215,6 +2248,12 @@ fn col_u32(val: i64, col: usize) -> Result<u32, SqlError> {
     u32::try_from(val).map_err(|_| SqlError::IntegralValueOutOfRange(col, val))
 }
 
+fn col_curve(val: &str, col: usize) -> Result<Curve, SqlError> {
+    val.parse().map_err(|e| {
+        SqlError::FromSqlConversionFailure(col, rusqlite::types::Type::Text, Box::new(e))
+    })
+}
+
 impl Storage {
     #[allow(clippy::too_many_arguments)]
     pub fn insert_operation(
@@ -2392,6 +2431,7 @@ mod tests {
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
             "tests",
+            Curve::Bn254,
             &note_keypair,
             &enc_keypair,
             &membership_blinding,
@@ -2520,6 +2560,7 @@ mod tests {
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
             "tests",
+            Curve::Bn254,
             &note_keypair,
             &enc_keypair,
             &membership_blinding,
@@ -2732,6 +2773,7 @@ mod tests {
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
             "tests",
+            Curve::Bn254,
             &note_keypair_1,
             &enc_keypair_1,
             &membership_blinding_1,
@@ -2739,13 +2781,14 @@ mod tests {
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
             "tests",
+            Curve::Bn254,
             &note_keypair_2,
             &enc_keypair_2,
             &membership_blinding_2,
         )?;
 
         let keys = storage
-            .get_private_keys("GTESTACCOUNT", "tests")?
+            .get_private_keys("GTESTACCOUNT", "tests", Curve::Bn254)?
             .expect("expected keypairs to exist");
         assert_eq!(keys.note_keypair.public.0, note_keypair_2.public.0);
         assert_eq!(keys.encryption_keypair.public.0, enc_keypair_2.public.0);
@@ -2774,6 +2817,7 @@ mod tests {
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
             "a",
+            Curve::Bn254,
             &note_a,
             &enc_a,
             &blinding_a,
@@ -2781,20 +2825,25 @@ mod tests {
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
             "b",
+            Curve::Bn254,
             &note_b,
             &enc_b,
             &blinding_b,
         )?;
 
         let keys_a = storage
-            .get_private_keys("GTESTACCOUNT", "a")?
+            .get_private_keys("GTESTACCOUNT", "a", Curve::Bn254)?
             .expect("keys for domain a");
         let keys_b = storage
-            .get_private_keys("GTESTACCOUNT", "b")?
+            .get_private_keys("GTESTACCOUNT", "b", Curve::Bn254)?
             .expect("keys for domain b");
         assert_eq!(keys_a.note_keypair.public.0, note_a.public.0);
         assert_eq!(keys_b.note_keypair.public.0, note_b.public.0);
-        assert!(storage.get_private_keys("GTESTACCOUNT", "c")?.is_none());
+        assert!(
+            storage
+                .get_private_keys("GTESTACCOUNT", "c", Curve::Bn254)?
+                .is_none()
+        );
 
         Ok(())
     }
@@ -2807,6 +2856,7 @@ mod tests {
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
             "a",
+            Curve::Bn254,
             &note_a,
             &enc_a,
             &blinding_a,
@@ -2814,6 +2864,7 @@ mod tests {
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
             "b",
+            Curve::Bn254,
             &note_b,
             &enc_b,
             &blinding_b,
@@ -2861,8 +2912,17 @@ mod tests {
         };
         storage.scan_commitments_for_user_notes(100, &mut derive)?;
 
-        assert!(storage.list_user_notes("GTESTACCOUNT", "a", 10)?.is_empty());
-        assert_eq!(storage.list_user_notes("GTESTACCOUNT", "b", 10)?.len(), 1);
+        assert!(
+            storage
+                .list_user_notes("GTESTACCOUNT", "a", Curve::Bn254, 10)?
+                .is_empty()
+        );
+        assert_eq!(
+            storage
+                .list_user_notes("GTESTACCOUNT", "b", Curve::Bn254, 10)?
+                .len(),
+            1
+        );
 
         Ok(())
     }
@@ -2879,6 +2939,7 @@ mod tests {
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
             "tests",
+            Curve::Bn254,
             &note_keypair,
             &enc_keypair,
             &membership_blinding,
@@ -2886,6 +2947,7 @@ mod tests {
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
             "tests",
+            Curve::Bn254,
             &note_keypair,
             &enc_keypair,
             &membership_blinding,
@@ -3163,6 +3225,7 @@ mod tests {
             "CPOOL",
             "GTESTACCOUNT",
             "tests",
+            Curve::Bn254,
             &[c],
         )?;
         assert_eq!(
@@ -3189,6 +3252,7 @@ mod tests {
             "CPOOL",
             "GTESTACCOUNT",
             "tests",
+            Curve::Bn254,
             &[c],
         )?;
         assert_eq!(result, [None], "spent note should not be returned");
@@ -3207,6 +3271,7 @@ mod tests {
             "CPOOL",
             "GTESTACCOUNT",
             "tests",
+            Curve::Bn254,
             &[wrong_commitment],
         )?;
         assert_eq!(result, [None], "wrong commitment should not match");
@@ -3225,6 +3290,7 @@ mod tests {
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
             "tests",
+            Curve::Bn254,
             &note_keypair,
             &enc_keypair,
             &membership_blinding,
@@ -3280,8 +3346,13 @@ mod tests {
         };
         assert!(storage.scan_commitments_for_user_notes(100, &mut derive)?);
 
-        let result =
-            storage.get_user_note_by_commitment("CPOOL", "GTESTACCOUNT", "tests", &commitment)?;
+        let result = storage.get_user_note_by_commitment(
+            "CPOOL",
+            "GTESTACCOUNT",
+            "tests",
+            Curve::Bn254,
+            &commitment,
+        )?;
         assert!(result.is_some());
         let (got_amount, got_blinding, got_leaf_index) = result.expect("just checked is_some");
         assert_eq!(got_amount, amount);
@@ -3302,6 +3373,7 @@ mod tests {
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
             "tests",
+            Curve::Bn254,
             &note_keypair,
             &enc_keypair,
             &membership_blinding,
@@ -3392,14 +3464,20 @@ mod tests {
                 "CPOOL",
                 "GTESTACCOUNT",
                 "tests",
+                Curve::Bn254,
                 &[commitment]
             )?,
             [None],
             "sanity: note is spent"
         );
 
-        let result =
-            storage.get_user_note_by_commitment("CPOOL", "GTESTACCOUNT", "tests", &commitment)?;
+        let result = storage.get_user_note_by_commitment(
+            "CPOOL",
+            "GTESTACCOUNT",
+            "tests",
+            Curve::Bn254,
+            &commitment,
+        )?;
         assert!(result.is_some(), "spent note should still be returned");
         let (got_amount, got_blinding, got_leaf_index) = result.expect("just checked is_some");
         assert_eq!(got_amount, amount);
@@ -3591,6 +3669,7 @@ mod tests {
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
             "tests",
+            Curve::Bn254,
             &note_keypair,
             &enc_keypair,
             &membership_blinding,
@@ -3666,7 +3745,7 @@ mod tests {
 
     fn unspent_leaves(storage: &Storage, pool: &str) -> Result<Vec<u32>> {
         let mut leaves: Vec<u32> = storage
-            .list_unspent_user_notes(pool, "GTESTACCOUNT", "tests")?
+            .list_unspent_user_notes(pool, "GTESTACCOUNT", "tests", Curve::Bn254)?
             .iter()
             .map(|note| note.leaf_index)
             .collect();
@@ -3723,6 +3802,7 @@ mod tests {
         let balances = storage.list_portfolio_balances(
             "GTESTACCOUNT",
             "tests",
+            Curve::Bn254,
             &[PortfolioPoolEntry {
                 pool_contract_id: "CPOOL".to_string(),
                 token_contract_id: "CTOKEN".to_string(),
@@ -3744,7 +3824,13 @@ mod tests {
         storage.reconcile_nullifiers(100)?;
 
         let leaves: Vec<_> = storage
-            .get_unspent_user_notes_by_commitments("CPOOL", "GTESTACCOUNT", "tests", &[c, c, c])?
+            .get_unspent_user_notes_by_commitments(
+                "CPOOL",
+                "GTESTACCOUNT",
+                "tests",
+                Curve::Bn254,
+                &[c, c, c],
+            )?
             .into_iter()
             .map(|note| note.map(|(_, _, leaf)| leaf))
             .collect();
@@ -3785,7 +3871,14 @@ mod tests {
             [None, None],
             [None, None],
         );
-        let mut req = transact_request_from_step(&step, "GTESTACCOUNT", "tests", "CPOOL", &chain);
+        let mut req = transact_request_from_step(
+            &step,
+            "GTESTACCOUNT",
+            "tests",
+            Curve::Bn254,
+            "CPOOL",
+            &chain,
+        );
         assert!(matches!(
             build_transact_params(&storage, &req)?,
             BuildTransactParams::Ready(params) if params.inputs.len() == 2
@@ -3818,7 +3911,13 @@ mod tests {
 
         for (pool, unspent) in [("CPOOL", 1), ("CPOOL2", 0)] {
             let leaves: Vec<_> = storage
-                .get_unspent_user_notes_by_commitments(pool, "GTESTACCOUNT", "tests", &[c])?
+                .get_unspent_user_notes_by_commitments(
+                    pool,
+                    "GTESTACCOUNT",
+                    "tests",
+                    Curve::Bn254,
+                    &[c],
+                )?
                 .into_iter()
                 .map(|note| note.map(|(_, _, leaf)| leaf))
                 .collect();
@@ -3826,8 +3925,8 @@ mod tests {
             assert_eq!(unspent_leaves(&storage, pool)?, [unspent]);
         }
         for notes in [
-            storage.list_user_notes("GTESTACCOUNT", "tests", 10)?,
-            storage.list_pool_user_notes("CPOOL", "GTESTACCOUNT", "tests")?,
+            storage.list_user_notes("GTESTACCOUNT", "tests", Curve::Bn254, 10)?,
+            storage.list_pool_user_notes("CPOOL", "GTESTACCOUNT", "tests", Curve::Bn254)?,
         ] {
             let spent: Vec<_> = notes
                 .iter()
@@ -3839,6 +3938,7 @@ mod tests {
         let balances = storage.list_portfolio_balances(
             "GTESTACCOUNT",
             "tests",
+            Curve::Bn254,
             &[PortfolioPoolEntry {
                 pool_contract_id: "CPOOL".to_string(),
                 token_contract_id: "CTOKEN".to_string(),
@@ -3856,10 +3956,22 @@ mod tests {
         scan_notes(&mut storage)?;
         save_spend(&mut storage, 0)?;
 
-        let note = storage.get_user_note_by_commitment("CPOOL", "GTESTACCOUNT", "tests", &c)?;
+        let note = storage.get_user_note_by_commitment(
+            "CPOOL",
+            "GTESTACCOUNT",
+            "tests",
+            Curve::Bn254,
+            &c,
+        )?;
         assert_eq!(note.map(|(_, _, leaf)| leaf), Some(1));
         storage.reconcile_nullifiers(100)?;
-        let note = storage.get_user_note_by_commitment("CPOOL", "GTESTACCOUNT", "tests", &c)?;
+        let note = storage.get_user_note_by_commitment(
+            "CPOOL",
+            "GTESTACCOUNT",
+            "tests",
+            Curve::Bn254,
+            &c,
+        )?;
         assert_eq!(note.map(|(_, _, leaf)| leaf), Some(1));
         Ok(())
     }
@@ -3918,7 +4030,7 @@ mod tests {
         }])?;
 
         storage.conn.execute(
-            "INSERT INTO accounts (address, kdf_domain) VALUES (?1, 'tests')",
+            "INSERT INTO accounts (address, kdf_domain, curve) VALUES (?1, 'tests', 'bn254')",
             params!["GUSER"],
         )?;
         let account_id: i64 = storage.conn.query_row(
@@ -3943,7 +4055,7 @@ mod tests {
                 NoteAmount::from(99u128).to_string(),
             ],
         )?;
-        let notes = storage.list_pool_user_notes("CPOOL", "GUSER", "tests")?;
+        let notes = storage.list_pool_user_notes("CPOOL", "GUSER", "tests", Curve::Bn254)?;
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].gvk_ciphertext.as_ref(), Some(&ct));
 

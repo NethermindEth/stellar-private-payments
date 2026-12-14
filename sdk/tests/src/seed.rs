@@ -8,7 +8,7 @@ use stellar_private_payments::{
     chain::EventChain,
     state::SqliteStorage,
     types::{
-        AspNonMembershipProof, ContractEvent, ContractsEventData, ExtAmount, Field, GvkMode,
+        AspNonMembershipProof, ContractEvent, ContractsEventData, Curve, ExtAmount, Field, GvkMode,
         KeyDerivationSignature, LeafAddedEvent, NewCommitmentEvent, NoteAmount, NoteKeyPair,
         PolicyFlags, SMT_DEPTH, SyncMetadata, TransactChainContext,
     },
@@ -99,6 +99,7 @@ pub fn seed_prove_wallet(
     storage.save_encryption_and_note_keypairs(
         user_address,
         &encryption::key_derivation_message(TEST_KDF_DOMAIN, TEST_NETWORK_PASSPHRASE),
+        Curve::Bn254,
         &note_keypair,
         &encryption_keypair,
         &membership_blinding,

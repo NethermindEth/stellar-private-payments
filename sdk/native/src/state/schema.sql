@@ -69,13 +69,15 @@ CREATE INDEX idx_raw_contract_events_ledger_id ON raw_contract_events(ledger, id
 CREATE INDEX idx_raw_contract_events_contract_id ON raw_contract_events (contract_id, id);
 CREATE UNIQUE INDEX idx_raw_contract_events_chain ON raw_contract_events(contract_id, chain_count);
 
--- User accounts keyed by (address, kdf_domain), where kdf_domain holds the key derivation
--- message, so one Stellar address owns a separate set of notes per domain and network.
+-- User accounts keyed by (address, kdf_domain, curve), where kdf_domain holds the key
+-- derivation message, so one Stellar address owns a separate set of notes per domain and
+-- network. Note keys are reduced modulo the curve's scalar field, so they also differ per curve.
 CREATE TABLE accounts (
     id INTEGER PRIMARY KEY,
     address TEXT NOT NULL,
     kdf_domain TEXT NOT NULL,
-    UNIQUE (address, kdf_domain)
+    curve TEXT NOT NULL,
+    UNIQUE (address, kdf_domain, curve)
 );
 
 -- Derived key material for an account (one keypair per account).
