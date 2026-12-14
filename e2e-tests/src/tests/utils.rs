@@ -488,7 +488,7 @@ pub fn build_policy_inputs(
             frozen_leaves[tree.index] = leaf;
         }
 
-        let membership_tree = PrefixTree::new(&frozen_leaves, ASP_MEMBERSHIP_LEVELS);
+        let membership_tree = PrefixTree::<Bn254>::new(&frozen_leaves, ASP_MEMBERSHIP_LEVELS);
         let root_scalar = membership_tree.root();
 
         for i in 0..n_inputs {

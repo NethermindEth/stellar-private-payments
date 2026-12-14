@@ -1,4 +1,5 @@
 use ark_bn254::Fr as Scalar;
+use zk_primitives::Bn254;
 
 use super::{general::poseidon2_hash3, merkle_tree::zero_leaf};
 
@@ -155,7 +156,7 @@ pub fn prepopulated_prefix(seed: u64, exclude_indices: &[usize], prefix_len: usi
     (0..prefix_len)
         .map(|idx| {
             if exclude_indices.contains(&idx) {
-                zero_leaf()
+                zero_leaf::<Bn254>()
             } else {
                 rand_commitment(&mut rng)
             }

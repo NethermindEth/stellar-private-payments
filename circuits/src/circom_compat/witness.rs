@@ -10,7 +10,7 @@
 
 use super::wtns::parse_wtns;
 use anyhow::{Context, Result, bail};
-use ark_bn254::Fr;
+use ark_ff::PrimeField;
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -20,7 +20,7 @@ use std::{
 /// (`<name>_js/<name>.wasm`).
 ///
 /// Fails, with Node's error, when the inputs break an assertion of the circuit.
-pub fn calculate_witness(wasm: &Path, inputs_json: &str) -> Result<Vec<Fr>> {
+pub fn calculate_witness<F: PrimeField>(wasm: &Path, inputs_json: &str) -> Result<Vec<F>> {
     let script = calculator_script(wasm)?;
     let work = tempfile::tempdir().context("create a temporary directory")?;
     let input = work.path().join("input.json");

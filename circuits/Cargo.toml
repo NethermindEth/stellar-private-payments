@@ -18,7 +18,6 @@ std = [
     "ark-snark",
     "ark-std",
     "byteorder",
-    "hex",
     "num-bigint",
     "num-integer",
     "rayon",
@@ -52,7 +51,6 @@ ark-serialize = { workspace = true, optional = true }
 ark-snark = { workspace = true, optional = true }
 ark-std = { workspace = true, optional = true }
 byteorder = { version = "1.4", optional = true }
-hex = { workspace = true, optional = true }
 num-bigint = { workspace = true, optional = true }
 num-integer = { workspace = true, optional = true }
 rayon = { version = "1.5", optional = true }

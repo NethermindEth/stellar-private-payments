@@ -2,7 +2,6 @@
 //! (<https://github.com/iden3/snarkjs/blob/master/src/wtns_utils.js>).
 
 use anyhow::{Context, Result, bail, ensure};
-use ark_bn254::Fr;
 use ark_ff::{BigInteger, PrimeField};
 
 fn u32_at(bytes: &[u8], at: usize) -> Result<u32> {
@@ -25,9 +24,9 @@ fn u64_at(bytes: &[u8], at: usize) -> Result<u64> {
     ))
 }
 
-/// Parses a `.wtns` file of the BN254 scalar field into the witness, wire 0
+/// Parses a `.wtns` file over the scalar field `F` into the witness, wire 0
 /// first.
-pub fn parse_wtns(bytes: &[u8]) -> Result<Vec<Fr>> {
+pub fn parse_wtns<F: PrimeField>(bytes: &[u8]) -> Result<Vec<F>> {
     ensure!(bytes.get(..4) == Some(b"wtns"), "not a .wtns file");
     let sections = u32_at(bytes, 8)?;
     let mut header = None;
@@ -48,12 +47,13 @@ pub fn parse_wtns(bytes: &[u8]) -> Result<Vec<Fr>> {
     }
     let header = header.context(".wtns has no header section")?;
     let data = data.context(".wtns has no data section")?;
+    let modulus = F::MODULUS.to_bytes_le();
     let n8 = usize::try_from(u32_at(header, 0)?)?;
-    ensure!(n8 == 32, "unexpected field size {n8} in .wtns");
+    ensure!(n8 == modulus.len(), "unexpected field size {n8} in .wtns");
     let prime_end = 4usize.checked_add(n8).context("header overflow")?;
     let prime = header.get(4..prime_end).context("truncated .wtns header")?;
-    if prime != Fr::MODULUS.to_bytes_le().as_slice() {
-        bail!(".wtns is not over the BN254 scalar field");
+    if prime != modulus.as_slice() {
+        bail!(".wtns is not over the proving curve's scalar field");
     }
     let count = usize::try_from(u32_at(header, prime_end)?)?;
     ensure!(
@@ -62,13 +62,16 @@ pub fn parse_wtns(bytes: &[u8]) -> Result<Vec<Fr>> {
     );
     Ok(data
         .chunks_exact(n8)
-        .map(Fr::from_le_bytes_mod_order)
+        .map(F::from_le_bytes_mod_order)
         .collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zk_primitives::{Bn254, ProvingCurve};
+
+    type Fr = <Bn254 as ProvingCurve>::Fr;
 
     fn wtns(values: &[Fr]) -> Vec<u8> {
         let prime = Fr::MODULUS.to_bytes_le();
@@ -94,13 +97,13 @@ mod tests {
     #[test]
     fn parses_what_snarkjs_writes() {
         let values = [Fr::from(1u8), Fr::from(7u8), -Fr::from(3u8)];
-        assert_eq!(parse_wtns(&wtns(&values)).unwrap(), values);
+        assert_eq!(parse_wtns::<Fr>(&wtns(&values)).unwrap(), values);
     }
 
     #[test]
     fn rejects_garbage_and_truncation() {
-        assert!(parse_wtns(b"nope").is_err());
+        assert!(parse_wtns::<Fr>(b"nope").is_err());
         let good = wtns(&[Fr::from(1u8)]);
-        assert!(parse_wtns(&good[..good.len() - 1]).is_err());
+        assert!(parse_wtns::<Fr>(&good[..good.len() - 1]).is_err());
     }
 }

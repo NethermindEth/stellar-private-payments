@@ -13,6 +13,7 @@ use std::{
     panic::{self, AssertUnwindSafe},
     path::PathBuf,
 };
+use zk_primitives::Bn254;
 
 #[derive(Clone, Debug)]
 /// Description of a note spent by the tested transaction.
@@ -87,7 +88,7 @@ pub fn prepare_transaction_witness(
         leaves[note.leaf_index] = cm;
     }
 
-    let tree = PrefixTree::new(&leaves, expected_levels);
+    let tree = PrefixTree::<Bn254>::new(&leaves, expected_levels);
     let root = tree.root();
     let mut path_indices = Vec::with_capacity(case.inputs.len());
     let mut path_elements_flat =

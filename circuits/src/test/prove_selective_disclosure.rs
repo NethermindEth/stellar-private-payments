@@ -14,6 +14,7 @@ mod tests {
         panic::{self, AssertUnwindSafe},
         path::Path,
     };
+    use zk_primitives::Bn254;
 
     /// Returns `true` when the prover produced a verifying proof for the given
     /// inputs. Any other outcome (a returned `Err`, a `verified == false`
@@ -71,7 +72,7 @@ mod tests {
 
             leaves[note.leaf_index] = note_commitment;
 
-            let tree = PrefixTree::new(leaves, LEVELS);
+            let tree = PrefixTree::<Bn254>::new(leaves, LEVELS);
             let root = tree.root();
             let (siblings, path_idx_u64) = tree.proof(note.leaf_index);
 
