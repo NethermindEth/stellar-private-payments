@@ -11,6 +11,7 @@ members = [
     "tools/ceremony-cli",
     "tools/circuit-compiler",
     "tools/gvkey-gen",
+    "zk-primitives",
 ]
 exclude = ["integration-tests", "integration-tests-web", "tools/bootnode"]
 resolver = "3"
@@ -37,6 +38,7 @@ pool-gvk = { path = "contracts/pool-gvk" }
 public-key-registry = { path = "contracts/public-key-registry" }
 soroban-utils = { path = "contracts/soroban-utils" }
 stellar-private-payments = { path = "sdk/native", version = "0.5.0", default-features = false }
+zk-primitives = { path = "zk-primitives" }
 
 # external
 anyhow = { version = "1", default-features = false }

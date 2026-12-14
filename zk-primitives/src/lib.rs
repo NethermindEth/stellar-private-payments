@@ -1,0 +1,38 @@
+//! The curves Groth16 proofs are made over, and the primitives defined over
+//! their scalar fields.
+//!
+//! A deployment picks its curve at run time as a [`Curve`]. Code that needs
+//! the curve's arkworks types is generic over [`ProvingCurve`], and
+//! [`with_curve!`] connects the two.
+
+#![no_std]
+
+mod curve;
+mod proving;
+
+pub use curve::{Curve, UnknownCurve};
+pub use proving::{Bn254, ProvingCurve};
+
+/// Evaluates `$body` with `$C` naming the [`ProvingCurve`] type of the runtime
+/// [`Curve`] `$curve`.
+///
+/// ```
+/// use zk_primitives::{Curve, ProvingCurve, with_curve};
+///
+/// fn proof_len<C: ProvingCurve>() -> usize {
+///     C::ID.proof_bytes()
+/// }
+///
+/// assert_eq!(with_curve!(Curve::Bn254, C => proof_len::<C>()), 256);
+/// ```
+#[macro_export]
+macro_rules! with_curve {
+    ($curve:expr, $C:ident => $body:expr) => {
+        match $curve {
+            $crate::Curve::Bn254 => {
+                type $C = $crate::Bn254;
+                $body
+            }
+        }
+    };
+}
