@@ -94,7 +94,8 @@ pub fn seed_prove_wallet(
     let signature = test_derivation_signature();
     let (note_keypair, encryption_keypair) =
         encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature.clone())?;
-    let membership_blinding = encryption::derive_membership_blinding(&signature, network)?;
+    let membership_blinding =
+        encryption::derive_membership_blinding(Curve::Bn254, &signature, network)?;
 
     storage.save_encryption_and_note_keypairs(
         user_address,

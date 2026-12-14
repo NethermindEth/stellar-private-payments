@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, string::String, vec::Vec};
 
 use serde::{Deserialize, Serialize};
 
-/// Field element size in bytes (BN254 scalar field)
+/// Field element size in bytes
 pub const FIELD_SIZE: usize = 32;
 
 /// Groth16 proof structure for serialization to JS

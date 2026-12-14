@@ -172,7 +172,7 @@ enum Commands {
         /// Recipient Stellar address (G…); looked up in the registry
         #[arg(long)]
         to: Option<String>,
-        /// Recipient BN254 note public key (hex)
+        /// Recipient note public key (hex)
         #[arg(long)]
         note_key: Option<String>,
         /// Recipient encryption public key (hex)

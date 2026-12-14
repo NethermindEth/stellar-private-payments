@@ -50,9 +50,7 @@ use sha2::{
     digest::{Output, array::Array},
 };
 use zeroize::Zeroizing;
-use zk_primitives::{Bn254, ProvingCurve, with_curve};
-
-type Fr = <Bn254 as ProvingCurve>::Fr;
+use zk_primitives::{ProvingCurve, with_curve};
 
 // Key derivation constants. Changing any of them changes every user's keys.
 
@@ -167,9 +165,11 @@ pub fn derive_encryption_and_note_keypairs(
     Ok((note_keypair, encryption_keypair))
 }
 
-/// Deterministically derive the account-scoped ASP membership blinding from
-/// the wallet signature plus a stable network context.
+/// Deterministically derive the account-scoped ASP membership blinding, an
+/// element of `curve`'s scalar field, from the wallet signature plus a stable
+/// network context.
 pub fn derive_membership_blinding(
+    curve: Curve,
     signature: &KeyDerivationSignature,
     network_context: &str,
 ) -> Result<Field> {
@@ -183,13 +183,7 @@ pub fn derive_membership_blinding(
         MEMBERSHIP_BLINDING_DOMAIN,
         network_context.as_bytes(),
     );
-    let field = Fr::from_le_bytes_mod_order(&*key);
-
-    let mut result = [0u8; 32];
-    field
-        .serialize_compressed(&mut result[..])
-        .expect("Serialization failed");
-    Field::try_from_le_bytes(result)
+    Ok(Field::from_le_bytes_mod_order(*key, curve))
 }
 
 /// Encryption key derivation (X-Wing). Used for off-chain note
@@ -342,11 +336,11 @@ pub fn registration_digest(message: &str) -> [u8; 32] {
 }
 
 /// The `keyOwnership` circuit's `registrationHash`: `D` read big-endian and
-/// reduced mod r, as the registry does.
-pub fn registration_hash(digest: &[u8; 32]) -> Field {
+/// reduced mod `curve`'s r, as the registry does.
+pub fn registration_hash(curve: Curve, digest: &[u8; 32]) -> Field {
     let mut le = *digest;
     le.reverse();
-    Field::from_le_bytes_mod_order(le)
+    Field::from_le_bytes_mod_order(le, curve)
 }
 
 /// Generate a cryptographically random blinding factor for a note.
@@ -355,29 +349,17 @@ pub fn registration_hash(digest: &[u8; 32]) -> Field {
 /// even when amount and recipient are the same.
 ///
 /// # Returns
-/// Random BN254 scalar field element, reduced to the field modulus.
+/// Random element of `curve`'s scalar field, reduced to the field modulus.
 ///
 /// # Note
 /// Unlike the private keys above, blinding factors are NOT derived
 /// deterministically. They are random per-note and must be stored for later
 /// use.
-pub fn generate_random_blinding() -> Result<Field> {
+pub fn generate_random_blinding(curve: Curve) -> Result<Field> {
     let mut random_bytes = [0u8; 32];
     getrandom::getrandom(&mut random_bytes)
         .map_err(|e| anyhow!("Random generation failed: {}", e))?;
-
-    // Reduce to BN254 field
-    let scalar = Fr::from_le_bytes_mod_order(&random_bytes);
-
-    // Serialize back to little-endian bytes
-    let mut result = Vec::with_capacity(32);
-    scalar
-        .serialize_compressed(&mut result)
-        .map_err(|e| anyhow!("Serialization failed: {}", e))?;
-    let le: [u8; 32] = result
-        .try_into()
-        .map_err(|v: Vec<u8>| anyhow!("random blinding: expected 32 bytes, got {}", v.len()))?;
-    Field::try_from_le_bytes(le)
+    Ok(Field::from_le_bytes_mod_order(random_bytes, curve))
 }
 
 /// Encrypt output note data for on-chain storage.
@@ -719,6 +701,7 @@ mod owner_signature_tests {
 mod tests {
     use super::*;
     use std::vec;
+    use zk_primitives::Bn254;
 
     #[test]
     fn test_derive_keypair_determinism() {
@@ -744,25 +727,37 @@ mod tests {
     #[test]
     fn test_membership_blinding_is_deterministic_per_network() {
         let signature = KeyDerivationSignature(vec![8u8; 64]);
-        let first = derive_membership_blinding(&signature, "testnet").expect("derivation failed");
-        let second = derive_membership_blinding(&signature, "testnet").expect("derivation failed");
+        let first = derive_membership_blinding(Curve::Bn254, &signature, "testnet")
+            .expect("derivation failed");
+        let second = derive_membership_blinding(Curve::Bn254, &signature, "testnet")
+            .expect("derivation failed");
         assert_eq!(first.to_le_bytes(), second.to_le_bytes());
     }
 
     #[test]
     fn test_membership_blinding_changes_across_networks() {
         let signature = KeyDerivationSignature(vec![8u8; 64]);
-        let testnet = derive_membership_blinding(&signature, "testnet").expect("derivation failed");
-        let mainnet = derive_membership_blinding(&signature, "mainnet").expect("derivation failed");
+        let testnet = derive_membership_blinding(Curve::Bn254, &signature, "testnet")
+            .expect("derivation failed");
+        let mainnet = derive_membership_blinding(Curve::Bn254, &signature, "mainnet")
+            .expect("derivation failed");
         assert_ne!(testnet.to_le_bytes(), mainnet.to_le_bytes());
     }
 
     #[test]
     fn test_membership_blinding_changes_across_signatures() {
-        let first = derive_membership_blinding(&KeyDerivationSignature(vec![8u8; 64]), "testnet")
-            .expect("derivation failed");
-        let second = derive_membership_blinding(&KeyDerivationSignature(vec![9u8; 64]), "testnet")
-            .expect("derivation failed");
+        let first = derive_membership_blinding(
+            Curve::Bn254,
+            &KeyDerivationSignature(vec![8u8; 64]),
+            "testnet",
+        )
+        .expect("derivation failed");
+        let second = derive_membership_blinding(
+            Curve::Bn254,
+            &KeyDerivationSignature(vec![9u8; 64]),
+            "testnet",
+        )
+        .expect("derivation failed");
         assert_ne!(first.to_le_bytes(), second.to_le_bytes());
     }
 
@@ -977,7 +972,7 @@ mod registration_tests {
         for digest in [digest, [0xff; 32]] {
             let on_chain = Bn254Fr::from_bytes(BytesN::from_array(&env, &digest));
             assert_eq!(
-                registration_hash(&digest).to_be_bytes(),
+                registration_hash(Curve::Bn254, &digest).to_be_bytes(),
                 on_chain.to_bytes().to_array()
             );
         }
@@ -1053,7 +1048,8 @@ mod known_answer_tests {
     #[cfg_attr(not(target_arch = "wasm32"), test)]
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
     fn membership_blinding_from_a_fixed_signature_is_pinned() {
-        let blinding = derive_membership_blinding(&signature(), "testnet").expect("derivation");
+        let blinding =
+            derive_membership_blinding(Curve::Bn254, &signature(), "testnet").expect("derivation");
         assert_eq!(
             hex::encode(blinding.to_le_bytes()),
             MEMBERSHIP_BLINDING_TESTNET
@@ -1198,7 +1194,7 @@ mod known_answer_tests {
             "a39ca7d52271b2b022415282ca44544ffd86fea8c982bd3178c7415f0fb1631c"
         );
         assert_eq!(
-            hex::encode(registration_hash(&digest).to_le_bytes()),
+            hex::encode(registration_hash(Curve::Bn254, &digest).to_le_bytes()),
             "1963b13fa36021ad7d6b565ccf45eb84384bc0455f8150f932d2dc7e7cbc6f12"
         );
     }

@@ -14,8 +14,7 @@ use crate::zk::{
     crypto, encryption,
     gvk::{GvkNote, generate_gvk_salt},
     serialization::{
-        bytes_to_scalar, field_bytes_to_hex, field_to_scalar, scalar_to_bytes, scalar_to_field,
-        scalar_to_hex,
+        bytes_to_scalar, field_to_scalar, scalar_to_bytes, scalar_to_field, scalar_to_hex,
     },
     types::CircuitInputs,
 };
@@ -448,8 +447,8 @@ where
         None => {
             let out0_amount = change;
             let out1_amount = NoteAmount::ZERO;
-            let change_blinding = encryption::generate_random_blinding()?;
-            let dummy_blinding = encryption::generate_random_blinding()?;
+            let change_blinding = encryption::generate_random_blinding(curve)?;
+            let dummy_blinding = encryption::generate_random_blinding(curve)?;
             vec![
                 TransactOutput {
                     amount: out0_amount,
@@ -682,8 +681,8 @@ where
     let mut input_slots: Vec<TransactInputNote> = inputs;
     if input_slots.is_empty() {
         // Deposit-style: 2 dummy inputs with independent random blindings.
-        input_slots.push(dummy_input(tree_depth_usize)?);
-        input_slots.push(dummy_input(tree_depth_usize)?);
+        input_slots.push(dummy_input(C::ID, tree_depth_usize)?);
+        input_slots.push(dummy_input(C::ID, tree_depth_usize)?);
     } else {
         if input_slots.len() > N_INPUTS {
             return Err(anyhow!(
@@ -693,7 +692,7 @@ where
             ));
         }
         while input_slots.len() < N_INPUTS {
-            input_slots.push(dummy_input(tree_depth_usize)?);
+            input_slots.push(dummy_input(C::ID, tree_depth_usize)?);
         }
     }
 
@@ -712,7 +711,7 @@ where
     // Prepare outputs (pad to 2).
     let mut output_slots: Vec<TransactOutput> = outputs;
     while output_slots.len() < N_OUTPUTS {
-        let blinding = encryption::generate_random_blinding()?;
+        let blinding = encryption::generate_random_blinding(C::ID)?;
         output_slots.push(TransactOutput {
             amount: NoteAmount::ZERO,
             blinding,
@@ -737,9 +736,9 @@ where
     let mut circuit = CircuitInputs::new();
 
     // Public inputs.
-    circuit.set_single("root", &field_to_circuit_hex(&pool_root)?);
-    let public_amount_field = Field::try_from(public_amount)?;
-    circuit.set_single("publicAmount", &ext_amount_to_circuit_hex(public_amount)?);
+    circuit.set_single("root", &field_to_circuit_hex(&pool_root));
+    let public_amount_field = public_amount.to_field(C::ID)?;
+    circuit.set_single("publicAmount", &field_to_circuit_hex(&public_amount_field));
 
     // Input notes: compute commitments/signatures/nullifiers.
     let priv_key_hex = scalar_to_hex(&priv_key_scalar);
@@ -758,24 +757,24 @@ where
 
     for (idx, inp) in input_slots.iter().enumerate() {
         let amount_field = note_amount_to_field(&inp.amount);
-        let merkle_path_indices: C::Fr = field_to_scalar(&inp.merkle_path_indices);
+        let merkle_path_indices: C::Fr = field_to_scalar(&inp.merkle_path_indices)?;
         let commitment = crypto::commitment::<C>(
-            field_to_scalar(&amount_field),
+            field_to_scalar(&amount_field)?,
             sender_note_pubkey_scalar,
-            field_to_scalar(&inp.blinding),
+            field_to_scalar(&inp.blinding)?,
         );
         let signature = crypto::signature::<C>(priv_key_scalar, commitment, merkle_path_indices);
         let nullifier = crypto::nullifier::<C>(commitment, merkle_path_indices, signature);
         let nullifier_field = scalar_to_field(&nullifier);
         input_nullifiers_fields[idx] = nullifier_field;
 
-        input_nullifiers_hex.push(field_to_circuit_hex(&nullifier_field)?);
-        in_amount_hex.push(field_to_circuit_hex(&amount_field)?);
+        input_nullifiers_hex.push(field_to_circuit_hex(&nullifier_field));
+        in_amount_hex.push(field_to_circuit_hex(&amount_field));
         in_priv_hex.push(priv_key_hex.clone());
-        in_blinding_hex.push(field_to_circuit_hex(&inp.blinding)?);
-        in_path_indices_hex.push(field_to_circuit_hex(&inp.merkle_path_indices)?);
+        in_blinding_hex.push(field_to_circuit_hex(&inp.blinding));
+        in_path_indices_hex.push(field_to_circuit_hex(&inp.merkle_path_indices));
         for pe in &inp.merkle_path_elements {
-            in_path_elements_hex.push(field_to_circuit_hex(pe)?);
+            in_path_elements_hex.push(field_to_circuit_hex(pe));
         }
     }
 
@@ -800,9 +799,9 @@ where
 
         let amount_field = note_amount_to_field(&out.amount);
         let commitment = crypto::commitment::<C>(
-            field_to_scalar(&amount_field),
+            field_to_scalar(&amount_field)?,
             recipient_note_pubkey,
-            field_to_scalar(&out.blinding),
+            field_to_scalar(&out.blinding)?,
         );
         let commitment_field = scalar_to_field(&commitment);
         output_commitments_fields[idx] = commitment_field;
@@ -811,10 +810,10 @@ where
             encryption::encrypt_output_note(&recipient_enc_pubkey, out.amount, &out.blinding)?;
         encrypted_outputs[idx] = enc;
 
-        out_amount_hex.push(field_to_circuit_hex(&amount_field)?);
+        out_amount_hex.push(field_to_circuit_hex(&amount_field));
         out_pubkey_hex.push(scalar_to_hex(&recipient_note_pubkey));
-        out_blinding_hex.push(field_to_circuit_hex(&out.blinding)?);
-        output_commitments_hex.push(field_to_circuit_hex(&commitment_field)?);
+        out_blinding_hex.push(field_to_circuit_hex(&out.blinding));
+        output_commitments_hex.push(field_to_circuit_hex(&commitment_field));
     }
 
     // Wire public arrays.
@@ -835,7 +834,7 @@ where
 
     // ASP roots arrays (flattened).
     if let Some(membership_proof) = &membership_proof {
-        let membership_root_hex = field_to_circuit_hex(&membership_proof.root)?;
+        let membership_root_hex = field_to_circuit_hex(&membership_proof.root);
         circuit.set_array(
             "membershipRoots",
             vec![membership_root_hex.clone(), membership_root_hex.clone()],
@@ -843,7 +842,7 @@ where
     }
     if policy_flags.requires_non_membership_proofs() {
         let non_membership_proof = non_membership_proof.as_ref().expect("validated above");
-        let non_membership_root_hex = field_to_circuit_hex(&non_membership_proof.root)?;
+        let non_membership_root_hex = field_to_circuit_hex(&non_membership_proof.root);
         circuit.set_array(
             "nonMembershipRoots",
             vec![
@@ -860,15 +859,15 @@ where
             let prefix_m = format!("membershipProofs[{slot}][0].");
             circuit.set_single(
                 &format!("{prefix_m}leaf"),
-                &field_to_circuit_hex(&membership_proof.leaf)?,
+                &field_to_circuit_hex(&membership_proof.leaf),
             );
             circuit.set_single(
                 &format!("{prefix_m}blinding"),
-                &field_to_circuit_hex(&membership_proof.blinding)?,
+                &field_to_circuit_hex(&membership_proof.blinding),
             );
             circuit.set_single(
                 &format!("{prefix_m}pathIndices"),
-                &field_to_circuit_hex(&membership_proof.path_indices)?,
+                &field_to_circuit_hex(&membership_proof.path_indices),
             );
             circuit.set_array(
                 &format!("{prefix_m}pathElements"),
@@ -876,7 +875,7 @@ where
                     .path_elements
                     .iter()
                     .map(field_to_circuit_hex)
-                    .collect::<Result<Vec<_>>>()?,
+                    .collect::<Vec<_>>(),
             );
             // Root is supplied via `membershipRoots`, not the bus.
         }
@@ -886,15 +885,15 @@ where
             let prefix_n = format!("nonMembershipProofs[{slot}][0].");
             circuit.set_single(
                 &format!("{prefix_n}key"),
-                &field_to_circuit_hex(&non_membership_proof.key)?,
+                &field_to_circuit_hex(&non_membership_proof.key),
             );
             circuit.set_single(
                 &format!("{prefix_n}oldKey"),
-                &field_to_circuit_hex(&non_membership_proof.old_key)?,
+                &field_to_circuit_hex(&non_membership_proof.old_key),
             );
             circuit.set_single(
                 &format!("{prefix_n}oldValue"),
-                &field_to_circuit_hex(&non_membership_proof.old_value)?,
+                &field_to_circuit_hex(&non_membership_proof.old_value),
             );
             circuit.set_single(
                 &format!("{prefix_n}isOld0"),
@@ -902,7 +901,7 @@ where
                     Field::from(NoteAmount::ONE)
                 } else {
                     Field::ZERO
-                })?,
+                }),
             );
             circuit.set_array(
                 &format!("{prefix_n}siblings"),
@@ -910,7 +909,7 @@ where
                     .siblings
                     .iter()
                     .map(field_to_circuit_hex)
-                    .collect::<Result<Vec<_>>>()?,
+                    .collect::<Vec<_>>(),
             );
             // Root is supplied via `nonMembershipRoots`, not the bus.
         }
@@ -935,20 +934,20 @@ where
             in_salts
                 .iter()
                 .map(field_to_circuit_hex)
-                .collect::<Result<Vec<_>>>()?,
+                .collect::<Vec<_>>(),
         );
         circuit.set_array(
             "outSalt",
             out_salts
                 .iter()
                 .map(field_to_circuit_hex)
-                .collect::<Result<Vec<_>>>()?,
+                .collect::<Vec<_>>(),
         );
         circuit.set_array(
             "D",
             vec![
-                field_to_circuit_hex(&admin.x)?,
-                field_to_circuit_hex(&admin.y)?,
+                field_to_circuit_hex(&admin.x),
+                field_to_circuit_hex(&admin.y),
             ],
         );
         in_gvk_salts = Some(in_salts);
@@ -1067,8 +1066,8 @@ fn build_transact_gvk_ciphertexts(
     Ok((outputs, inputs))
 }
 
-fn dummy_input(tree_depth: usize) -> Result<TransactInputNote> {
-    let blinding = encryption::generate_random_blinding()?;
+fn dummy_input(curve: Curve, tree_depth: usize) -> Result<TransactInputNote> {
+    let blinding = encryption::generate_random_blinding(curve)?;
     Ok(TransactInputNote {
         amount: NoteAmount::ZERO,
         blinding,
@@ -1081,18 +1080,11 @@ fn note_amount_to_field(amount: &NoteAmount) -> Field {
     Field::from(*amount)
 }
 
-fn field_to_circuit_hex(field: &Field) -> Result<String> {
-    field_bytes_to_hex(&field.to_le_bytes())
+/// A circuit input. The witness calculator rejects values not below the
+/// circuit's modulus.
+fn field_to_circuit_hex(field: &Field) -> String {
+    field.to_0x_hex_be()
 }
-
-fn ext_amount_to_circuit_hex(amount: ExtAmount) -> Result<String> {
-    let field = Field::try_from(amount)?;
-    field_to_circuit_hex(&field)
-}
-
-// Note: `ExtAmount -> Field` conversion happens via
-// `crate::types::Field::try_from(ExtAmount)`, and is serialized into the
-// circuit as a normal field element (Little-Endian bytes).
 
 fn be32_to_0x_hex(be: &[u8; 32]) -> String {
     let mut out = String::from("0x");
@@ -1198,23 +1190,23 @@ fn selective_disclosure_over<C: ProvingCurve>(
     let n_notes = params.notes.len();
 
     // Public inputs
-    let roots: Result<Vec<String>> = params
+    let roots: Vec<String> = params
         .notes
         .iter()
         .map(|n| field_to_circuit_hex(&n.root))
         .collect();
-    circuit.set_array("roots", roots?);
+    circuit.set_array("roots", roots);
 
-    let note_commitments: Result<Vec<String>> = params
+    let note_commitments: Vec<String> = params
         .notes
         .iter()
         .map(|n| field_to_circuit_hex(&n.note_commitment))
         .collect();
-    circuit.set_array("noteCommitments", note_commitments?);
+    circuit.set_array("noteCommitments", note_commitments);
 
     circuit.set_single(
         "extContextHash",
-        &field_to_circuit_hex(&params.ext_context_hash)?,
+        &field_to_circuit_hex(&params.ext_context_hash),
     );
 
     // Compute per-note nullifiers for public disclosure and wire private
@@ -1231,12 +1223,12 @@ fn selective_disclosure_over<C: ProvingCurve>(
     for note in &params.notes {
         let amount_field = note_amount_to_field(&note.note_amount);
         let private_key: C::Fr = bytes_to_scalar(&note.note_private_key.0)?;
-        let merkle_path_indices: C::Fr = field_to_scalar(&note.merkle_path_indices);
+        let merkle_path_indices: C::Fr = field_to_scalar(&note.merkle_path_indices)?;
 
         let commitment = crypto::commitment::<C>(
-            field_to_scalar(&amount_field),
+            field_to_scalar(&amount_field)?,
             crypto::derive_public_key_internal::<C>(private_key),
-            field_to_scalar(&note.note_blinding),
+            field_to_scalar(&note.note_blinding)?,
         );
         if scalar_to_field(&commitment) != note.note_commitment {
             bail!("computed commitment does not match provided note_commitment");
@@ -1249,15 +1241,15 @@ fn selective_disclosure_over<C: ProvingCurve>(
             signature,
         ));
 
-        output_nullifier_hex.push(field_to_circuit_hex(&nullifier_field)?);
+        output_nullifier_hex.push(field_to_circuit_hex(&nullifier_field));
         nullifier_fields.push(nullifier_field);
         amount_fields.push(amount_field);
-        in_amount.push(field_to_circuit_hex(&amount_field)?);
+        in_amount.push(field_to_circuit_hex(&amount_field));
         in_private_key.push(scalar_to_hex(&private_key));
-        in_blinding.push(field_to_circuit_hex(&note.note_blinding)?);
-        in_path_indices.push(field_to_circuit_hex(&note.merkle_path_indices)?);
+        in_blinding.push(field_to_circuit_hex(&note.note_blinding));
+        in_path_indices.push(field_to_circuit_hex(&note.merkle_path_indices));
         for pe in &note.merkle_path_elements {
-            in_path_elements.push(field_to_circuit_hex(pe)?);
+            in_path_elements.push(field_to_circuit_hex(pe));
         }
     }
 
@@ -1306,21 +1298,22 @@ pub struct KeyOwnershipParams {
 
 /// Generates circuit inputs for a `keyOwnership` proof.
 pub fn key_ownership(params: &KeyOwnershipParams) -> Result<CircuitInputs> {
-    if crypto::derive_public_key(params.curve, &params.note_private_key.0)?
-        != params.note_public_key.0
-    {
+    with_curve!(params.curve, C => key_ownership_over::<C>(params))
+}
+
+fn key_ownership_over<C: ProvingCurve>(params: &KeyOwnershipParams) -> Result<CircuitInputs> {
+    let private_key: C::Fr = bytes_to_scalar(&params.note_private_key.0)?;
+    let public_key = crypto::derive_public_key_internal::<C>(private_key);
+    if scalar_to_bytes(&public_key) != params.note_public_key.0 {
         bail!("the note public key is not derived from the note private key");
     }
     let mut circuit = CircuitInputs::new();
-    circuit.set_single("publicKey", &field_bytes_to_hex(&params.note_public_key.0)?);
+    circuit.set_single("publicKey", &scalar_to_hex(&public_key));
     circuit.set_single(
         "registrationHash",
-        &field_to_circuit_hex(&params.registration_hash)?,
+        &field_to_circuit_hex(&params.registration_hash),
     );
-    circuit.set_single(
-        "privateKey",
-        &field_bytes_to_hex(&params.note_private_key.0)?,
-    );
+    circuit.set_single("privateKey", &scalar_to_hex(&private_key));
     Ok(circuit)
 }
 
@@ -1920,11 +1913,11 @@ mod tests {
     fn transact_takes_the_fee_from_the_inputs() {
         let artifacts = transfer_from_a_note_of_ten(7, 3).expect("a transfer paying 3 builds");
 
-        let public_amount = Field::try_from(ExtAmount::from(-3)).expect("field");
+        let public_amount = ExtAmount::from(-3).to_field(Curve::Bn254).expect("field");
         assert_eq!(artifacts.prepared.public_amount_field, public_amount);
         assert_eq!(
             gvk_signal_single(&artifacts.circuit_inputs, "publicAmount"),
-            field_to_circuit_hex(&public_amount).expect("hex")
+            field_to_circuit_hex(&public_amount)
         );
     }
 
@@ -2406,15 +2399,19 @@ mod tests {
         assert_eq!(inputs.signals.len(), 3);
         assert_eq!(
             single("publicKey"),
-            field_bytes_to_hex(&params.note_public_key.0).expect("hex")
+            Field::try_from_le_bytes(params.note_public_key.0)
+                .expect("in range")
+                .to_0x_hex_be()
         );
         assert_eq!(
             single("registrationHash"),
-            field_to_circuit_hex(&Field::ONE).expect("hex")
+            field_to_circuit_hex(&Field::ONE)
         );
         assert_eq!(
             single("privateKey"),
-            field_bytes_to_hex(&params.note_private_key.0).expect("hex")
+            Field::try_from_le_bytes(params.note_private_key.0)
+                .expect("in range")
+                .to_0x_hex_be()
         );
     }
 

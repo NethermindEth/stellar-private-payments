@@ -106,7 +106,7 @@ async fn verify_tampered_receipt() -> Result<()> {
         .await?
         .expect("depositor is already registered with the ASP, disclosure should proceed");
 
-    receipt.public_inputs.amounts[0] -= Field::ONE;
+    receipt.public_inputs.amounts[0] = Field(receipt.public_inputs.amounts[0].0 - U256::one());
 
     let report = pool
         .verify_disclosure(&receipt, &receipt.circuit.vk_hash, None)

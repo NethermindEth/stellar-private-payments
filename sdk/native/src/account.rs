@@ -193,6 +193,7 @@ impl Account {
             )
             .context("derive privacy keypairs")?;
         let membership_blinding = crate::zk::encryption::derive_membership_blinding(
+            self.contract_config.curve,
             &signature,
             &self.contract_config.network,
         )

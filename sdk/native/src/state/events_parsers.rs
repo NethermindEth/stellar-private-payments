@@ -154,7 +154,7 @@ fn parse_new_commitment_event(parsed: ParsedContractEvent) -> Result<NewCommitme
 //     pub owner: Address,
 //     /// Public key notes are encrypted to
 //     pub encryption_key: Bytes,
-//     /// BN254 note public key
+//     /// Note public key
 //     pub note_key: Bytes,
 //     /// SEP-53 signature by the owner over the registration message
 //     pub owner_signature: BytesN<64>,

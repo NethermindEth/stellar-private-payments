@@ -85,7 +85,7 @@ pub(crate) fn scval_to_base64(scval: &xdr::ScVal) -> Result<String, Error> {
     Ok(STANDARD.encode(&bytes))
 }
 
-/// Encodes a BN254 field element as Soroban `ScVal::U256`.
+/// Encodes a field element as Soroban `ScVal::U256`.
 pub(crate) fn field_to_scval_u256(v: Field) -> xdr::ScVal {
     let be = v.to_be_bytes();
 
@@ -470,7 +470,7 @@ mod tests {
 
     #[test]
     fn nullifier_u256_topic_base64_roundtrip() {
-        // Sample nullifier (a BN254 field element).
+        // Sample nullifier (a field element).
         let nullifier = Field(U256::from(0x0123_4567_89AB_CDEF_0123_4567_89AB_CDEF_u128));
 
         // Encode as the U256 ScVal the pool contract emits in

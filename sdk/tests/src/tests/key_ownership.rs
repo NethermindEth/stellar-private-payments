@@ -44,8 +44,8 @@ fn committed_artifacts_prove_key_ownership() -> Result<()> {
     let digest = registration_digest("Privacy Pool Key Registration [v1]");
     // [0xff; 32] is above r, so the hash is reduced as on-chain.
     for (private_key, hash) in [
-        (1, registration_hash(&digest)),
-        (7, registration_hash(&[0xff; 32])),
+        (1, registration_hash(Curve::Bn254, &digest)),
+        (7, registration_hash(Curve::Bn254, &[0xff; 32])),
     ] {
         let proof = engine.prove_key_ownership(params(private_key, hash)?)?;
         assert_eq!(proof.len(), engine.curve().proof_bytes());

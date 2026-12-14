@@ -106,8 +106,8 @@ async fn recover_deposit(extra_pools: bool, port: u16) {
     let (note_keys, enc_keys) =
         encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature.clone())
             .expect("keys");
-    let membership =
-        encryption::derive_membership_blinding(&signature, "testnet").expect("membership");
+    let membership = encryption::derive_membership_blinding(Curve::Bn254, &signature, "testnet")
+        .expect("membership");
     let amount = NoteAmount::from(5);
     let blinding = Field::from(NoteAmount::from(7));
     let commitment = crypto::compute_commitment(

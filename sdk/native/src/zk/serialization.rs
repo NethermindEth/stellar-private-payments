@@ -3,14 +3,10 @@
 //! Handles conversion between JavaScript types and Arkworks field elements.
 //! All byte arrays use Little-Endian format (as expected by Arkworks).
 use crate::types::{Field, U256};
-use anyhow::{Result, anyhow};
-use ark_ff::{BigInteger, Field as IField, PrimeField};
-use core::ops::{Add, Mul};
-use zk_primitives::{Bn254, ProvingCurve};
+use anyhow::{Result, anyhow, ensure};
+use ark_ff::{BigInteger, PrimeField};
 
 use crate::zk::types::FIELD_SIZE;
-
-type Bn254Fr = <Bn254 as ProvingCurve>::Fr;
 
 /// Convert Little-Endian bytes to a scalar, reducing modulo the field order.
 pub fn bytes_to_scalar<F: PrimeField>(bytes: &[u8]) -> Result<F> {
@@ -41,8 +37,16 @@ pub fn scalar_to_bytes<F: PrimeField>(scalar: &F) -> Vec<u8> {
 }
 
 /// Convert an app `Field` to a Scalar (Little-Endian).
-pub fn field_to_scalar<F: PrimeField>(field: &Field) -> F {
-    F::from_le_bytes_mod_order(&field.to_le_bytes())
+///
+/// Fails if the value is not below `F`'s modulus.
+pub fn field_to_scalar<F: PrimeField>(field: &Field) -> Result<F> {
+    let bytes = field.to_le_bytes();
+    let scalar = F::from_le_bytes_mod_order(&bytes);
+    ensure!(
+        scalar_to_bytes(&scalar) == bytes,
+        "field element {field} is not below the curve's scalar field modulus"
+    );
+    Ok(scalar)
 }
 
 /// Convert a Scalar to an app `Field` (Little-Endian).
@@ -113,47 +117,23 @@ pub fn witness_element_count(witness_bytes: &[u8]) -> Result<u32> {
     u32::try_from(count).map_err(|_| anyhow!("Witness count exceeds u32"))
 }
 
-/// Convert a u64 to Little-Endian field element bytes
-pub fn u64_to_field_bytes(value: u64) -> Vec<u8> {
-    let scalar = Bn254Fr::from(value);
-    scalar_to_bytes(&scalar)
-}
-
-/// Convert a decimal string to Little-Endian field element bytes
-pub fn decimal_to_field_bytes(decimal: &str) -> Result<Vec<u8>> {
-    // Parse decimal string to BigInt-like representation
-    // For simplicity, handle up to u128 range
-    let value: u128 = decimal
-        .parse()
-        .map_err(|_| anyhow!("Invalid decimal string"))?;
-
-    // Convert to field element using safe field arithmetic
-    let low = (value & 0xFFFFFFFFFFFFFFFF) as u64;
-    let high = (value >> 64) as u64;
-
-    let scalar =
-        Bn254Fr::from(low).add(Bn254Fr::from(high).mul(Bn254Fr::from(1u64 << 32).square()));
-    Ok(scalar_to_bytes(&scalar))
-}
-
-/// Convert Little-Endian field bytes to hex string
-pub fn field_bytes_to_hex(bytes: &[u8]) -> Result<String> {
-    let scalar: Bn254Fr = bytes_to_scalar(bytes)?;
-    Ok(scalar_to_hex(&scalar))
-}
-
-/// Convert hex string to Little-Endian field bytes
-pub fn hex_to_field_bytes(hex: &str) -> Result<Vec<u8>> {
-    let scalar: Bn254Fr = hex_to_scalar(hex)?;
-    Ok(scalar_to_bytes(&scalar))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::Curve;
     use std::string::String;
+    use zk_primitives::{Bn254, ProvingCurve};
 
-    type Scalar = Bn254Fr;
+    type Scalar = <Bn254 as ProvingCurve>::Fr;
+
+    #[test]
+    fn field_to_scalar_rejects_values_at_or_above_the_modulus() {
+        let p = Field::modulus(Curve::Bn254);
+        let below = Field(p - U256::from(1u64));
+        let scalar: Scalar = field_to_scalar(&below).expect("p - 1 is in range");
+        assert_eq!(scalar_to_field(&scalar), below);
+        assert!(field_to_scalar::<Scalar>(&Field(p)).is_err());
+    }
 
     #[test]
     fn scalar_roundtrip_bytes() {

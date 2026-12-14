@@ -26,37 +26,42 @@ fn field_to_key(field: &Field) -> [u8; 32] {
     field.to_le_bytes()
 }
 
-/// Node hashing over one curve's scalar field.
+/// Error of the tree operations for a key, value or node outside the curve's
+/// scalar field.
+const OUT_OF_RANGE: &str = "field element is not below the curve's scalar field modulus";
+
+/// Node hashing over one curve's scalar field. Each method fails if an input
+/// is not below that field's modulus.
 trait NodeHasher: Send + Sync {
     /// Poseidon2 hash for leaf nodes: Poseidon2(key, value, domain=1)
-    fn leaf(&self, key: Field, value: Field) -> Field;
+    fn leaf(&self, key: Field, value: Field) -> Result<Field>;
     /// Poseidon2 compression of two child nodes.
-    fn pair(&self, left: Field, right: Field) -> Field;
+    fn pair(&self, left: Field, right: Field) -> Result<Field>;
     /// Split a key into 256 bits (LSB first)
-    fn key_bits(&self, key: &Field) -> Vec<bool>;
+    fn key_bits(&self, key: &Field) -> Result<Vec<bool>>;
 }
 
 struct CurveHasher<C>(PhantomData<C>);
 
 impl<C: ProvingCurve> NodeHasher for CurveHasher<C> {
-    fn leaf(&self, key: Field, value: Field) -> Field {
+    fn leaf(&self, key: Field, value: Field) -> Result<Field> {
         let hashed = poseidon2_hash2_internal::<C>(
-            field_to_scalar(&key),
-            field_to_scalar(&value),
+            field_to_scalar(&key)?,
+            field_to_scalar(&value)?,
             Some(1u64.into()),
         );
-        scalar_to_field(&hashed)
+        Ok(scalar_to_field(&hashed))
     }
 
-    fn pair(&self, left: Field, right: Field) -> Field {
-        let hashed = poseidon2_compression::<C>(field_to_scalar(&left), field_to_scalar(&right));
-        scalar_to_field(&hashed)
+    fn pair(&self, left: Field, right: Field) -> Result<Field> {
+        let hashed = poseidon2_compression::<C>(field_to_scalar(&left)?, field_to_scalar(&right)?);
+        Ok(scalar_to_field(&hashed))
     }
 
-    fn key_bits(&self, key: &Field) -> Vec<bool> {
-        let mut bits = field_to_scalar::<C::Fr>(key).into_bigint().to_bits_le();
+    fn key_bits(&self, key: &Field) -> Result<Vec<bool>> {
+        let mut bits = field_to_scalar::<C::Fr>(key)?.into_bigint().to_bits_le();
         bits.resize(256, false);
-        bits
+        Ok(bits)
     }
 }
 
@@ -159,7 +164,7 @@ impl SparseMerkleTree {
 
     /// Find a key in the tree
     pub fn find(&self, key: &Field) -> Result<FindResult, &'static str> {
-        let key_bits = self.hasher.key_bits(key);
+        let key_bits = self.hasher.key_bits(key).map_err(|_| OUT_OF_RANGE)?;
         let mut result = self.find_internal(key, &key_bits, &self.root, 0)?;
         result.siblings.reverse();
         Ok(result)
@@ -247,10 +252,10 @@ impl SparseMerkleTree {
         }
 
         let old_root = self.root;
-        let key_bits = self.hasher.key_bits(key);
+        let key_bits = self.hasher.key_bits(key).map_err(|_| OUT_OF_RANGE)?;
 
         // Create the new leaf
-        let new_leaf_hash = self.hasher.leaf(*key, *value);
+        let new_leaf_hash = self.hasher.leaf(*key, *value).map_err(|_| OUT_OF_RANGE)?;
         self.put_node(
             new_leaf_hash,
             Node::Leaf {
@@ -266,7 +271,10 @@ impl SparseMerkleTree {
         // If there's a collision (not_found_key != 0 and is_old0 == false), we
         // need to extend the path
         if !find_result.is_old0 {
-            let old_key_bits = self.hasher.key_bits(&find_result.not_found_key);
+            let old_key_bits = self
+                .hasher
+                .key_bits(&find_result.not_found_key)
+                .map_err(|_| OUT_OF_RANGE)?;
 
             // Find where the paths diverge
             let mut diverge_level = siblings.len();
@@ -278,7 +286,8 @@ impl SparseMerkleTree {
             // Add the old leaf as a sibling at the divergence point
             let old_leaf_hash = self
                 .hasher
-                .leaf(find_result.not_found_key, find_result.not_found_value);
+                .leaf(find_result.not_found_key, find_result.not_found_value)
+                .map_err(|_| OUT_OF_RANGE)?;
             siblings.push(old_leaf_hash);
         }
 
@@ -290,7 +299,7 @@ impl SparseMerkleTree {
                 (current_hash, *sibling)
             };
 
-            current_hash = self.hasher.pair(left, right);
+            current_hash = self.hasher.pair(left, right).map_err(|_| OUT_OF_RANGE)?;
             self.put_node(current_hash, Node::Internal { left, right });
         }
 
@@ -328,10 +337,13 @@ impl SparseMerkleTree {
 
         let old_root = self.root;
         let old_value = find_result.found_value;
-        let key_bits = self.hasher.key_bits(key);
+        let key_bits = self.hasher.key_bits(key).map_err(|_| OUT_OF_RANGE)?;
 
         // Create the new leaf
-        let new_leaf_hash = self.hasher.leaf(*key, *new_value);
+        let new_leaf_hash = self
+            .hasher
+            .leaf(*key, *new_value)
+            .map_err(|_| OUT_OF_RANGE)?;
         self.put_node(
             new_leaf_hash,
             Node::Leaf {
@@ -349,7 +361,7 @@ impl SparseMerkleTree {
                 (current_hash, *sibling)
             };
 
-            current_hash = self.hasher.pair(left, right);
+            current_hash = self.hasher.pair(left, right).map_err(|_| OUT_OF_RANGE)?;
             self.put_node(current_hash, Node::Internal { left, right });
         }
 
@@ -655,7 +667,7 @@ impl SMTProof {
 pub fn smt_hash_pair(curve: Curve, left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
     let l = bytes_to_field(left)?;
     let r = bytes_to_field(right)?;
-    let result = hasher(curve).pair(l, r);
+    let result = hasher(curve).pair(l, r)?;
     Ok(result.to_le_bytes().to_vec())
 }
 
@@ -663,6 +675,6 @@ pub fn smt_hash_pair(curve: Curve, left: &[u8], right: &[u8]) -> Result<Vec<u8>>
 pub fn smt_hash_leaf(curve: Curve, key: &[u8], value: &[u8]) -> Result<Vec<u8>> {
     let k = bytes_to_field(key)?;
     let v = bytes_to_field(value)?;
-    let result = hasher(curve).leaf(k, v);
+    let result = hasher(curve).leaf(k, v)?;
     Ok(result.to_le_bytes().to_vec())
 }

@@ -191,9 +191,9 @@ pub struct GvkAuthoritySetting {
 impl GvkAuthoritySetting {
     /// Generate a fresh authority keypair for pool-gvk deployments.
     pub fn generate() -> Result<Self> {
-        use crate::zk::encryption::generate_random_blinding;
+        use crate::{types::Curve, zk::encryption::generate_random_blinding};
 
-        let private_key = generate_random_blinding()?;
+        let private_key = generate_random_blinding(Curve::Bn254)?;
         let public_key = BabyJubJubPoint::from_priv_scalar(&private_key)
             .ok_or_else(|| anyhow!("invalid GVK authority private key"))?;
         Ok(Self {
@@ -263,6 +263,7 @@ mod tests {
     #![allow(clippy::arithmetic_side_effects)]
 
     use super::*;
+    use crate::types::Curve;
 
     fn field(value: u64) -> Field {
         Field(crate::types::U256::from(value))
@@ -441,7 +442,7 @@ mod tests {
     fn validate_gvk_authority_key_accepts_matching_key() -> Result<()> {
         use crate::zk::encryption::generate_random_blinding;
 
-        let d_priv = generate_random_blinding()?;
+        let d_priv = generate_random_blinding(Curve::Bn254)?;
         let pub_key = BabyJubJubPoint::from_priv_scalar(&d_priv).expect("derive pubkey");
         validate_gvk_authority_key(&d_priv, &pool_entry(Some(pub_key)))?;
         Ok(())
@@ -451,7 +452,7 @@ mod tests {
     fn validate_gvk_authority_key_rejects_mismatch() -> Result<()> {
         use crate::zk::encryption::generate_random_blinding;
 
-        let d_priv = generate_random_blinding()?;
+        let d_priv = generate_random_blinding(Curve::Bn254)?;
         let err = validate_gvk_authority_key(&d_priv, &pool_entry(Some(point(7, 11))))
             .expect_err("wrong key for configured pubkey");
         assert!(

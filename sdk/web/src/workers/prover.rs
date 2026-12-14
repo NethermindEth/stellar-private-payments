@@ -389,8 +389,14 @@ pub(crate) async fn router(req: ProverWorkerRequest) -> Result<ProverWorkerRespo
         ProverWorkerRequest::Disclosure(req) => {
             tracing::debug!("[{WORKER_NAME}] disclosure");
 
+            let curve = circuit_curve().map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            anyhow::ensure!(
+                req.curve == curve,
+                "{} parameters for a {curve} prover",
+                req.curve
+            );
             let context = req.context;
-            let ext_context_hash = disclosure::derive_ext_context_hash(&context)?;
+            let ext_context_hash = disclosure::derive_ext_context_hash(curve, &context)?;
 
             let n_notes = req.notes.len();
             ensure_disclosure_prover(n_notes)
@@ -419,12 +425,6 @@ pub(crate) async fn router(req: ProverWorkerRequest) -> Result<ProverWorkerRespo
                 })
                 .collect();
 
-            let curve = circuit_curve().map_err(|e| anyhow::anyhow!("{e:?}"))?;
-            anyhow::ensure!(
-                req.curve == curve,
-                "{} parameters for a {curve} prover",
-                req.curve
-            );
             let params = SelectiveDisclosureParams {
                 notes,
                 ext_context_hash,

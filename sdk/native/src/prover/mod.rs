@@ -90,7 +90,10 @@ impl ProverEngine {
 
     pub fn prove_transact(&self, params: TransactParams) -> Result<PreparedProverTx> {
         self.ensure_curve(params.curve)?;
-        let artifacts = transact(params, hash_ext_data_offchain)?;
+        let curve = params.curve;
+        let artifacts = transact(params, |ext, pool, token| {
+            hash_ext_data_offchain(curve, ext, pool, token)
+        })?;
         self.prove(artifacts)
     }
 
@@ -112,7 +115,7 @@ impl ProverEngine {
         let context = params.context;
         let curve = params.curve;
         self.ensure_curve(curve)?;
-        let ext_context_hash = crate::zk::disclosure::derive_ext_context_hash(&context)?;
+        let ext_context_hash = crate::zk::disclosure::derive_ext_context_hash(curve, &context)?;
         let roots = params.notes.iter().map(|input| input.root).collect();
         let note_commitments = params
             .notes

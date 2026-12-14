@@ -64,7 +64,7 @@ pub fn build_registration_inputs(
         key_ownership: KeyOwnershipParams {
             note_private_key: keys.note_keypair.private,
             note_public_key: note_key,
-            registration_hash: registration_hash(&digest),
+            registration_hash: registration_hash(req.curve, &digest),
             curve: req.curve,
         },
         message,
@@ -100,7 +100,8 @@ mod tests {
         let (note, encryption) =
             derive_encryption_and_note_keypairs(Curve::Bn254, signature.clone())
                 .expect("derive keys");
-        let blinding = derive_membership_blinding(&signature, "test").expect("blinding");
+        let blinding =
+            derive_membership_blinding(Curve::Bn254, &signature, "test").expect("blinding");
         storage
             .save_encryption_and_note_keypairs(
                 OWNER,
@@ -124,7 +125,7 @@ mod tests {
         let digest = registration_digest(&inputs.message);
         assert_eq!(
             inputs.key_ownership.registration_hash,
-            registration_hash(&digest)
+            registration_hash(Curve::Bn254, &digest)
         );
     }
 

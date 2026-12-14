@@ -2427,7 +2427,8 @@ mod tests {
         let signature = KeyDerivationSignature(vec![1u8; 64]);
         let (note_keypair, enc_keypair) =
             encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature.clone())?;
-        let membership_blinding = encryption::derive_membership_blinding(&signature, "testnet")?;
+        let membership_blinding =
+            encryption::derive_membership_blinding(Curve::Bn254, &signature, "testnet")?;
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
             "tests",
@@ -2563,7 +2564,8 @@ mod tests {
         let signature = KeyDerivationSignature(vec![1u8; 64]);
         let (note_keypair, enc_keypair) =
             encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature.clone())?;
-        let membership_blinding = encryption::derive_membership_blinding(&signature, "testnet")?;
+        let membership_blinding =
+            encryption::derive_membership_blinding(Curve::Bn254, &signature, "testnet")?;
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
             "tests",
@@ -2774,9 +2776,9 @@ mod tests {
         let (note_keypair_2, enc_keypair_2) =
             encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature_2.clone())?;
         let membership_blinding_1 =
-            encryption::derive_membership_blinding(&signature_1, "testnet")?;
+            encryption::derive_membership_blinding(Curve::Bn254, &signature_1, "testnet")?;
         let membership_blinding_2 =
-            encryption::derive_membership_blinding(&signature_2, "testnet")?;
+            encryption::derive_membership_blinding(Curve::Bn254, &signature_2, "testnet")?;
 
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
@@ -2812,7 +2814,8 @@ mod tests {
         let signature = KeyDerivationSignature(vec![seed; 64]);
         let (note_keypair, enc_keypair) =
             encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature.clone())?;
-        let membership_blinding = encryption::derive_membership_blinding(&signature, "testnet")?;
+        let membership_blinding =
+            encryption::derive_membership_blinding(Curve::Bn254, &signature, "testnet")?;
         Ok((note_keypair, enc_keypair, membership_blinding))
     }
 
@@ -2944,7 +2947,8 @@ mod tests {
         let signature = KeyDerivationSignature(vec![1u8; 64]);
         let (note_keypair, enc_keypair) =
             encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature.clone())?;
-        let membership_blinding = encryption::derive_membership_blinding(&signature, "testnet")?;
+        let membership_blinding =
+            encryption::derive_membership_blinding(Curve::Bn254, &signature, "testnet")?;
 
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
@@ -3296,7 +3300,8 @@ mod tests {
         let sig = KeyDerivationSignature(vec![1u8; 64]);
         let (note_keypair, enc_keypair) =
             encryption::derive_encryption_and_note_keypairs(Curve::Bn254, sig.clone())?;
-        let membership_blinding = encryption::derive_membership_blinding(&sig, "testnet")?;
+        let membership_blinding =
+            encryption::derive_membership_blinding(Curve::Bn254, &sig, "testnet")?;
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
             "tests",
@@ -3381,7 +3386,8 @@ mod tests {
         let sig = KeyDerivationSignature(vec![1u8; 64]);
         let (note_keypair, enc_keypair) =
             encryption::derive_encryption_and_note_keypairs(Curve::Bn254, sig.clone())?;
-        let membership_blinding = encryption::derive_membership_blinding(&sig, "testnet")?;
+        let membership_blinding =
+            encryption::derive_membership_blinding(Curve::Bn254, &sig, "testnet")?;
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
             "tests",
@@ -3684,7 +3690,8 @@ mod tests {
         let sig = KeyDerivationSignature(vec![1u8; 64]);
         let (note_keypair, enc_keypair) =
             encryption::derive_encryption_and_note_keypairs(Curve::Bn254, sig.clone())?;
-        let membership_blinding = encryption::derive_membership_blinding(&sig, "testnet")?;
+        let membership_blinding =
+            encryption::derive_membership_blinding(Curve::Bn254, &sig, "testnet")?;
         storage.save_encryption_and_note_keypairs(
             "GTESTACCOUNT",
             "tests",

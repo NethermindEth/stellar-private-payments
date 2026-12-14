@@ -4,25 +4,12 @@
 //! the Circom circuit implementations.
 use crate::{
     types::{Curve, Field as AppField, NotePublicKey},
-    zk::serialization::{bytes_to_scalar, scalar_to_bytes},
+    zk::serialization::{bytes_to_scalar, scalar_to_bytes, scalar_to_field},
 };
 use anyhow::{Result, anyhow};
 use core::ops::Add;
 use std::vec::Vec;
 use zk_primitives::{ProvingCurve, with_curve};
-
-// Useful constants
-/// BN256 modulus as Big Endian bytes
-pub const BN256_MOD_BYTES: [u8; 32] = [
-    48, 100, 78, 114, 225, 49, 160, 41, 184, 80, 69, 182, 129, 129, 88, 93, 40, 51, 232, 72, 121,
-    185, 112, 145, 67, 225, 245, 147, 240, 0, 0, 1,
-];
-
-/// Zero leaf value as Big Endian bytes
-pub const ZERO_LEAF_BYTES: [u8; 32] = [
-    37, 48, 34, 136, 219, 153, 53, 3, 68, 151, 65, 131, 206, 49, 13, 99, 181, 58, 187, 158, 240,
-    248, 87, 87, 83, 238, 211, 110, 1, 24, 249, 206,
-];
 
 /// Poseidon2 hash with 2 inputs and optional domain separation (t=3, r=2, c=1)
 ///
@@ -139,14 +126,16 @@ pub fn compute_nullifier(
     })
 }
 
-/// Returns BN256 modulus as Big Endian bytes
-pub fn bn256_modulus() -> Vec<u8> {
-    BN256_MOD_BYTES.to_vec()
+/// The leaf of an empty Merkle tree slot, `poseidon2("XLM")`, as in the
+/// circuits and contracts.
+pub(crate) fn zero_leaf_internal<C: ProvingCurve>() -> C::Fr {
+    let [x, l, m] = (*b"XLM").map(|b| C::Fr::from(u64::from(b)));
+    poseidon2_hash3_internal::<C>(x, l, m, None)
 }
 
-/// Returns Zero leaf used in merkle trees as Big Endian bytes
-pub fn zero_leaf() -> Vec<u8> {
-    ZERO_LEAF_BYTES.to_vec()
+/// The leaf of an empty Merkle tree slot on `curve`.
+pub fn zero_leaf(curve: Curve) -> AppField {
+    with_curve!(curve, C => scalar_to_field(&zero_leaf_internal::<C>()))
 }
 
 /// Computes the ASP membership leaf used by the circuit and contract.
@@ -206,6 +195,15 @@ pub(crate) fn nullifier<C: ProvingCurve>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bn254_zero_leaf_is_pinned() {
+        let expected = AppField::from_0x_hex_be(
+            "0x25302288db99350344974183ce310d63b53abb9ef0f8575753eed36e0118f9ce",
+        )
+        .expect("zero leaf hex");
+        assert_eq!(zero_leaf(Curve::Bn254), expected);
+    }
 
     #[test]
     fn asp_membership_leaf_matches_poseidon2_hash2() {

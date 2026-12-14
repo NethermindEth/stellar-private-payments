@@ -62,9 +62,9 @@ fn derive_note<C: ProvingCurve>(
     // Verify that (amount, blinding) corresponds to the claimed on-chain
     // commitment.
     let computed = crypto::commitment::<C>(
-        field_to_scalar(&Field::from(amount)),
+        field_to_scalar(&Field::from(amount))?,
         bytes_to_scalar(note_keypair.public.as_ref())?,
-        field_to_scalar(&blinding),
+        field_to_scalar(&blinding)?,
     );
     if scalar_to_field(&computed) != *commitment {
         return Ok(None);

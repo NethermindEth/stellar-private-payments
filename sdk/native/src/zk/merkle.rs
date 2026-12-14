@@ -270,12 +270,7 @@ impl<C: ProvingCurve> PrefixTree<C> {
 
         // Build the empty-subtree chain using the same zero leaf as the
         // contract.
-        let mut zero_leaf_be = crypto::zero_leaf();
-        zero_leaf_be.reverse();
-        let zero_leaf_le: [u8; 32] = zero_leaf_be
-            .try_into()
-            .map_err(|_| anyhow!("zero leaf: expected 32 bytes"))?;
-        let zero = field_to_scalar(&Field::try_from_le_bytes(zero_leaf_le)?);
+        let zero = crypto::zero_leaf_internal::<C>();
 
         let empty_cap = depth
             .checked_add(1)
@@ -288,7 +283,7 @@ impl<C: ProvingCurve> PrefixTree<C> {
 
         Ok(Self {
             depth,
-            leaves: leaves.iter().map(field_to_scalar).collect(),
+            leaves: leaves.iter().map(field_to_scalar).collect::<Result<_>>()?,
             empty,
         })
     }
@@ -412,7 +407,11 @@ impl<C: ProvingCurve> BuiltPrefixTreeOps for BuiltPrefixTree<C> {
             ));
         }
 
-        self.levels[0].extend(leaves.iter().map(field_to_scalar::<C::Fr>));
+        let leaves = leaves
+            .iter()
+            .map(field_to_scalar::<C::Fr>)
+            .collect::<Result<Vec<_>>>()?;
+        self.levels[0].extend(leaves);
 
         // `[lo, hi)` is the range of nodes at `level` that changed. Their
         // parents are the only nodes one level up that need re-hashing.
@@ -531,16 +530,14 @@ mod tests {
             .expect("new")
             .into_built();
 
-        let mut zero_leaf_be = crypto::zero_leaf();
-        zero_leaf_be.reverse();
-        let zero_leaf_le: [u8; 32] = zero_leaf_be.try_into().expect("zero");
-        let zero = Field::try_from_le_bytes(zero_leaf_le).expect("zero");
+        let zero = crypto::zero_leaf(Curve::Bn254);
 
         let depth_usize = usize::try_from(depth).expect("depth");
         let expected_leaves = 1usize << depth_usize;
-        let mut full: Vec<Scalar> = vec![field_to_scalar(&zero); expected_leaves];
+        let mut full: Vec<Scalar> =
+            vec![field_to_scalar(&zero).expect("in range"); expected_leaves];
         for (i, leaf) in leaves.iter().enumerate() {
-            full[i] = field_to_scalar(leaf);
+            full[i] = field_to_scalar(leaf).expect("in range");
         }
 
         let root_scalar = merkle_root::<Bn254>(full.clone());
@@ -702,8 +699,14 @@ mod tests {
         let zero = Field::ZERO;
         let one = Field::ONE;
 
-        assert_eq!(field_to_scalar::<Scalar>(&zero), Scalar::from(0u64));
-        assert_eq!(field_to_scalar::<Scalar>(&one), Scalar::from(1u64));
+        assert_eq!(
+            field_to_scalar::<Scalar>(&zero).expect("in range"),
+            Scalar::from(0u64)
+        );
+        assert_eq!(
+            field_to_scalar::<Scalar>(&one).expect("in range"),
+            Scalar::from(1u64)
+        );
     }
 
     #[test]
@@ -725,7 +728,7 @@ mod tests {
         let scalar = Scalar::from_le_bytes_mod_order(&modulus_le);
         let field = scalar_to_field(&scalar);
 
-        assert_eq!(field_to_scalar::<Scalar>(&field), scalar);
+        assert_eq!(field_to_scalar::<Scalar>(&field).expect("in range"), scalar);
     }
 
     #[test]
@@ -739,6 +742,9 @@ mod tests {
         assert!(reduced.is_zero());
 
         let field = scalar_to_field(&reduced);
-        assert_eq!(field_to_scalar::<Scalar>(&field), Scalar::from(0u64));
+        assert_eq!(
+            field_to_scalar::<Scalar>(&field).expect("in range"),
+            Scalar::from(0u64)
+        );
     }
 }

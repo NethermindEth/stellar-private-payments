@@ -37,11 +37,12 @@ pub fn vk_hash_hex(vk_bytes: &[u8]) -> String {
 /// Derives the `ext_context_hash` from disclosure context fields.
 ///
 /// The derivation is deterministic and uses SHA-256 over a canonical,
-/// length-delimited encoding of all context fields, reduced modulo the BN254
-/// prime. Both the prover and verifier must use this exact function to stay
-/// in sync.
+/// length-delimited encoding of all context fields, reduced modulo `curve`'s
+/// scalar field. Both the prover and verifier must use this exact function to
+/// stay in sync.
 ///
 /// # Arguments
+/// * `curve` - Curve of the deployment the receipt is for.
 /// * `context` - Disclosure context containing network, pool address,
 ///   authority, purpose, and nonce.
 ///
@@ -51,7 +52,7 @@ pub fn vk_hash_hex(vk_bytes: &[u8]) -> String {
 /// # Errors
 /// Returns an error if context validation fails.
 #[tracing::instrument(level = "debug", skip_all, fields(correlation_id = %correlation_id_or_new(), context_fields = 6usize))]
-pub fn derive_ext_context_hash(context: &DisclosureContext) -> Result<Field> {
+pub fn derive_ext_context_hash(curve: Curve, context: &DisclosureContext) -> Result<Field> {
     context.validate()?;
 
     let mut hasher = Sha256::new();
@@ -71,13 +72,14 @@ pub fn derive_ext_context_hash(context: &DisclosureContext) -> Result<Field> {
     hasher.update(context.context_nonce.to_le_bytes());
 
     let hash: [u8; 32] = hasher.finalize().into();
-    Ok(Field::from_le_bytes_mod_order(hash))
+    Ok(Field::from_le_bytes_mod_order(hash, curve))
 }
 
 /// Verifies that a receipt's `ext_context_hash` is internally consistent with
 /// its declared [`DisclosureContext`].
 ///
 /// # Arguments
+/// * `curve` - Curve of the deployment the receipt is for.
 /// * `receipt` - Receipt to verify.
 ///
 /// # Returns
@@ -85,8 +87,8 @@ pub fn derive_ext_context_hash(context: &DisclosureContext) -> Result<Field> {
 ///
 /// # Errors
 /// Returns an error if the receipt context is invalid.
-pub fn verify_receipt_context(receipt: &DisclosureReceipt) -> Result<bool> {
-    let expected = derive_ext_context_hash(&receipt.context)?;
+pub fn verify_receipt_context(curve: Curve, receipt: &DisclosureReceipt) -> Result<bool> {
+    let expected = derive_ext_context_hash(curve, &receipt.context)?;
     Ok(expected == receipt.public_inputs.ext_context_hash)
 }
 
@@ -979,8 +981,8 @@ mod tests {
     #[test]
     fn derive_ext_context_hash_is_deterministic() -> Result<()> {
         let ctx = valid_receipt().context;
-        let a = derive_ext_context_hash(&ctx)?;
-        let b = derive_ext_context_hash(&ctx)?;
+        let a = derive_ext_context_hash(Curve::Bn254, &ctx)?;
+        let b = derive_ext_context_hash(Curve::Bn254, &ctx)?;
         assert_eq!(a, b);
         Ok(())
     }
@@ -988,32 +990,32 @@ mod tests {
     #[test]
     fn derive_ext_context_hash_is_sensitive_to_every_field() -> Result<()> {
         let base = valid_receipt().context;
-        let base_hash = derive_ext_context_hash(&base)?;
+        let base_hash = derive_ext_context_hash(Curve::Bn254, &base)?;
 
         let mut mutated = base.clone();
         mutated.network = "mainnet".to_string();
-        assert_ne!(derive_ext_context_hash(&mutated)?, base_hash);
+        assert_ne!(derive_ext_context_hash(Curve::Bn254, &mutated)?, base_hash);
 
         mutated = base.clone();
         mutated.pool_address =
             "CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB".to_string();
-        assert_ne!(derive_ext_context_hash(&mutated)?, base_hash);
+        assert_ne!(derive_ext_context_hash(Curve::Bn254, &mutated)?, base_hash);
 
         mutated = base.clone();
         mutated.authority_label = "Authority ABC".to_string();
-        assert_ne!(derive_ext_context_hash(&mutated)?, base_hash);
+        assert_ne!(derive_ext_context_hash(Curve::Bn254, &mutated)?, base_hash);
 
         mutated = base.clone();
         mutated.authority_identity_payload_hex = "0xdeadbeef".to_string();
-        assert_ne!(derive_ext_context_hash(&mutated)?, base_hash);
+        assert_ne!(derive_ext_context_hash(Curve::Bn254, &mutated)?, base_hash);
 
         mutated = base.clone();
         mutated.purpose = "aml-check".to_string();
-        assert_ne!(derive_ext_context_hash(&mutated)?, base_hash);
+        assert_ne!(derive_ext_context_hash(Curve::Bn254, &mutated)?, base_hash);
 
         mutated = base.clone();
         mutated.context_nonce = field(99);
-        assert_ne!(derive_ext_context_hash(&mutated)?, base_hash);
+        assert_ne!(derive_ext_context_hash(Curve::Bn254, &mutated)?, base_hash);
 
         Ok(())
     }
@@ -1021,16 +1023,16 @@ mod tests {
     #[test]
     fn verify_receipt_context_succeeds_when_hash_matches() -> Result<()> {
         let mut receipt = valid_receipt();
-        let expected = derive_ext_context_hash(&receipt.context)?;
+        let expected = derive_ext_context_hash(Curve::Bn254, &receipt.context)?;
         receipt.public_inputs.ext_context_hash = expected;
-        assert!(verify_receipt_context(&receipt)?);
+        assert!(verify_receipt_context(Curve::Bn254, &receipt)?);
         Ok(())
     }
 
     #[test]
     fn verify_receipt_context_fails_when_hash_mismatches() -> Result<()> {
         let receipt = valid_receipt();
-        assert!(!verify_receipt_context(&receipt)?);
+        assert!(!verify_receipt_context(Curve::Bn254, &receipt)?);
         Ok(())
     }
 
@@ -1038,7 +1040,7 @@ mod tests {
     fn derive_ext_context_hash_rejects_invalid_context() {
         let mut ctx = valid_receipt().context;
         ctx.network = "".to_string();
-        assert!(derive_ext_context_hash(&ctx).is_err());
+        assert!(derive_ext_context_hash(Curve::Bn254, &ctx).is_err());
     }
 
     #[test]

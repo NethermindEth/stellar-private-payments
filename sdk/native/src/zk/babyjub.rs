@@ -198,15 +198,15 @@ impl BabyJubJubPoint {
     pub fn from_priv_scalar(scalar: &Field) -> Option<Self> {
         Some(Self::from_point(scalar_mul(
             base8(),
-            field_to_scalar::<Scalar>(scalar),
+            field_to_scalar::<Scalar>(scalar).ok()?,
         )?))
     }
 
-    pub(crate) fn to_coords(&self) -> (Scalar, Scalar) {
-        (
-            field_to_scalar::<Scalar>(&self.x),
-            field_to_scalar::<Scalar>(&self.y),
-        )
+    pub(crate) fn to_coords(&self) -> anyhow::Result<(Scalar, Scalar)> {
+        Ok((
+            field_to_scalar::<Scalar>(&self.x)?,
+            field_to_scalar::<Scalar>(&self.y)?,
+        ))
     }
 
     pub(crate) fn from_coords(x: Scalar, y: Scalar) -> Self {

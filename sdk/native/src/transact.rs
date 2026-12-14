@@ -337,7 +337,7 @@ pub fn build_transact_params(
         }
         outputs.push(TransactOutput {
             amount: req.output_amounts[i],
-            blinding: generate_random_blinding()?,
+            blinding: generate_random_blinding(req.curve)?,
             recipient_note_pubkey: note_pk,
             recipient_encryption_pubkey: enc_pk,
         });

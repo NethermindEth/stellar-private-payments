@@ -2162,7 +2162,7 @@ mod tests {
 
         // The forged note, built from the victim's public keys only.
         let forged_amount = NoteAmount::from(1_000_000_000u128);
-        let blinding = encryption::generate_random_blinding().expect("blinding");
+        let blinding = encryption::generate_random_blinding(Curve::Bn254).expect("blinding");
         let commitment: [u8; 32] = compute_commitment(
             Curve::Bn254,
             &Field::from(forged_amount).to_le_bytes(),

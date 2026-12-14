@@ -212,8 +212,9 @@ pub async fn verify_disclosure_receipt(
         expected_authority,
     )?;
 
-    let context_verified = crate::zk::disclosure::verify_receipt_context(receipt)
-        .context("context verification failed")?;
+    let context_verified =
+        crate::zk::disclosure::verify_receipt_context(fetcher.contract_config().curve, receipt)
+            .context("context verification failed")?;
 
     let proof_verified = prover
         .verify_disclosure_proof(receipt, expected_vk_hash)

@@ -129,16 +129,16 @@ pub enum AssetDescriptor {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AspMembershipProof {
-    /// Membership leaf (BN254 scalar field element).
+    /// Membership leaf (scalar field element).
     pub leaf: Field,
-    /// Membership blinding used when the leaf was added (BN254 scalar field
+    /// Membership blinding used when the leaf was added (scalar field
     /// element).
     pub blinding: Field,
-    /// Membership Merkle path sibling hashes (BN254 scalar field elements).
+    /// Membership Merkle path sibling hashes (scalar field elements).
     pub path_elements: Vec<Field>,
     /// Membership Merkle path indices packed into a field element.
     pub path_indices: Field,
-    /// Membership tree root (BN254 scalar field element).
+    /// Membership tree root (scalar field element).
     pub root: Field,
 }
 
@@ -178,7 +178,7 @@ pub struct PublicKeyEntry {
     pub address: String,
     /// Encryption public key (hex).
     pub encryption_key: EncryptionPublicKey,
-    /// BN254 note public key (hex).
+    /// Note public key (hex).
     pub note_key: NotePublicKey,
     /// Ledger sequence when registered.
     pub ledger: u32,
@@ -256,7 +256,7 @@ pub struct RecipientLookup {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NoteKeyOwner {
-    /// BN254 note public key, as the field element the circuits and GVK audit
+    /// Note public key, as the field element the circuits and GVK audit
     /// use.
     pub note_key: Field,
     /// Stellar address that registered `note_key`.
