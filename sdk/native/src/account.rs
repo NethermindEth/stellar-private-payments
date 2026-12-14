@@ -474,6 +474,7 @@ mod derive_privacy_keys_tests {
 
                 network: PASSPHRASE.to_string(),
                 kdf_domain: String::new(),
+                curve: crate::types::Curve::Bn254,
                 deployer: String::new(),
                 admin: String::new(),
                 asp_membership: String::new(),
@@ -676,6 +677,7 @@ mod register_public_keys_tests {
                 rpc_url: None,
                 network: "Test SDF Network ; September 2015".to_string(),
                 kdf_domain: kdf_domain.to_string(),
+                curve: crate::types::Curve::Bn254,
                 deployer: OWNER.to_string(),
                 admin: String::new(),
                 asp_membership: String::new(),

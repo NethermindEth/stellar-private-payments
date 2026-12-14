@@ -309,6 +309,7 @@ mod divergent_session_tests {
 
                 network: PASSPHRASE.to_string(),
                 kdf_domain: String::new(),
+                curve: crate::types::Curve::Bn254,
                 deployer: String::new(),
                 admin: String::new(),
                 asp_membership: String::new(),

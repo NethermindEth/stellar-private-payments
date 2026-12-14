@@ -16,6 +16,7 @@ name = "zk_primitives"
 [features]
 # taceo-poseidon2 requires std
 poseidon2 = ["dep:taceo-poseidon2"]
+serde = ["dep:serde"]
 witness = ["dep:ark-serialize", "dep:postcard", "dep:ruint", "dep:serde"]
 
 [dependencies]
@@ -33,6 +34,7 @@ taceo-poseidon2 = { workspace = true, optional = true }
 # external
 ark-groth16 = { workspace = true }
 ark-serialize = { workspace = true }
+serde_json = { workspace = true, features = ["alloc"] }
 
 [lints]
 workspace = true

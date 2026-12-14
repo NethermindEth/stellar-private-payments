@@ -101,7 +101,7 @@ tracing = { workspace = true, features = ["attributes"] }
 uint = { workspace = true }
 web-time = { workspace = true }
 zeroize = { workspace = true }
-zk-primitives = { workspace = true, features = ["poseidon2", "witness"] }
+zk-primitives = { workspace = true, features = ["poseidon2", "serde", "witness"] }
 
 # Arkworks ZK proving
 ark-bn254 = { workspace = true }

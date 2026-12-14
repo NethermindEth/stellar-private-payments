@@ -1,8 +1,13 @@
 use core::{fmt, str::FromStr};
 
 /// A pairing-friendly curve a deployment proves over.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+///
+/// Serialized as its [`name`](Curve::name).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Curve {
+    #[default]
+    #[cfg_attr(feature = "serde", serde(rename = "bn254"))]
     Bn254,
 }
 
@@ -152,5 +157,17 @@ mod tests {
             assert_eq!(curve.name().parse::<Curve>(), Ok(curve));
         }
         assert_eq!("bn128".parse::<Curve>(), Err(UnknownCurve));
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn serde_uses_the_name() -> Result<(), serde_json::Error> {
+        for curve in Curve::ALL {
+            let json = serde_json::to_string(&curve)?;
+            assert_eq!(json, alloc::format!("\"{}\"", curve.name()));
+            assert_eq!(serde_json::from_str::<Curve>(&json)?, curve);
+        }
+        assert!(serde_json::from_str::<Curve>("\"bn128\"").is_err());
+        Ok(())
     }
 }

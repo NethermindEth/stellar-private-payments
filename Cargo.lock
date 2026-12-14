@@ -5491,6 +5491,7 @@ dependencies = [
  "postcard",
  "ruint",
  "serde",
+ "serde_json",
  "taceo-poseidon2",
 ]
 

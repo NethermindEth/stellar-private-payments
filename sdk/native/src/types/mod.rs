@@ -24,6 +24,7 @@ pub use policy_tx::*;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+pub use zk_primitives::Curve;
 
 /// Sibling count of the ASP non-membership circuit. The last sibling must be
 /// zero, so paths of at most `SMT_DEPTH - 1` levels are provable.
@@ -44,6 +45,8 @@ pub struct ContractConfig {
     pub rpc_url: Option<String>,
     /// Privacy key derivation domain.
     pub kdf_domain: String,
+    /// Curve every circuit, key and contract of the deployment is over.
+    pub curve: Curve,
     pub deployer: String,
     pub admin: String,
     /// Address of ASP membership deployed contract
@@ -907,7 +910,7 @@ mod pool_config_gvk_tests {
 mod network_config_tests {
     use super::ContractConfig;
     fn legacy() -> ContractConfig {
-        serde_json::from_str(r#"{"network":"custom","kdf_domain":"tests","deployer":"","admin":"","asp_membership":"","asp_non_membership":"","verifiers":{},"public_key_registry":"","pools":[]}"#).expect("valid config fixture")
+        serde_json::from_str(r#"{"network":"custom","kdf_domain":"tests","curve":"bn254","deployer":"","admin":"","asp_membership":"","asp_non_membership":"","verifiers":{},"public_key_registry":"","pools":[]}"#).expect("valid config fixture")
     }
     #[test]
     fn old_schema_loads_but_cannot_skip_network_validation() {
@@ -947,6 +950,7 @@ mod contract_config_tests {
         Ok(serde_json::from_value(json!({
             "network": "test",
             "kdf_domain": "tests",
+            "curve": "bn254",
             "deployer": "GDEPLOYER",
             "admin": "GADMIN",
             "asp_membership": "CMEMBERSHIP",

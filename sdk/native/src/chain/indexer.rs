@@ -277,6 +277,7 @@ mod tests {
         Ok(serde_json::from_value(json!({
             "network": "test",
             "kdf_domain": "tests",
+            "curve": "bn254",
             "deployer": "GDEPLOYER",
             "admin": "GADMIN",
             "asp_membership": "CMEMBERSHIP",

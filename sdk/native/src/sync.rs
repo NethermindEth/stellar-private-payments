@@ -928,6 +928,7 @@ mod tests {
     const TEST_CONFIG_JSON: &str = r#"{
         "network": "test",
         "kdf_domain": "tests",
+        "curve": "bn254",
         "deployer": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
         "admin": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
         "asp_membership": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
@@ -1182,6 +1183,7 @@ mod tests {
             "network": "test",
             "networkPassphrase": "Test SDF Network ; September 2015",
             "kdf_domain": "tests",
+            "curve": "bn254",
             "deployer": "GDEPLOYER",
             "admin": "GADMIN",
             "asp_membership": "CMEMBERSHIP",
