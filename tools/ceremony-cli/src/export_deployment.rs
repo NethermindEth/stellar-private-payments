@@ -155,15 +155,15 @@ fn export_one(
     let pk = proving_key_from_zkey(zkey)?;
     verify_zkey(runner, circuit, ptau, zkey)?;
 
-    circuit_keys::write_vk_snarkjs_json(&pk.vk, &outputs.vk_json)?;
-    circuit_keys::write_vk_soroban_bin(&pk.vk, &outputs.vk_soroban)?;
-    circuit_keys::write_vk_rust_const(&pk.vk, &outputs.vk_const)?;
+    circuit_keys::write_vk_snarkjs_json::<zk_primitives::Bn254>(&pk.vk, &outputs.vk_json)?;
+    circuit_keys::write_vk_soroban_bin::<zk_primitives::Bn254>(&pk.vk, &outputs.vk_soroban)?;
+    circuit_keys::write_vk_rust_const::<zk_primitives::Bn254>(&pk.vk, &outputs.vk_const)?;
 
     // The proving key only appears once read back, so batch export treats it
     // as the marker of a complete circuit.
     let pk_path = &outputs.proving_key;
     write_then_rename(&pk_path.with_extension("partial.bin"), pk_path, |tmp| {
-        circuit_keys::write_proving_key_bin(&pk, tmp)?;
+        circuit_keys::write_proving_key_bin::<zk_primitives::Bn254>(&pk, tmp)?;
         // Unchecked deserialization is enough here: the points were already
         // validated when parsing the zkey.
         let written =

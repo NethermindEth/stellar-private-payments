@@ -4,9 +4,12 @@
 //! This crate centralizes serialization/encoding so that
 //! `tools/circuit-compiler` and `tools/ceremony-cli` produce identical outputs.
 
-use anyhow::{Context, Result, anyhow};
-use ark_bn254::{Bn254, Fq, Fq2, g1::G1Affine, g2::G2Affine};
-use ark_ff::{BigInteger, PrimeField};
+use anyhow::{Context, Result, anyhow, bail};
+use ark_ec::{
+    AffineRepr,
+    short_weierstrass::{Affine, SWCurveConfig},
+};
+use ark_ff::{BigInteger, Field, PrimeField};
 use ark_groth16::{ProvingKey, VerifyingKey};
 use ark_serialize::CanonicalSerialize;
 use num_bigint::BigUint;
@@ -17,6 +20,7 @@ use std::{
     io::Write,
     path::Path,
 };
+use zk_primitives::{ProvingCurve, soroban};
 
 #[cfg(unix)]
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -102,7 +106,10 @@ fn atomic_write(path: &Path, _bytes: &[u8]) -> Result<()> {
 }
 
 /// Writes a Groth16 proving key as compressed arkworks bytes.
-pub fn write_proving_key_bin(pk: &ProvingKey<Bn254>, path: &Path) -> Result<()> {
+pub fn write_proving_key_bin<C: ProvingCurve>(
+    pk: &ProvingKey<C::Engine>,
+    path: &Path,
+) -> Result<()> {
     let mut bytes = Vec::new();
     pk.serialize_compressed(&mut bytes)
         .map_err(|e| anyhow!("failed to serialize proving key: {e}"))?;
@@ -111,8 +118,11 @@ pub fn write_proving_key_bin(pk: &ProvingKey<Bn254>, path: &Path) -> Result<()> 
 }
 
 /// Writes a Groth16 verifying key as snarkjs-compatible JSON.
-pub fn write_vk_snarkjs_json(vk: &VerifyingKey<Bn254>, path: &Path) -> Result<()> {
-    let json_str = serde_json::to_string_pretty(&vk_to_snarkjs_json(vk))?;
+pub fn write_vk_snarkjs_json<C: ProvingCurve>(
+    vk: &VerifyingKey<C::Engine>,
+    path: &Path,
+) -> Result<()> {
+    let json_str = serde_json::to_string_pretty(&vk_to_snarkjs_json::<C>(vk))?;
     atomic_write(path, json_str.as_bytes())
         .with_context(|| format!("failed to write {}", path.display()))?;
     Ok(())
@@ -120,10 +130,10 @@ pub fn write_vk_snarkjs_json(vk: &VerifyingKey<Bn254>, path: &Path) -> Result<()
 
 /// Converts an ark-groth16 verifying key into the snarkjs JSON format used by
 /// this repo.
-pub fn vk_to_snarkjs_json(vk: &VerifyingKey<Bn254>) -> Value {
+pub fn vk_to_snarkjs_json<C: ProvingCurve>(vk: &VerifyingKey<C::Engine>) -> Value {
     json!({
         "protocol": "groth16",
-        "curve": "bn128",
+        "curve": C::ID.circom_prime(),
         "nPublic": vk.gamma_abc_g1.len().saturating_sub(1),
         "vk_alpha_1": g1_to_snarkjs(&vk.alpha_g1),
         "vk_beta_2": g2_to_snarkjs(&vk.beta_g2),
@@ -133,77 +143,114 @@ pub fn vk_to_snarkjs_json(vk: &VerifyingKey<Bn254>) -> Value {
     })
 }
 
-fn g1_to_snarkjs(p: &G1Affine) -> Value {
-    json!([fq_to_decimal(&p.x), fq_to_decimal(&p.y), "1"])
+/// Parses a verifying key in the snarkjs JSON format of
+/// [`vk_to_snarkjs_json`], checking its `curve` and that every point is in the
+/// prime-order subgroup.
+pub fn vk_from_snarkjs_json<C: ProvingCurve>(json: &Value) -> Result<VerifyingKey<C::Engine>> {
+    let curve = json["curve"].as_str().context("VK has no `curve`")?;
+    if curve != C::ID.circom_prime() {
+        bail!("VK is over `{curve}`, expected `{}`", C::ID.circom_prime());
+    }
+    let ic = json["IC"].as_array().context("VK `IC` is not an array")?;
+    Ok(VerifyingKey {
+        alpha_g1: point_from_snarkjs(&json["vk_alpha_1"]).context("vk_alpha_1")?,
+        beta_g2: point_from_snarkjs(&json["vk_beta_2"]).context("vk_beta_2")?,
+        gamma_g2: point_from_snarkjs(&json["vk_gamma_2"]).context("vk_gamma_2")?,
+        delta_g2: point_from_snarkjs(&json["vk_delta_2"]).context("vk_delta_2")?,
+        gamma_abc_g1: ic
+            .iter()
+            .enumerate()
+            .map(|(i, p)| point_from_snarkjs(p).with_context(|| format!("IC[{i}]")))
+            .collect::<Result<_>>()?,
+    })
 }
 
-fn g2_to_snarkjs(p: &G2Affine) -> Value {
+/// Coordinates of `p` over the base prime field, `x` then `y`; zeros for the
+/// point at infinity.
+fn coordinates<P: SWCurveConfig>(
+    p: &Affine<P>,
+) -> [Vec<<P::BaseField as Field>::BasePrimeField>; 2] {
+    let (x, y) = p.xy().unwrap_or_default();
+    [
+        x.to_base_prime_field_elements().collect(),
+        y.to_base_prime_field_elements().collect(),
+    ]
+}
+
+fn g1_to_snarkjs<P: SWCurveConfig>(p: &Affine<P>) -> Value {
+    let [x, y] = coordinates(p);
+    json!([to_decimal(&x[0]), to_decimal(&y[0]), "1"])
+}
+
+fn g2_to_snarkjs<P: SWCurveConfig>(p: &Affine<P>) -> Value {
+    let [x, y] = coordinates(p);
     json!([
-        [fq_to_decimal(&p.x.c0), fq_to_decimal(&p.x.c1)],
-        [fq_to_decimal(&p.y.c0), fq_to_decimal(&p.y.c1)],
+        x.iter().map(to_decimal).collect::<Vec<_>>(),
+        y.iter().map(to_decimal).collect::<Vec<_>>(),
         ["1", "0"]
     ])
 }
 
-fn fq_to_decimal(f: &Fq) -> String {
-    let bigint = f.into_bigint();
-    let bytes = bigint.to_bytes_be();
-    BigUint::from_bytes_be(&bytes).to_string()
+fn to_decimal<F: PrimeField>(f: &F) -> String {
+    BigUint::from_bytes_be(&f.into_bigint().to_bytes_be()).to_string()
 }
 
-fn bigint_to_be_32<B: BigInteger>(value: B) -> [u8; 32] {
-    let bytes = value.to_bytes_be();
-    let mut out = [0u8; 32];
-    let start = 32usize.saturating_sub(bytes.len());
-    out[start..].copy_from_slice(&bytes[..bytes.len().min(32)]);
-    out
+/// Parses a canonical decimal element of `F`.
+fn from_decimal<F: PrimeField>(value: &Value) -> Result<F> {
+    let value = value.as_str().context("field element is not a string")?;
+    let n = BigUint::parse_bytes(value.as_bytes(), 10)
+        .with_context(|| format!("invalid decimal field element: {value}"))?;
+    let modulus = BigUint::from_bytes_be(&F::MODULUS.to_bytes_be());
+    if n >= modulus {
+        bail!("field element {value} is not below the modulus");
+    }
+    Ok(F::from_be_bytes_mod_order(&n.to_bytes_be()))
 }
 
-pub fn g1_to_soroban_bytes(p: &G1Affine) -> [u8; 64] {
-    let mut out = [0u8; 64];
-    out[..32].copy_from_slice(&bigint_to_be_32(p.x.into_bigint()));
-    out[32..].copy_from_slice(&bigint_to_be_32(p.y.into_bigint()));
-    out
+/// An element of `P`'s base field from its base-prime-field coordinates.
+fn base_field<P: SWCurveConfig>(value: &Value) -> Result<P::BaseField> {
+    let elems = match value.as_array() {
+        Some(parts) => parts.iter().map(from_decimal).collect::<Result<Vec<_>>>()?,
+        None => vec![from_decimal(value)?],
+    };
+    P::BaseField::from_base_prime_field_elems(elems)
+        .context("wrong number of coordinates for the field")
 }
 
-pub fn g2_to_soroban_bytes(p: &G2Affine) -> [u8; 128] {
-    let mut out = [0u8; 128];
-    out[..32].copy_from_slice(&bigint_to_be_32(p.x.c1.into_bigint()));
-    out[32..64].copy_from_slice(&bigint_to_be_32(p.x.c0.into_bigint()));
-    out[64..96].copy_from_slice(&bigint_to_be_32(p.y.c1.into_bigint()));
-    out[96..].copy_from_slice(&bigint_to_be_32(p.y.c0.into_bigint()));
-    out
+fn point_from_snarkjs<P: SWCurveConfig>(value: &Value) -> Result<Affine<P>> {
+    let parts = value.as_array().context("point is not an array")?;
+    let [x, y, ..] = parts.as_slice() else {
+        bail!("point has fewer than two coordinates");
+    };
+    let point = Affine::<P>::new_unchecked(base_field::<P>(x)?, base_field::<P>(y)?);
+    if !point.is_on_curve() || !point.is_in_correct_subgroup_assuming_on_curve() {
+        bail!("point is not in the prime-order subgroup");
+    }
+    Ok(point)
 }
 
 /// Writes a Soroban-friendly binary representation of the verifying key.
 ///
-/// Layout:
-/// - alpha (G1): 64 bytes
-/// - beta (G2): 128 bytes
-/// - gamma (G2): 128 bytes
-/// - delta (G2): 128 bytes
-/// - ic_count (u32 LE): 4 bytes
-/// - IC points (G1): `ic_count * 64` bytes
-pub fn write_vk_soroban_bin(vk: &VerifyingKey<Bn254>, path: &Path) -> Result<()> {
-    const HEADER_SIZE: usize = 452;
+/// Layout, with point encodings from [`zk_primitives::soroban`]:
+/// - alpha (G1)
+/// - beta, gamma, delta (G2)
+/// - ic_count (u32 LE)
+/// - IC points (G1)
+pub fn write_vk_soroban_bin<C: ProvingCurve>(
+    vk: &VerifyingKey<C::Engine>,
+    path: &Path,
+) -> Result<()> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&soroban::g1_bytes::<C>(&vk.alpha_g1));
+    bytes.extend_from_slice(&soroban::g2_bytes::<C>(&vk.beta_g2));
+    bytes.extend_from_slice(&soroban::g2_bytes::<C>(&vk.gamma_g2));
+    bytes.extend_from_slice(&soroban::g2_bytes::<C>(&vk.delta_g2));
 
-    let ic_count = vk.gamma_abc_g1.len();
-    let ic_bytes = ic_count.checked_mul(64).context("IC count overflow")?;
-    let total_size = HEADER_SIZE
-        .checked_add(ic_bytes)
-        .context("total size overflow")?;
-
-    let mut bytes = Vec::with_capacity(total_size);
-    bytes.extend_from_slice(&g1_to_soroban_bytes(&vk.alpha_g1));
-    bytes.extend_from_slice(&g2_to_soroban_bytes(&vk.beta_g2));
-    bytes.extend_from_slice(&g2_to_soroban_bytes(&vk.gamma_g2));
-    bytes.extend_from_slice(&g2_to_soroban_bytes(&vk.delta_g2));
-
-    let ic_count_u32 = u32::try_from(ic_count).context("IC count exceeds u32 max")?;
-    bytes.extend_from_slice(&ic_count_u32.to_le_bytes());
+    let ic_count = u32::try_from(vk.gamma_abc_g1.len()).context("IC count exceeds u32 max")?;
+    bytes.extend_from_slice(&ic_count.to_le_bytes());
 
     for ic in &vk.gamma_abc_g1 {
-        bytes.extend_from_slice(&g1_to_soroban_bytes(ic));
+        bytes.extend_from_slice(&soroban::g1_bytes::<C>(ic));
     }
 
     atomic_write(path, &bytes).with_context(|| format!("failed to write {}", path.display()))?;
@@ -211,57 +258,46 @@ pub fn write_vk_soroban_bin(vk: &VerifyingKey<Bn254>, path: &Path) -> Result<()>
 }
 
 /// Writes a Rust source file containing VK constants for Soroban contracts.
-pub fn write_vk_rust_const(vk: &VerifyingKey<Bn254>, path: &Path) -> Result<()> {
-    let ic_count = vk.gamma_abc_g1.len();
+pub fn write_vk_rust_const<C: ProvingCurve>(
+    vk: &VerifyingKey<C::Engine>,
+    path: &Path,
+) -> Result<()> {
+    atomic_write(path, vk_rust_const::<C>(vk).as_bytes())
+        .with_context(|| format!("failed to write {}", path.display()))
+}
 
-    let alpha_bytes = g1_to_soroban_bytes(&vk.alpha_g1);
-    let beta_bytes = g2_to_soroban_bytes(&vk.beta_g2);
-    let gamma_bytes = g2_to_soroban_bytes(&vk.gamma_g2);
-    let delta_bytes = g2_to_soroban_bytes(&vk.delta_g2);
+fn vk_rust_const<C: ProvingCurve>(vk: &VerifyingKey<C::Engine>) -> String {
+    let g1 = C::ID.g1_bytes();
+    let g2 = C::ID.g2_bytes();
+    let ic_count = vk.gamma_abc_g1.len();
 
     let mut content = String::new();
     content.push_str("//! Auto-generated verification key constants for Soroban contracts.\n");
     content.push_str("//! DO NOT EDIT - regenerate from the final ceremony zkey.\n\n");
     content.push_str("#![allow(dead_code)]\n\n");
     content.push_str(&format!(
-        "pub const VK_ALPHA: [u8; 64] = {:?};\n\n",
-        alpha_bytes
+        "pub const VK_ALPHA: [u8; {g1}] = {:?};\n\n",
+        soroban::g1_bytes::<C>(&vk.alpha_g1)
     ));
     content.push_str(&format!(
-        "pub const VK_BETA: [u8; 128] = {:?};\n\n",
-        beta_bytes
+        "pub const VK_BETA: [u8; {g2}] = {:?};\n\n",
+        soroban::g2_bytes::<C>(&vk.beta_g2)
     ));
     content.push_str(&format!(
-        "pub const VK_GAMMA: [u8; 128] = {:?};\n\n",
-        gamma_bytes
+        "pub const VK_GAMMA: [u8; {g2}] = {:?};\n\n",
+        soroban::g2_bytes::<C>(&vk.gamma_g2)
     ));
     content.push_str(&format!(
-        "pub const VK_DELTA: [u8; 128] = {:?};\n\n",
-        delta_bytes
+        "pub const VK_DELTA: [u8; {g2}] = {:?};\n\n",
+        soroban::g2_bytes::<C>(&vk.delta_g2)
     ));
-    content.push_str(&format!("pub const VK_IC_COUNT: usize = {};\n\n", ic_count));
-    content.push_str(&format!("pub const VK_IC: [[u8; 64]; {}] = [\n", ic_count));
+    content.push_str(&format!("pub const VK_IC_COUNT: usize = {ic_count};\n\n"));
+    content.push_str(&format!("pub const VK_IC: [[u8; {g1}]; {ic_count}] = [\n"));
     for ic in &vk.gamma_abc_g1 {
-        content.push_str(&format!("    {:?},\n", g1_to_soroban_bytes(ic)));
+        content.push_str(&format!("    {:?},\n", soroban::g1_bytes::<C>(ic)));
     }
     content.push_str("];\n");
-
-    atomic_write(path, content.as_bytes())
-        .with_context(|| format!("failed to write {}", path.display()))?;
-    Ok(())
-}
-
-/// Parses a decimal string into an `Fq` field element.
-pub fn parse_fq_decimal(value: &str) -> Result<Fq> {
-    let bigint = BigUint::parse_bytes(value.as_bytes(), 10)
-        .ok_or_else(|| anyhow!("invalid decimal field element: {value}"))?;
-    Ok(Fq::from_be_bytes_mod_order(&bigint.to_bytes_be()))
-}
-
-/// Parses an Fq2 element from a pair of decimal strings (c0, c1 are given
-/// separately).
-pub fn fq2_from_decimals(c0: &str, c1: &str) -> Result<Fq2> {
-    Ok(Fq2::new(parse_fq_decimal(c0)?, parse_fq_decimal(c1)?))
+    content
 }
 
 #[cfg(all(test, unix))]
@@ -314,6 +350,87 @@ mod tests {
         assert_eq!(names, vec!["vk.json".to_string()]);
 
         fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod committed_keys {
+    use super::*;
+    use std::path::PathBuf;
+    use zk_primitives::Bn254;
+
+    /// Verifying keys under `deployments/<network>/circuit_keys`, as
+    /// `(dir, stem)` with the file being `<stem>_vk.json`.
+    fn committed_vks() -> Result<Vec<(PathBuf, String)>> {
+        let deployments = Path::new(env!("CARGO_MANIFEST_DIR")).join("../deployments");
+        let mut vks = Vec::new();
+        for network in fs::read_dir(&deployments)? {
+            let dir = network?.path().join("circuit_keys");
+            let Ok(files) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for file in files {
+                let name = file?.file_name().to_string_lossy().into_owned();
+                if let Some(stem) = name.strip_suffix("_vk.json") {
+                    vks.push((dir.clone(), stem.to_owned()));
+                }
+            }
+        }
+        if vks.is_empty() {
+            bail!("no committed verifying keys found");
+        }
+        Ok(vks)
+    }
+
+    fn read(dir: &Path, file: &str) -> Result<Vec<u8>> {
+        let path = dir.join(file);
+        fs::read(&path).with_context(|| format!("read {}", path.display()))
+    }
+
+    #[cfg_attr(miri, ignore = "Filesystem I/O not supported under Miri isolation")]
+    #[test]
+    fn encodings_reproduce_the_committed_files() -> Result<()> {
+        for (dir, stem) in committed_vks()? {
+            let json: Value = serde_json::from_slice(&read(&dir, &format!("{stem}_vk.json"))?)?;
+            let vk = vk_from_snarkjs_json::<Bn254>(&json)?;
+
+            assert_eq!(vk_to_snarkjs_json::<Bn254>(&vk), json, "{stem}_vk.json");
+            assert_eq!(
+                vk_rust_const::<Bn254>(&vk).into_bytes(),
+                read(&dir, &format!("{stem}_vk_const.rs"))?,
+                "{stem}_vk_const.rs"
+            );
+
+            let soroban_bin = std::env::temp_dir().join(format!(
+                "circuit_keys_{stem}_{}_vk_soroban.bin",
+                std::process::id()
+            ));
+            write_vk_soroban_bin::<Bn254>(&vk, &soroban_bin)?;
+            let written = fs::read(&soroban_bin)?;
+            fs::remove_file(&soroban_bin)?;
+            assert_eq!(
+                written,
+                read(&dir, &format!("{stem}_vk_soroban.bin"))?,
+                "{stem}_vk_soroban.bin"
+            );
+        }
+        Ok(())
+    }
+
+    #[cfg_attr(miri, ignore = "Filesystem I/O not supported under Miri isolation")]
+    #[test]
+    fn rejects_another_curve_and_points_off_the_curve() -> Result<()> {
+        let (dir, stem) = committed_vks()?.remove(0);
+        let json: Value = serde_json::from_slice(&read(&dir, &format!("{stem}_vk.json"))?)?;
+
+        let mut other = json.clone();
+        other["curve"] = json!("bls12381");
+        assert!(vk_from_snarkjs_json::<Bn254>(&other).is_err());
+
+        let mut off_curve = json;
+        off_curve["vk_alpha_1"][1] = json!("1");
+        assert!(vk_from_snarkjs_json::<Bn254>(&off_curve).is_err());
         Ok(())
     }
 }

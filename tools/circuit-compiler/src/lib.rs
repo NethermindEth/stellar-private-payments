@@ -1148,20 +1148,20 @@ fn generate_keys_if_needed(
 
 /// Write the proving key to a binary file using compressed serialization.
 fn write_proving_key(pk: &ProvingKey<Bn254>, path: &Path) -> Result<()> {
-    circuit_keys::write_proving_key_bin(pk, path)
+    circuit_keys::write_proving_key_bin::<zk_primitives::Bn254>(pk, path)
 }
 
 /// Write the verification key to a JSON file in snarkjs-compatible format.
 fn write_verification_key(vk: &VerifyingKey<Bn254>, path: &Path) -> Result<()> {
-    circuit_keys::write_vk_snarkjs_json(vk, path)
+    circuit_keys::write_vk_snarkjs_json::<zk_primitives::Bn254>(vk, path)
 }
 
 /// Write the verification key as a Rust const file for embedding in contracts.
 fn write_verification_key_rust_const(vk: &VerifyingKey<Bn254>, path: &Path) -> Result<()> {
-    circuit_keys::write_vk_rust_const(vk, path)
+    circuit_keys::write_vk_rust_const::<zk_primitives::Bn254>(vk, path)
 }
 
 /// Write the verification key as binary Soroban-compatible format.
 fn write_verification_key_soroban_bin(vk: &VerifyingKey<Bn254>, path: &Path) -> Result<()> {
-    circuit_keys::write_vk_soroban_bin(vk, path)
+    circuit_keys::write_vk_soroban_bin::<zk_primitives::Bn254>(vk, path)
 }

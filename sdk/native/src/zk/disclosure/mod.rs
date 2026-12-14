@@ -1109,58 +1109,6 @@ mod tests {
         );
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    fn parse_vk_from_json(json_str: &str) -> Result<ark_groth16::VerifyingKey<ark_bn254::Bn254>> {
-        use ark_bn254::{G1Affine, G2Affine};
-        use ark_groth16::VerifyingKey;
-        use serde_json::Value;
-
-        let v: Value = serde_json::from_str(json_str)?;
-
-        let parse_g1 = |pt: &Value| -> Result<G1Affine> {
-            let arr = pt.as_array().ok_or_else(|| anyhow!("expected array"))?;
-            let x = circuit_keys::parse_fq_decimal(arr[0].as_str().ok_or_else(|| anyhow!("str"))?)?;
-            let y = circuit_keys::parse_fq_decimal(arr[1].as_str().ok_or_else(|| anyhow!("str"))?)?;
-            Ok(G1Affine::new_unchecked(x, y))
-        };
-
-        let parse_g2 = |pt: &Value| -> Result<G2Affine> {
-            let arr = pt.as_array().ok_or_else(|| anyhow!("expected array"))?;
-            let x = arr[0].as_array().ok_or_else(|| anyhow!("expected array"))?;
-            let y = arr[1].as_array().ok_or_else(|| anyhow!("expected array"))?;
-            let xf = circuit_keys::fq2_from_decimals(
-                x[0].as_str().ok_or_else(|| anyhow!("str"))?,
-                x[1].as_str().ok_or_else(|| anyhow!("str"))?,
-            )?;
-            let yf = circuit_keys::fq2_from_decimals(
-                y[0].as_str().ok_or_else(|| anyhow!("str"))?,
-                y[1].as_str().ok_or_else(|| anyhow!("str"))?,
-            )?;
-            Ok(G2Affine::new_unchecked(xf, yf))
-        };
-
-        let alpha_g1 = parse_g1(&v["vk_alpha_1"])?;
-        let beta_g2 = parse_g2(&v["vk_beta_2"])?;
-        let gamma_g2 = parse_g2(&v["vk_gamma_2"])?;
-        let delta_g2 = parse_g2(&v["vk_delta_2"])?;
-
-        let ic_arr = v["IC"]
-            .as_array()
-            .ok_or_else(|| anyhow!("expected IC array"))?;
-        let mut gamma_abc_g1 = Vec::with_capacity(ic_arr.len());
-        for pt in ic_arr {
-            gamma_abc_g1.push(parse_g1(pt)?);
-        }
-
-        Ok(VerifyingKey {
-            alpha_g1,
-            beta_g2,
-            gamma_g2,
-            delta_g2,
-            gamma_abc_g1,
-        })
-    }
-
     #[test]
     #[cfg(not(target_arch = "wasm32"))]
     fn vk_hash_matches_committed_keys() {
@@ -1200,8 +1148,10 @@ mod tests {
             let json_path = std::path::Path::new(dir).join(json_file);
             let json_str = std::fs::read_to_string(&json_path)
                 .unwrap_or_else(|e| panic!("failed to read {}: {e}", json_path.display()));
-            let vk_from_json = parse_vk_from_json(&json_str)
+            let json = serde_json::from_str(&json_str)
                 .unwrap_or_else(|e| panic!("failed to parse {}: {e}", json_path.display()));
+            let vk_from_json = circuit_keys::vk_from_snarkjs_json::<zk_primitives::Bn254>(&json)
+                .unwrap_or_else(|e| panic!("failed to parse {}: {e:#}", json_path.display()));
             let mut vk_bytes_from_json = Vec::new();
             vk_from_json
                 .serialize_compressed(&mut vk_bytes_from_json)

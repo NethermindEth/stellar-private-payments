@@ -36,9 +36,9 @@ soroban-sdk = { workspace = true, features = ["alloc"] }
 [build-dependencies]
 # workspace
 circuit-keys = { workspace = true }
+zk-primitives = { workspace = true }
 
 # external
-ark-bn254 = { workspace = true }
 serde_json = { workspace = true, features = ["std"] }
 
 [dev-dependencies]

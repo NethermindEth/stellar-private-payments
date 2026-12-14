@@ -30,6 +30,7 @@ witness-graph = ["dep:circom-witness-rs"]
 # workspace
 circuit-keys = { workspace = true }
 circuits = { workspace = true, features = ["std", "parallel"] }
+zk-primitives = { workspace = true }
 
 # external
 anyhow = { workspace = true }

@@ -1,5 +1,8 @@
 use crate::Curve;
-use ark_ec::pairing::Pairing;
+use ark_ec::{
+    pairing::Pairing,
+    short_weierstrass::{Affine, SWCurveConfig},
+};
 use ark_ff::PrimeField;
 use core::fmt::Debug;
 
@@ -15,10 +18,16 @@ pub trait ProvingCurve: sealed::Sealed + Copy + Debug + Send + Sync + 'static {
     const ID: Curve;
 
     /// Pairing engine Groth16 keys, proofs and points are defined over.
-    type Engine: Pairing<ScalarField = Self::Fr>;
+    type Engine: Pairing<ScalarField = Self::Fr, G1Affine = Affine<Self::G1>, G2Affine = Affine<Self::G2>>;
 
     /// Scalar field: circuit signals, hashes and public inputs.
     type Fr: PrimeField;
+
+    /// G1 curve model; its base field is the curve's base prime field.
+    type G1: SWCurveConfig<BaseField: PrimeField>;
+
+    /// G2 curve model, over an extension of the G1 base field.
+    type G2: SWCurveConfig;
 
     /// Poseidon2 permutation of width 2 over [`Self::Fr`].
     #[cfg(feature = "poseidon2")]
@@ -42,6 +51,8 @@ impl sealed::Sealed for Bn254 {}
 impl ProvingCurve for Bn254 {
     type Engine = ark_bn254::Bn254;
     type Fr = ark_bn254::Fr;
+    type G1 = ark_bn254::g1::Config;
+    type G2 = ark_bn254::g2::Config;
 
     const ID: Curve = Curve::Bn254;
 

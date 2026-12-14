@@ -965,6 +965,7 @@ dependencies = [
  "tar",
  "tempfile",
  "zeroize",
+ "zk-primitives",
 ]
 
 [[package]]
@@ -1092,6 +1093,7 @@ dependencies = [
  "serde_json",
  "soroban-sdk",
  "soroban-utils",
+ "zk-primitives",
 ]
 
 [[package]]
@@ -1148,6 +1150,7 @@ dependencies = [
  "regex",
  "type_analysis",
  "wast",
+ "zk-primitives",
 ]
 
 [[package]]
@@ -1155,12 +1158,13 @@ name = "circuit-keys"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "ark-bn254 0.6.0",
+ "ark-ec 0.6.0",
  "ark-ff 0.6.0",
  "ark-groth16",
  "ark-serialize 0.6.0",
  "num-bigint",
  "serde_json",
+ "zk-primitives",
 ]
 
 [[package]]
