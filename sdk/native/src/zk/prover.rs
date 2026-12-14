@@ -875,6 +875,7 @@ mod tests {
                 witness::WitnessCalculator,
             },
         };
+        use ark_ff::AdditiveGroup;
         use ark_std::rand::{SeedableRng, rngs::StdRng};
 
         let read = |path: &str| {
