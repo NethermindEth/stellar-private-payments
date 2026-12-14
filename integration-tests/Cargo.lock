@@ -3361,7 +3361,6 @@ dependencies = [
  "stellar-strkey 0.0.18",
  "stellar-xdr",
  "subtle",
- "taceo-poseidon2",
  "tar",
  "thiserror",
  "time",
@@ -3372,6 +3371,7 @@ dependencies = [
  "web-time",
  "windows-sys 0.61.2",
  "zeroize",
+ "zk-primitives",
 ]
 
 [[package]]
@@ -3481,14 +3481,13 @@ dependencies = [
 
 [[package]]
 name = "taceo-poseidon2"
-version = "0.3.0"
+version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c167df5e799207335a7acfec5404aa8fae59fad877c6cd20205815d690ba7157"
+checksum = "de6c6bdd8a6165baf839fbf37eb46d41b23db0c250dc06ef77fcb4cfc3368588"
 dependencies = [
  "ark-bn254",
  "ark-ff 0.6.0",
  "ark-std 0.6.0",
- "num-bigint",
  "num-traits",
 ]
 
@@ -4339,6 +4338,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.6",
+]
+
+[[package]]
+name = "zk-primitives"
+version = "0.1.0"
+dependencies = [
+ "ark-bn254",
+ "ark-ec",
+ "ark-ff 0.6.0",
+ "taceo-poseidon2",
 ]
 
 [[package]]

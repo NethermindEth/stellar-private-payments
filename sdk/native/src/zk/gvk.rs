@@ -25,7 +25,7 @@ use anyhow::{Result, anyhow, bail};
 use ark_bn254::Fr as Scalar;
 use ark_ff::Zero;
 use serde::{Deserialize, Serialize};
-use taceo_poseidon2::bn254::t4;
+use zk_primitives::{Bn254, ProvingCurve};
 
 /// Domain separation for the `r` derivation chain.
 const DOM_R: u64 = 0x05;
@@ -342,7 +342,7 @@ fn shared_secret(k: Scalar, p: (Scalar, Scalar)) -> Option<Point> {
 
 fn keystream(s: Point) -> [Scalar; 3] {
     let (sx, sy) = babyjub::point_to_coords(s);
-    let perm = t4::permutation(&[sx, sy, Scalar::from(0u64), Scalar::from(DOM_KDF)]);
+    let perm = Bn254::poseidon2_t4(&[sx, sy, Scalar::from(0u64), Scalar::from(DOM_KDF)]);
     [perm[0], perm[1], perm[2]]
 }
 

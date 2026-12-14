@@ -19,14 +19,14 @@ use crate::{
 };
 use anyhow::{Result, anyhow};
 use ark_bn254::Fr as Scalar;
-use taceo_poseidon2::bn254::t2;
+use zk_primitives::{Bn254, ProvingCurve};
 
 /// Poseidon2 compression for merkle tree nodes.
 ///
 /// Computes `P(left, right)[0] + left` where P is the Poseidon2 permutation.
 #[inline]
 pub fn poseidon2_compression(left: Scalar, right: Scalar) -> Scalar {
-    let perm = t2::permutation(&[left, right]);
+    let perm = Bn254::poseidon2_t2(&[left, right]);
     perm[0].add(left)
 }
 

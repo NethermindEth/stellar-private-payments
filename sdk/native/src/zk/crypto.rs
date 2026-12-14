@@ -10,7 +10,7 @@ use anyhow::{Result, anyhow};
 use ark_bn254::Fr as Scalar;
 use core::ops::Add;
 use std::vec::Vec;
-use taceo_poseidon2::bn254::{t2, t3, t4};
+use zk_primitives::{Bn254, ProvingCurve};
 
 // Useful constants
 /// BN256 modulus as Big Endian bytes
@@ -30,7 +30,7 @@ pub const ZERO_LEAF_BYTES: [u8; 32] = [
 /// This is the core hash function used throughout the crate for merkle trees
 /// and other cryptographic operations.
 pub(crate) fn poseidon2_hash2_internal(a: Scalar, b: Scalar, domain: Option<Scalar>) -> Scalar {
-    let perm = t3::permutation(&[a, b, domain.unwrap_or_else(|| Scalar::from(0u64))]);
+    let perm = Bn254::poseidon2_t3(&[a, b, domain.unwrap_or_else(|| Scalar::from(0u64))]);
     perm[0]
 }
 
@@ -43,7 +43,7 @@ pub(crate) fn poseidon2_hash3_internal(
     c: Scalar,
     domain: Option<Scalar>,
 ) -> Scalar {
-    let perm = t4::permutation(&[a, b, c, domain.unwrap_or_else(|| Scalar::from(0u64))]);
+    let perm = Bn254::poseidon2_t4(&[a, b, c, domain.unwrap_or_else(|| Scalar::from(0u64))]);
     perm[0]
 }
 
@@ -51,7 +51,7 @@ pub(crate) fn poseidon2_hash3_internal(
 ///
 /// Used for internal nodes in merkle trees.
 pub(crate) fn poseidon2_compression(left: Scalar, right: Scalar) -> Scalar {
-    let perm = t2::permutation(&[left, right]);
+    let perm = Bn254::poseidon2_t2(&[left, right]);
     // Feed-forward: add inputs back to permutation output
     perm[0].add(left)
 }

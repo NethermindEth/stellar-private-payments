@@ -12,7 +12,7 @@
 #![allow(clippy::arithmetic_side_effects)]
 
 use ark_bn254::Fr as Scalar;
-use taceo_poseidon2::bn254::t4;
+use zk_primitives::{Bn254, ProvingCurve};
 
 use super::{
     babyjub::{Point, base8, mul8, point_from_coords, point_to_coords, scalar_mul},
@@ -95,7 +95,7 @@ pub fn shared_secret(r: Scalar, d: (Scalar, Scalar)) -> Point {
 /// the capacity and never exposed.
 pub fn keystream(s: Point) -> [Scalar; 3] {
     let (sx, sy) = point_to_coords(s);
-    let perm = t4::permutation(&[sx, sy, Scalar::from(0u64), Scalar::from(DOM_KDF)]);
+    let perm = Bn254::poseidon2_t4(&[sx, sy, Scalar::from(0u64), Scalar::from(DOM_KDF)]);
     [perm[0], perm[1], perm[2]]
 }
 

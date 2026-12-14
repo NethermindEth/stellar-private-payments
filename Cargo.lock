@@ -675,7 +675,7 @@ dependencies = [
  "num-bigint",
  "soroban-sdk",
  "soroban-utils",
- "taceo-poseidon2",
+ "zk-primitives",
 ]
 
 [[package]]
@@ -1182,8 +1182,8 @@ dependencies = [
  "num-integer",
  "rayon",
  "serde_json",
- "taceo-poseidon2",
  "tempfile",
+ "zk-primitives",
 ]
 
 [[package]]
@@ -5352,7 +5352,6 @@ dependencies = [
  "stellar-strkey 0.0.18",
  "stellar-xdr",
  "subtle",
- "taceo-poseidon2",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -5367,6 +5366,7 @@ dependencies = [
  "wiremock",
  "x-wing",
  "zeroize",
+ "zk-primitives",
 ]
 
 [[package]]
@@ -5549,14 +5549,13 @@ dependencies = [
 
 [[package]]
 name = "taceo-poseidon2"
-version = "0.3.0"
+version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c167df5e799207335a7acfec5404aa8fae59fad877c6cd20205815d690ba7157"
+checksum = "de6c6bdd8a6165baf839fbf37eb46d41b23db0c250dc06ef77fcb4cfc3368588"
 dependencies = [
  "ark-bn254 0.6.0",
  "ark-ff 0.6.0",
  "ark-std 0.6.0",
- "num-bigint",
  "num-traits",
 ]
 
@@ -6764,6 +6763,7 @@ dependencies = [
  "ark-ff 0.6.0",
  "ark-groth16",
  "ark-serialize 0.6.0",
+ "taceo-poseidon2",
 ]
 
 [[package]]

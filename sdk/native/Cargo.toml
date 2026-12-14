@@ -102,6 +102,7 @@ tracing = { workspace = true, features = ["attributes"] }
 uint = { workspace = true }
 web-time = { workspace = true }
 zeroize = { workspace = true }
+zk-primitives = { workspace = true, features = ["poseidon2"] }
 
 # Arkworks ZK proving
 ark-bn254 = { workspace = true }
@@ -117,7 +118,6 @@ ark-std = { workspace = true }
 crypto_secretbox.workspace = true
 rayon = { version = "1.12", default-features = false, optional = true }
 ruint = { workspace = true }
-taceo-poseidon2 = { workspace = true }
 
 [build-dependencies]
 cc = { version = "1", optional = true }

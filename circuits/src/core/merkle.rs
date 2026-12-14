@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use ark_bn254::Fr as Scalar;
 use ark_ff::PrimeField;
 use core::ops::Add;
-use taceo_poseidon2::bn254::t2;
+use zk_primitives::{Bn254, ProvingCurve};
 
 /// Zero leaf shared by the pool and ASP membership trees, big-endian.
 ///
@@ -34,7 +34,7 @@ pub fn zero_leaf() -> Scalar {
 /// This matches the feed-forward compression used in Circom circuits.
 #[inline]
 pub fn poseidon2_compression(left: Scalar, right: Scalar) -> Scalar {
-    let perm = t2::permutation(&[left, right]);
+    let perm = Bn254::poseidon2_t2(&[left, right]);
     perm[0].add(left)
 }
 

@@ -19,6 +19,18 @@ pub trait ProvingCurve: sealed::Sealed + Copy + Debug + Send + Sync + 'static {
 
     /// Scalar field: circuit signals, hashes and public inputs.
     type Fr: PrimeField;
+
+    /// Poseidon2 permutation of width 2 over [`Self::Fr`].
+    #[cfg(feature = "poseidon2")]
+    fn poseidon2_t2(state: &[Self::Fr; 2]) -> [Self::Fr; 2];
+
+    /// Poseidon2 permutation of width 3 over [`Self::Fr`].
+    #[cfg(feature = "poseidon2")]
+    fn poseidon2_t3(state: &[Self::Fr; 3]) -> [Self::Fr; 3];
+
+    /// Poseidon2 permutation of width 4 over [`Self::Fr`].
+    #[cfg(feature = "poseidon2")]
+    fn poseidon2_t4(state: &[Self::Fr; 4]) -> [Self::Fr; 4];
 }
 
 /// BN254, the curve circom calls `bn128`.
@@ -32,4 +44,19 @@ impl ProvingCurve for Bn254 {
     type Fr = ark_bn254::Fr;
 
     const ID: Curve = Curve::Bn254;
+
+    #[cfg(feature = "poseidon2")]
+    fn poseidon2_t2(state: &[Self::Fr; 2]) -> [Self::Fr; 2] {
+        taceo_poseidon2::bn254::t2::permutation(state)
+    }
+
+    #[cfg(feature = "poseidon2")]
+    fn poseidon2_t3(state: &[Self::Fr; 3]) -> [Self::Fr; 3] {
+        taceo_poseidon2::bn254::t3::permutation(state)
+    }
+
+    #[cfg(feature = "poseidon2")]
+    fn poseidon2_t4(state: &[Self::Fr; 4]) -> [Self::Fr; 4] {
+        taceo_poseidon2::bn254::t4::permutation(state)
+    }
 }
