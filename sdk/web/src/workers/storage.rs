@@ -110,6 +110,7 @@ pub(crate) struct DisclaimerStatePayload {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AdminASPRequest {
+    curve: Curve,
     membership_blinding: Field,
     pubkey: NotePublicKey,
 }
@@ -999,11 +1000,12 @@ pub(crate) async fn router(req: StorageWorkerRequest) -> Result<StorageWorkerRes
             })?
         }
         StorageWorkerRequest::DeriveASPleaf(AdminASPRequest {
+            curve,
             membership_blinding,
             pubkey,
         }) => {
             tracing::trace!("[{WORKER_NAME}] derive user leaf from the pubkey for the admin");
-            let user_leaf = asp_membership_leaf(&pubkey, &membership_blinding)?;
+            let user_leaf = asp_membership_leaf(curve, &pubkey, &membership_blinding)?;
             tracing::trace!("[{WORKER_NAME}] derived user leaf from the pubkey for the admin");
             StorageWorkerResponse::DeriveASPleaf(user_leaf)
         }

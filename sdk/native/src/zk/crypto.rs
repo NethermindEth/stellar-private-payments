@@ -3,13 +3,13 @@
 //! Provides Poseidon2 hashing and key derivation functions matching
 //! the Circom circuit implementations.
 use crate::{
-    types::{Field as AppField, NotePublicKey},
+    types::{Curve, Field as AppField, NotePublicKey},
     zk::serialization::{bytes_to_scalar, scalar_to_bytes},
 };
 use anyhow::{Result, anyhow};
 use core::ops::Add;
 use std::vec::Vec;
-use zk_primitives::{Bn254, ProvingCurve};
+use zk_primitives::{Bn254, ProvingCurve, with_curve};
 
 // Useful constants
 /// BN256 modulus as Big Endian bytes
@@ -62,11 +62,18 @@ pub(crate) fn poseidon2_compression<C: ProvingCurve>(left: C::Fr, right: C::Fr) 
 /// Poseidon2 hash with 2 inputs and domain separation
 ///
 /// Matches the Circom Poseidon2(2) template
-pub fn poseidon2_hash2(input0: &[u8], input1: &[u8], domain_separation: u8) -> Result<Vec<u8>> {
-    let a = bytes_to_scalar(input0)?;
-    let b = bytes_to_scalar(input1)?;
-    let result = poseidon2_hash2_internal::<Bn254>(a, b, Some(domain_separation.into()));
-    Ok(scalar_to_bytes(&result))
+pub fn poseidon2_hash2(
+    curve: Curve,
+    input0: &[u8],
+    input1: &[u8],
+    domain_separation: u8,
+) -> Result<Vec<u8>> {
+    with_curve!(curve, C => {
+        let a = bytes_to_scalar(input0)?;
+        let b = bytes_to_scalar(input1)?;
+        let result = poseidon2_hash2_internal::<C>(a, b, Some(domain_separation.into()));
+        Ok(scalar_to_bytes(&result))
+    })
 }
 
 /// Derive public key from private key
@@ -136,10 +143,16 @@ pub fn zero_leaf() -> Vec<u8> {
 ///
 /// `leaf = poseidon2_hash2(note_pubkey, membership_blinding, domain=1)`
 pub fn asp_membership_leaf(
+    curve: Curve,
     note_pubkey: &NotePublicKey,
     membership_blinding: &AppField,
 ) -> Result<AppField> {
-    let leaf_le = poseidon2_hash2(note_pubkey.as_ref(), &membership_blinding.to_le_bytes(), 1)?;
+    let leaf_le = poseidon2_hash2(
+        curve,
+        note_pubkey.as_ref(),
+        &membership_blinding.to_le_bytes(),
+        1,
+    )?;
     let leaf_le: [u8; 32] = leaf_le
         .try_into()
         .map_err(|_| anyhow!("asp_membership_leaf: expected 32 bytes"))?;
@@ -161,9 +174,10 @@ mod tests {
         let pk = NotePublicKey([7u8; 32]);
         let blinding = AppField::try_from_le_bytes([9u8; 32]).expect("valid field bytes");
 
-        let got = asp_membership_leaf(&pk, &blinding).expect("asp_membership_leaf failed");
+        let got =
+            asp_membership_leaf(Curve::Bn254, &pk, &blinding).expect("asp_membership_leaf failed");
 
-        let leaf_le = poseidon2_hash2(pk.as_ref(), &blinding.to_le_bytes(), 1)
+        let leaf_le = poseidon2_hash2(Curve::Bn254, pk.as_ref(), &blinding.to_le_bytes(), 1)
             .expect("poseidon2_hash2 failed");
         let leaf_le: [u8; 32] = leaf_le.try_into().expect("expected 32 bytes");
         let expected = AppField::try_from_le_bytes(leaf_le).expect("valid field bytes");
@@ -202,6 +216,7 @@ mod tests {
             "0a478275d6ef0c2401d834c642eeff4e2f884dcff38f08b646c579881a01f31f"
         );
         let leaf = asp_membership_leaf(
+            Curve::Bn254,
             &NotePublicKey(n(2)),
             &AppField::try_from_le_bytes(n(3)).expect("blinding"),
         )

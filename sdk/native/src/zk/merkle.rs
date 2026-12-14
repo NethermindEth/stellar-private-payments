@@ -11,14 +11,14 @@
 use core::ops::Add;
 
 use crate::{
-    types::Field,
+    types::{Curve, Field},
     zk::{
         crypto,
         serialization::{field_to_scalar, scalar_to_field},
     },
 };
 use anyhow::{Result, anyhow};
-use zk_primitives::{Bn254, ProvingCurve};
+use zk_primitives::{ProvingCurve, with_curve};
 
 /// Poseidon2 compression for merkle tree nodes.
 ///
@@ -84,9 +84,12 @@ pub fn merkle_proof_internal<C: ProvingCurve>(
     (path_elems, path_indices, levels)
 }
 
-fn hash_pair(left: Field, right: Field) -> Field {
-    let hashed = poseidon2_compression::<Bn254>(field_to_scalar(&left), field_to_scalar(&right));
-    scalar_to_field(&hashed)
+fn hash_pair(curve: Curve, left: Field, right: Field) -> Field {
+    with_curve!(curve, C => {
+        let hashed =
+            poseidon2_compression::<C>(field_to_scalar(&left), field_to_scalar(&right));
+        scalar_to_field(&hashed)
+    })
 }
 
 /// Merkle proof data
@@ -131,6 +134,7 @@ impl MerkleProof {
 /// - the full-depth Merkle root, and
 /// - Merkle proofs for any existing leaf index `< leaves.len()`.
 pub struct MerklePrefixTree {
+    curve: Curve,
     depth: usize,
     leaves: Vec<Field>,
     /// `empty[level]` is the node value of a completely-empty subtree at
@@ -145,6 +149,7 @@ pub struct MerklePrefixTree {
 /// prefix width (missing nodes are still treated as `empty[level]`).
 #[derive(Clone)]
 pub struct MerklePrefixTreeBuilt {
+    curve: Curve,
     depth: usize,
     /// See [`MerklePrefixTree::empty`].
     empty: Vec<Field>,
@@ -155,7 +160,8 @@ pub struct MerklePrefixTreeBuilt {
 }
 
 impl MerklePrefixTree {
-    /// Construct a prefix Merkle tree of the given `depth` from `leaves`.
+    /// Construct a prefix Merkle tree over `curve`'s scalar field of the given
+    /// `depth` from `leaves`.
     ///
     /// - `depth` is the full Merkle depth used by the contract/circuit.
     /// - `leaves` must be ordered by `leaf_index` with no gaps: index
@@ -164,7 +170,7 @@ impl MerklePrefixTree {
     /// Missing leaves (i.e., indices `>= leaves.len()`) are treated as the
     /// contract's `zero_leaf` value, and the computed root/proofs match the
     /// circuit's Poseidon2 merkle implementation.
-    pub fn new(depth: u32, leaves: &[Field]) -> Result<Self> {
+    pub fn new(curve: Curve, depth: u32, leaves: &[Field]) -> Result<Self> {
         let depth = usize::try_from(depth).map_err(|_| anyhow!("tree depth too large"))?;
         if depth == 0 || depth > 32 {
             return Err(anyhow!("Depth must be between 1 and 32"));
@@ -185,12 +191,13 @@ impl MerklePrefixTree {
         let mut empty = Vec::with_capacity(empty_cap);
         empty.push(zero);
         for i in 0..depth {
-            empty.push(hash_pair(empty[i], empty[i]));
+            empty.push(hash_pair(curve, empty[i], empty[i]));
         }
 
         let scalar_leaves = leaves.to_vec();
 
         Ok(Self {
+            curve,
             depth,
             leaves: scalar_leaves,
             empty,
@@ -208,15 +215,21 @@ impl MerklePrefixTree {
     /// and multiple membership proofs without re-hashing the entire prefix for
     /// each proof.
     pub fn build(&self) -> MerklePrefixTreeBuilt {
-        Self::build_from_parts(self.depth, self.leaves.clone(), self.empty.clone())
+        Self::build_from_parts(
+            self.curve,
+            self.depth,
+            self.leaves.clone(),
+            self.empty.clone(),
+        )
     }
 
     /// Consume this tree and build the cached variant without cloning leaves.
     pub fn into_built(self) -> MerklePrefixTreeBuilt {
-        Self::build_from_parts(self.depth, self.leaves, self.empty)
+        Self::build_from_parts(self.curve, self.depth, self.leaves, self.empty)
     }
 
     fn build_from_parts(
+        curve: Curve,
         depth: usize,
         leaves: Vec<Field>,
         empty: Vec<Field>,
@@ -240,12 +253,13 @@ impl MerklePrefixTree {
                     .get(right_idx)
                     .copied()
                     .unwrap_or(empty[level]);
-                next.push(hash_pair(left, right));
+                next.push(hash_pair(curve, left, right));
             }
             levels.push(next);
         }
 
         MerklePrefixTreeBuilt {
+            curve,
             depth,
             empty,
             levels,
@@ -272,7 +286,7 @@ impl MerklePrefixTree {
                 let right_idx = left_idx.checked_add(1).expect("index overflow");
                 let left = nodes.get(left_idx).copied().unwrap_or(self.empty[level]);
                 let right = nodes.get(right_idx).copied().unwrap_or(self.empty[level]);
-                next.push(hash_pair(left, right));
+                next.push(hash_pair(self.curve, left, right));
             }
             nodes = next;
         }
@@ -351,7 +365,7 @@ impl MerklePrefixTreeBuilt {
                     .get(right_idx)
                     .copied()
                     .unwrap_or(self.empty[level]);
-                let node = hash_pair(left, right);
+                let node = hash_pair(self.curve, left, right);
                 match parents.get_mut(p) {
                     Some(slot) => *slot = node,
                     None => parents.push(node),
@@ -417,6 +431,7 @@ mod tests {
     use super::*;
     use crate::zk::serialization::scalar_to_bytes;
     use ark_ff::{BigInteger, PrimeField, Zero};
+    use zk_primitives::Bn254;
 
     type Scalar = <Bn254 as ProvingCurve>::Fr;
 
@@ -429,7 +444,7 @@ mod tests {
             Field::try_from_le_bytes([11u8; 32]).expect("field"),
         ];
 
-        let tree = MerklePrefixTree::new(depth, &leaves).expect("new");
+        let tree = MerklePrefixTree::new(Curve::Bn254, depth, &leaves).expect("new");
         let built = tree.build();
 
         assert_eq!(tree.root().expect("root"), built.root().expect("root"));
@@ -444,7 +459,7 @@ mod tests {
             Field::try_from_le_bytes([3u8; 32]).expect("field"),
         ];
 
-        let tree = MerklePrefixTree::new(depth, &leaves)
+        let tree = MerklePrefixTree::new(Curve::Bn254, depth, &leaves)
             .expect("new")
             .into_built();
 
@@ -491,7 +506,7 @@ mod tests {
 
     #[test]
     fn empty_built_tree_has_no_leaves() {
-        let tree = MerklePrefixTree::new(8, &[]).expect("new");
+        let tree = MerklePrefixTree::new(Curve::Bn254, 8, &[]).expect("new");
         let unbuilt_root = tree.root().expect("root");
         let built = tree.into_built();
 
@@ -512,7 +527,9 @@ mod tests {
 
     /// Root and every proof of `tree` equal a fresh build over `all`.
     fn assert_matches_rebuild(depth: u32, tree: &MerklePrefixTreeBuilt, all: &[Field]) {
-        let rebuilt = MerklePrefixTree::new(depth, all).expect("new").into_built();
+        let rebuilt = MerklePrefixTree::new(Curve::Bn254, depth, all)
+            .expect("new")
+            .into_built();
         let n = all.len();
 
         assert_eq!(tree.leaf_count(), n, "leaf count at n={n}");
@@ -534,11 +551,15 @@ mod tests {
 
     #[test]
     fn append_to_empty_tree_matches_rebuild() {
-        let mut tree = MerklePrefixTree::new(8, &[]).expect("new").into_built();
+        let mut tree = MerklePrefixTree::new(Curve::Bn254, 8, &[])
+            .expect("new")
+            .into_built();
         tree.append(&leaves(1, 2)).expect("append");
         assert_matches_rebuild(8, &tree, &leaves(1, 2));
 
-        let mut tree = MerklePrefixTree::new(8, &[]).expect("new").into_built();
+        let mut tree = MerklePrefixTree::new(Curve::Bn254, 8, &[])
+            .expect("new")
+            .into_built();
         tree.append(&leaves(1, 4)).expect("append");
         assert_matches_rebuild(8, &tree, &leaves(1, 4));
     }
@@ -551,9 +572,10 @@ mod tests {
         let cap = 1u64 << DEPTH;
         for start in 0..=cap {
             for end in start..=cap {
-                let mut tree = MerklePrefixTree::new(DEPTH, &leaves(1, start.saturating_add(1)))
-                    .expect("new")
-                    .into_built();
+                let mut tree =
+                    MerklePrefixTree::new(Curve::Bn254, DEPTH, &leaves(1, start.saturating_add(1)))
+                        .expect("new")
+                        .into_built();
                 tree.append(&leaves(start.saturating_add(1), end.saturating_add(1)))
                     .expect("append");
                 assert_matches_rebuild(DEPTH, &tree, &leaves(1, end.saturating_add(1)));
@@ -564,7 +586,9 @@ mod tests {
     #[test]
     fn many_single_appends_match_rebuild() {
         const DEPTH: u32 = 7;
-        let mut tree = MerklePrefixTree::new(DEPTH, &[]).expect("new").into_built();
+        let mut tree = MerklePrefixTree::new(Curve::Bn254, DEPTH, &[])
+            .expect("new")
+            .into_built();
         for n in 1..=(1u64 << DEPTH) {
             tree.append(&[leaf(n)]).expect("append");
             assert_matches_rebuild(DEPTH, &tree, &leaves(1, n.saturating_add(1)));
@@ -573,7 +597,7 @@ mod tests {
 
     #[test]
     fn append_past_capacity_fails_and_leaves_tree_unchanged() {
-        let mut tree = MerklePrefixTree::new(3, &leaves(1, 7))
+        let mut tree = MerklePrefixTree::new(Curve::Bn254, 3, &leaves(1, 7))
             .expect("new")
             .into_built();
 
@@ -589,13 +613,15 @@ mod tests {
 
     #[test]
     fn append_at_min_and_max_depth_matches_rebuild() {
-        let mut tree = MerklePrefixTree::new(1, &[]).expect("new").into_built();
+        let mut tree = MerklePrefixTree::new(Curve::Bn254, 1, &[])
+            .expect("new")
+            .into_built();
         tree.append(&[leaf(1)]).expect("append");
         tree.append(&[leaf(2)]).expect("append");
         assert_matches_rebuild(1, &tree, &leaves(1, 3));
         assert!(tree.append(&[leaf(3)]).is_err());
 
-        let mut tree = MerklePrefixTree::new(32, &leaves(1, 4))
+        let mut tree = MerklePrefixTree::new(Curve::Bn254, 32, &leaves(1, 4))
             .expect("new")
             .into_built();
         tree.append(&leaves(4, 6)).expect("append");

@@ -6,7 +6,7 @@ use stellar_private_payments::{
     operator::{
         AdminState as NativeAdminState, AllowlistOperator as NativeAllowlistOperator,
         BlocklistOperator as NativeBlocklistOperator, GvkAuthority as NativeGvkAuthority,
-        PoolAdmin as NativePoolAdmin, derive_asp_user_leaf,
+        PoolAdmin as NativePoolAdmin,
     },
     types::{Field, NotePublicKey},
 };
@@ -181,6 +181,7 @@ impl AllowlistOperator {
     /// membership blinding, both `0x` hex.
     #[wasm_bindgen(js_name = deriveUserLeaf)]
     pub fn derive_user_leaf(
+        &self,
         note_public_key: String,
         membership_blinding: String,
     ) -> Result<String, JsError> {
@@ -188,7 +189,10 @@ impl AllowlistOperator {
             NotePublicKey::parse(&note_public_key).map_err(|e| JsError::new(&e.to_string()))?;
         let blinding =
             Field::from_str(&membership_blinding).map_err(|e| JsError::new(&e.to_string()))?;
-        let leaf = derive_asp_user_leaf(&note, &blinding).map_err(pool_err)?;
+        let leaf = self
+            .inner
+            .derive_user_leaf(&note, &blinding)
+            .map_err(pool_err)?;
         Ok(leaf.to_string())
     }
 }

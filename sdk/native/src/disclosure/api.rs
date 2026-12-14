@@ -95,6 +95,7 @@ pub fn build_disclosure_inputs(
 
     let tree = match build_validated_pool_tree(
         storage,
+        req.curve,
         &req.pool_address,
         req.pool_next_index,
         req.tree_depth,

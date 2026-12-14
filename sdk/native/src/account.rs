@@ -241,7 +241,7 @@ impl Account {
                 self.contract_config.curve,
             )
             .await?;
-        crate::crypto::derive_asp_user_leaf(&note, &blinding)
+        crate::crypto::derive_asp_user_leaf(self.contract_config.curve, &note, &blinding)
     }
 
     /// Notes for this account across all pools (newest first).

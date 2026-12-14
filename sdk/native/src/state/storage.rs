@@ -3846,7 +3846,9 @@ mod tests {
         let c = save_copies(&mut storage, "CPOOL", &[0, 1])?;
         scan_notes(&mut storage)?;
         let chain = TransactChainContext {
-            pool_root: MerklePrefixTree::new(2, &[c, c])?.into_built().root()?,
+            pool_root: MerklePrefixTree::new(Curve::Bn254, 2, &[c, c])?
+                .into_built()
+                .root()?,
             pool_next_index: 2,
             pool_merkle_levels: 2,
             token_contract_id: String::new(),

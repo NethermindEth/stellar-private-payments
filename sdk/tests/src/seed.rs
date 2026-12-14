@@ -106,7 +106,7 @@ pub fn seed_prove_wallet(
     )?;
 
     let user_membership_leaf =
-        crypto::asp_membership_leaf(&note_keypair.public, &membership_blinding)?;
+        crypto::asp_membership_leaf(Curve::Bn254, &note_keypair.public, &membership_blinding)?;
 
     let mut pool_leaves = Vec::with_capacity(note_amounts.len());
     let mut commitment_rows = Vec::with_capacity(note_amounts.len());
@@ -165,6 +165,7 @@ pub fn seed_prove_wallet(
     }
 
     let asp_membership_root = MerklePrefixTree::new(
+        Curve::Bn254,
         ASP_MEMBERSHIP_LEVELS,
         std::slice::from_ref(&user_membership_leaf),
     )?
@@ -493,15 +494,16 @@ fn chain_snapshot_from_storage(
     let note_pubkey_field = Field::try_from_le_bytes(*note_keypair.public.as_ref())?;
 
     let pool_leaves = storage.get_pool_commitment_leaves_ordered(pool_contract_id)?;
-    let pool_root = MerklePrefixTree::new(POOL_MERKLE_LEVELS, &pool_leaves)?
+    let pool_root = MerklePrefixTree::new(Curve::Bn254, POOL_MERKLE_LEVELS, &pool_leaves)?
         .into_built()
         .root()?;
     let pool_next_index = u32::try_from(pool_leaves.len()).context("pool leaf count")?;
 
     let asp_leaves = storage.get_all_asp_membership_leaves_ordered(asp_membership_contract_id)?;
-    let asp_membership_root = MerklePrefixTree::new(ASP_MEMBERSHIP_LEVELS, &asp_leaves)?
-        .into_built()
-        .root()?;
+    let asp_membership_root =
+        MerklePrefixTree::new(Curve::Bn254, ASP_MEMBERSHIP_LEVELS, &asp_leaves)?
+            .into_built()
+            .root()?;
 
     Ok(TransactChainContext {
         pool_root,
