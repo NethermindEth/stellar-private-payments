@@ -3,6 +3,7 @@ name = "circom-witness-rs"
 description = "Fast witness generator for Circom circuits"
 version = "0.3.0"
 edition = "2021"
+rust-version.workspace = true
 license = "MIT"
 keywords = ["cryptography", "ZK", "circom"]
 categories = ["cryptography"]
@@ -11,20 +12,20 @@ authors = ["Philipp Sippl <philsippl@users.noreply.github.com>"]
 readme = "README.md"
 publish = false
 
+[features]
+build-witness = ["dep:cxx"]
+
 [dependencies]
-byteorder = "1"
+byteorder = { workspace = true }
 cxx = { version = "1", optional = true }
 eyre = "0.6"
-postcard = { version = "1", features = ["use-std"], default-features = false }
+postcard = { workspace = true, features = ["use-std"] }
 rand = "0.8"
-ruint = { version = "1.19", features = ["rand", "serde", "ark-ff-06", "num-bigint"] }
+ruint = { workspace = true, features = ["std", "rand", "serde", "ark-ff-06"] }
 zk-primitives = { workspace = true, features = ["witness"] }
 
 [build-dependencies]
 cxx-build = "1"
 
 [dev-dependencies]
-ark-bn254 = "0.6"
-
-[features]
-build-witness = ["dep:cxx"]
+ark-bn254 = { workspace = true }

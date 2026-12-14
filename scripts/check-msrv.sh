@@ -49,11 +49,14 @@ case "${1:-}" in
     # Exercise the published form with a fresh graph outside the workspace.
     consumer=$(mktemp -d)
     trap 'rm -rf "$consumer"' EXIT
-    cargo package --locked --allow-dirty --no-verify -p stellar-private-payments \
-      --target-dir "$consumer/package"
+    # The SDK is published with stellar-private-payments-zk at the same version.
+    cargo package --locked --allow-dirty --no-verify -p stellar-private-payments-zk \
+      -p stellar-private-payments --target-dir "$consumer/package"
     sdk_version=$(cargo metadata --locked --offline --no-deps --format-version 1 |
       jq -er '.packages[] | select(.name == "stellar-private-payments") | .version')
-    tar -xzf "$consumer/package/package/stellar-private-payments-$sdk_version.crate" -C "$consumer"
+    for crate in stellar-private-payments stellar-private-payments-zk; do
+      tar -xzf "$consumer/package/package/$crate-$sdk_version.crate" -C "$consumer"
+    done
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}/msrv-consumer"
     mkdir "$consumer/src"
     cat > "$consumer/Cargo.toml" <<EOF
@@ -65,6 +68,9 @@ rust-version = "$RUSTUP_TOOLCHAIN"
 
 [dependencies]
 stellar-private-payments = { path = "$consumer/stellar-private-payments-$sdk_version" }
+
+[patch.crates-io]
+stellar-private-payments-zk = { path = "$consumer/stellar-private-payments-zk-$sdk_version" }
 EOF
     echo 'pub use stellar_private_payments::*;' > "$consumer/src/lib.rs"
     cd "$consumer"

@@ -13,5 +13,6 @@ consts = "consts"
 ignore-hidden = true
 extend-exclude = [
     "circuits/src/",
+    "vendor/",
     "deployments/testnet/deployments.json",
 ]

@@ -23,7 +23,7 @@ ark-ff.workspace = true
 ark-groth16.workspace = true
 ark-serialize = { workspace = true, features = ["std"] }
 blake2 = "0.10"
-byteorder = "1.4"
+byteorder.workspace = true
 clap.workspace = true
 getrandom.workspace = true
 hex.workspace = true
