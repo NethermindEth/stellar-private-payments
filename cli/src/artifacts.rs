@@ -299,6 +299,7 @@ mod tests {
             CircuitStem::transact(PolicyFlags::EMPTY, GvkMode::Off),
         )?;
         let engine = ProverEngine::new(
+            config.deployment.curve,
             &artifacts.proving_key,
             &artifacts.circuit_graph,
             &artifacts.circuit_r1cs,
@@ -333,7 +334,10 @@ mod tests {
             curve: config.deployment.curve,
         })?;
         // ProverEngine also verifies the generated proof before returning it.
-        assert_eq!(proof.proof_uncompressed.len(), 256);
+        assert_eq!(
+            proof.proof_uncompressed.len(),
+            config.deployment.curve.proof_bytes()
+        );
         Ok(())
     }
 }

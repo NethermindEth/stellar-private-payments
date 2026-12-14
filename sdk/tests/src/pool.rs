@@ -88,8 +88,11 @@ fn test_client_and_account(wallet: Option<&[u64]>) -> Result<(Client, Account)> 
         PolicyFlags::ALLOWLIST | PolicyFlags::BLOCKLIST,
         GvkMode::Off,
     );
-    let prover = ProverHandle::from(LocalProver::from_artifacts(&[(stem, artifacts)])?);
     let contract_config: ContractConfig = serde_json::from_str(TEST_CONFIG_JSON)?;
+    let prover = ProverHandle::from(LocalProver::from_artifacts(
+        contract_config.curve,
+        &[(stem, artifacts)],
+    )?);
     let mut client = Client::init(
         "https://soroban-testnet.stellar.org",
         storage,

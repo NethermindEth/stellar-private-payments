@@ -3,7 +3,7 @@ use ark_ec::{
     pairing::Pairing,
     short_weierstrass::{Affine, SWCurveConfig},
 };
-use ark_ff::PrimeField;
+use ark_ff::{BigInt, PrimeField};
 use core::fmt::Debug;
 
 mod sealed {
@@ -20,8 +20,9 @@ pub trait ProvingCurve: sealed::Sealed + Copy + Debug + Send + Sync + 'static {
     /// Pairing engine Groth16 keys, proofs and points are defined over.
     type Engine: Pairing<ScalarField = Self::Fr, G1Affine = Affine<Self::G1>, G2Affine = Affine<Self::G2>>;
 
-    /// Scalar field: circuit signals, hashes and public inputs.
-    type Fr: PrimeField;
+    /// Scalar field: circuit signals, hashes and public inputs. Its elements
+    /// fit in 256 bits.
+    type Fr: PrimeField<BigInt = BigInt<4>>;
 
     /// G1 curve model; its base field is the curve's base prime field.
     type G1: SWCurveConfig<BaseField: PrimeField>;

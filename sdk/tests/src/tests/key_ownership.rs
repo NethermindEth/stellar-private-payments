@@ -17,6 +17,7 @@ fn engine() -> Result<ProverEngine> {
     let keys = repo.join("deployments/testnet/circuit_keys");
     let circuits = repo.join("target/circuits-artifacts");
     ProverEngine::new(
+        Curve::Bn254,
         &std::fs::read(keys.join(format!("{KEY_OWNERSHIP_CIRCUIT}_proving_key.bin")))?,
         &std::fs::read(keys.join(format!("{KEY_OWNERSHIP_CIRCUIT}.graph.bin")))?,
         &std::fs::read(circuits.join(format!("{KEY_OWNERSHIP_CIRCUIT}.r1cs")))?,
@@ -47,7 +48,7 @@ fn committed_artifacts_prove_key_ownership() -> Result<()> {
         (7, registration_hash(&[0xff; 32])),
     ] {
         let proof = engine.prove_key_ownership(params(private_key, hash)?)?;
-        assert_eq!(proof.len(), 256);
+        assert_eq!(proof.len(), engine.curve().proof_bytes());
     }
     Ok(())
 }

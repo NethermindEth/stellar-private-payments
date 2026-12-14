@@ -52,7 +52,7 @@ mod driver {
             lock_json: String,
         ) -> Result<(), JsError> {
             self.bridge
-                .configure_circuits_base_js(circuits_base, lock_json)
+                .configure_circuits_base_js(circuits_base, lock_json, Curve::Bn254.to_string())
                 .await
         }
 

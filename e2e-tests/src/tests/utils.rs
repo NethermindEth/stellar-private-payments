@@ -154,7 +154,7 @@ pub fn prove_with_graph(stem: &str, inputs: &Inputs) -> Result<ProofResult> {
     let graph_path = committed_graph_path(stem);
     let graph_bytes = std::fs::read(&graph_path)
         .with_context(|| format!("failed to read witness graph {}", graph_path.display()))?;
-    let calculator = WitnessCalculator::from_graph(&graph_bytes)?;
+    let calculator = WitnessCalculator::from_graph(Bn254::ID, &graph_bytes)?;
     let witness_bytes = calculator.compute_witness(&inputs.to_witness_json()?)?;
 
     let r1cs_path = r1cs_path(stem);

@@ -1,7 +1,7 @@
 use crate::{
     circuits::{
-        fetch_circuit_artifact, get_or_derive_uncompressed, has_configured_uncompressed,
-        has_uncompressed,
+        circuit_curve, fetch_circuit_artifact, get_or_derive_uncompressed,
+        has_configured_uncompressed, has_uncompressed,
     },
     telemetry::WorkerTelemetryConfig,
     workers::{CorrelatedRequest, ProverHandle},
@@ -25,7 +25,7 @@ use stellar_private_payments::{
     prover::ProverEngine,
     transact::PreparedProverTx,
     types::{
-        DISCLOSURE_RECEIPT_VERSION, DisclosureCircuitMetadata, DisclosurePublicInputs,
+        Curve, DISCLOSURE_RECEIPT_VERSION, DisclosureCircuitMetadata, DisclosurePublicInputs,
         DisclosureReceipt, KEY_OWNERSHIP_CIRCUIT, SELECTIVE_DISCLOSURE_1_CIRCUIT,
         SELECTIVE_DISCLOSURE_1_LEVELS, SELECTIVE_DISCLOSURE_1_N_NOTES,
         SELECTIVE_DISCLOSURE_2_CIRCUIT, SELECTIVE_DISCLOSURE_2_LEVELS,
@@ -39,15 +39,12 @@ use stellar_private_payments::{
             DisclosureNote, KeyOwnershipParams, SelectiveDisclosureParams, TransactParams,
             selective_disclosure,
         },
-        prover,
+        prover::Groth16Prover,
         witness::WitnessCalculator,
     },
 };
 use tracing::Instrument;
 use wasm_bindgen::prelude::*;
-use zk_primitives::Bn254;
-
-type Groth16Prover = prover::Prover<Bn254>;
 
 const WORKER_NAME: &str = "WORKER-PROVER";
 
@@ -59,7 +56,7 @@ pub(crate) enum ProverWorkerRequest {
     Disclosure(disclosure::DisclosureProveParams),
     VerifyDisclosureProof(DisclosureReceipt, String),
     KeyOwnership(KeyOwnershipParams),
-    ConfigureCircuitsBase(String, String),
+    ConfigureCircuitsBase(String, String, Curve),
     ConfigureTelemetry(WorkerTelemetryConfig),
     DumpLogs,
     PrepareCircuit(String),
@@ -81,6 +78,12 @@ pub(crate) enum ProverWorkerResponse {
     Logs(String),
     /// Pool size the threaded prover worker will use, after clamping.
     ThreadsConfigured(u32),
+}
+
+fn parse_curve(curve: &str) -> Result<Curve, JsError> {
+    curve
+        .parse()
+        .map_err(|e| JsError::new(&format!("{e}: {curve:?}")))
 }
 
 fn to_hex(bytes: &[u8]) -> String {
@@ -115,7 +118,7 @@ fn init_prover(
     graph_bytes: &[u8],
     r1cs_bytes: &[u8],
 ) -> Result<ProverEngine, JsError> {
-    ProverEngine::new(proving_key, graph_bytes, r1cs_bytes)
+    ProverEngine::new(circuit_curve()?, proving_key, graph_bytes, r1cs_bytes)
         .map_err(|e| JsError::new(&format!("failed to init {stem} prover: {e:#}")))
 }
 
@@ -148,13 +151,14 @@ async fn ensure_disclosure_prover(n_notes: usize) -> Result<(), JsError> {
     }
 
     let stem = disclosure_stem(n_notes)?;
+    let curve = circuit_curve()?;
 
     let (graph_bytes, r1cs_bytes) = try_join!(
         fetch_circuit_artifact(stem, "graph.bin"),
         fetch_circuit_artifact(stem, "r1cs")
     )?;
 
-    let witness_calc = WitnessCalculator::from_graph(&graph_bytes).map_err(|e| {
+    let witness_calc = WitnessCalculator::from_graph(curve, &graph_bytes).map_err(|e| {
         JsError::new(&format!(
             "failed to init selectiveDisclosure_{n_notes} witness calculator: {e:#}"
         ))
@@ -162,7 +166,7 @@ async fn ensure_disclosure_prover(n_notes: usize) -> Result<(), JsError> {
 
     let prover = match uncompressed_pk_bytes(stem, &r1cs_bytes).await {
         Ok(uncompressed_pk) => {
-            match Groth16Prover::new_from_uncompressed_pk(&uncompressed_pk, &r1cs_bytes) {
+            match Groth16Prover::new_from_uncompressed_pk(curve, &uncompressed_pk, &r1cs_bytes) {
                 Ok(prover) => prover,
                 Err(e) => {
                     tracing::warn!(
@@ -195,7 +199,7 @@ async fn build_disclosure_from_compressed(
     r1cs_bytes: &[u8],
 ) -> Result<Groth16Prover, JsError> {
     let compressed = fetch_circuit_artifact(stem, "proving_key.bin").await?;
-    Groth16Prover::new(&compressed, r1cs_bytes)
+    Groth16Prover::new(circuit_curve()?, &compressed, r1cs_bytes)
         .map_err(|e| JsError::new(&format!("failed to init disclosure prover: {e:#}")))
 }
 
@@ -226,7 +230,7 @@ fn proving_key_id(stem: &str) -> Result<(String, [u8; 32]), JsError> {
 async fn decompress_proving_key(stem: &str, r1cs_bytes: &[u8]) -> Result<Vec<u8>, JsError> {
     let pk_name = CircuitLockfile::artifact_file_name(stem, "proving_key.bin");
     let compressed = fetch_circuit_artifact(stem, "proving_key.bin").await?;
-    let tmp = Groth16Prover::new(&compressed, r1cs_bytes).map_err(|e| {
+    let tmp = Groth16Prover::new(circuit_curve()?, &compressed, r1cs_bytes).map_err(|e| {
         JsError::new(&format!(
             "failed to build prover for uncompressed export ({pk_name}): {e:#}"
         ))
@@ -290,8 +294,12 @@ async fn build_prover(
 
     match uncompressed_pk_bytes(stem, r1cs_bytes).await {
         Ok(uncompressed_pk) => {
-            match ProverEngine::new_from_uncompressed_pk(&uncompressed_pk, &graph_bytes, r1cs_bytes)
-            {
+            match ProverEngine::new_from_uncompressed_pk(
+                circuit_curve()?,
+                &uncompressed_pk,
+                &graph_bytes,
+                r1cs_bytes,
+            ) {
                 Ok(engine) => return Ok(engine),
                 Err(e) => {
                     tracing::warn!(
@@ -348,8 +356,8 @@ pub(crate) async fn router(req: ProverWorkerRequest) -> Result<ProverWorkerRespo
             tracing::trace!("[{WORKER_NAME}] ping/pong");
             ProverWorkerResponse::Pong
         }
-        ProverWorkerRequest::ConfigureCircuitsBase(base_url, lock_json) => {
-            crate::circuits::configure_circuits(base_url, &lock_json)?;
+        ProverWorkerRequest::ConfigureCircuitsBase(base_url, lock_json, curve) => {
+            crate::circuits::configure_circuits(base_url, &lock_json, curve)?;
             ProverWorkerResponse::Saved
         }
         ProverWorkerRequest::PrepareCircuit(stem) => {
@@ -411,10 +419,16 @@ pub(crate) async fn router(req: ProverWorkerRequest) -> Result<ProverWorkerRespo
                 })
                 .collect();
 
+            let curve = circuit_curve().map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            anyhow::ensure!(
+                req.curve == curve,
+                "{} parameters for a {curve} prover",
+                req.curve
+            );
             let params = SelectiveDisclosureParams {
                 notes,
                 ext_context_hash,
-                curve: req.curve,
+                curve,
             };
 
             let artifacts = selective_disclosure(params)?;
@@ -522,7 +536,12 @@ pub(crate) async fn router(req: ProverWorkerRequest) -> Result<ProverWorkerRespo
                     .ok_or_else(|| anyhow::anyhow!("disclosure prover is not initialized"))?;
 
                 let vk_bytes = prover.get_verifying_key()?;
-                disclosure::verify_receipt_proof(&receipt, &vk_bytes, &expected_vk_hash)
+                disclosure::verify_receipt_proof(
+                    prover.curve(),
+                    &receipt,
+                    &vk_bytes,
+                    &expected_vk_hash,
+                )
             })?;
 
             ProverWorkerResponse::DisclosureProofVerified(proof_verified)
@@ -593,6 +612,7 @@ struct SerialFallback {
     worker_url: String,
     circuits_base_url: String,
     lock_json: String,
+    curve: Curve,
 }
 
 /// Prover worker bridge — main-thread ↔ worker I/O for Groth16 proving.
@@ -628,14 +648,17 @@ impl ProverBridge {
         )
     }
 
+    /// Points the worker at the deployment's circuits: their base URL, lock
+    /// and curve (the deployment config's `curve`).
     #[wasm_bindgen(js_name = configureCircuitsBase)]
     pub async fn configure_circuits_base_js(
         &self,
         base_url: String,
         lock_json: String,
+        curve: String,
     ) -> Result<(), JsError> {
         let base_url = crate::deployment::require_circuits_base_url(base_url)?;
-        self.configure_circuits_base(base_url, lock_json)
+        self.configure_circuits_base(base_url, lock_json, parse_curve(&curve)?)
             .await
             .map_err(|e| JsError::new(&e.to_string()))
     }
@@ -661,12 +684,14 @@ impl ProverBridge {
         worker_url: String,
         circuits_base_url: String,
         lock_json: String,
+        curve: String,
     ) -> Result<(), JsError> {
         let circuits_base_url = crate::deployment::require_circuits_base_url(circuits_base_url)?;
         *self.fallback.borrow_mut() = Some(SerialFallback {
             worker_url,
             circuits_base_url,
             lock_json,
+            curve: parse_curve(&curve)?,
         });
         Ok(())
     }
@@ -763,6 +788,7 @@ impl ProverBridge {
             ProverWorkerRequest::ConfigureCircuitsBase(
                 fallback.circuits_base_url,
                 fallback.lock_json,
+                fallback.curve,
             ),
             PROVE_TIMEOUT_MS,
         )
@@ -827,10 +853,11 @@ impl ProverBridge {
         &self,
         base_url: String,
         lock_json: String,
+        curve: Curve,
     ) -> anyhow::Result<()> {
         match self
             .call(
-                ProverWorkerRequest::ConfigureCircuitsBase(base_url, lock_json),
+                ProverWorkerRequest::ConfigureCircuitsBase(base_url, lock_json, curve),
                 CONFIGURE_CIRCUITS_TIMEOUT_MS,
             )
             .await?
