@@ -619,7 +619,7 @@ mod tests {
         serialization::scalar_to_bytes,
     };
     use ark_bn254::{Bn254 as Engine, Fq, Fq2, Fr, G1Affine, G2Affine};
-    use ark_ff::{AdditiveGroup, BigInteger, Field};
+    use ark_ff::{BigInteger, Field};
     use ark_groth16::Groth16;
     use std::vec;
 
