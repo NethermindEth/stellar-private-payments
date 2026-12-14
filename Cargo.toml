@@ -11,6 +11,7 @@ members = [
     "tools/ceremony-cli",
     "tools/circuit-compiler",
     "tools/gvkey-gen",
+    "vendor/circom-witness-rs",
     "zk-primitives",
 ]
 exclude = ["integration-tests", "integration-tests-web", "tools/bootnode"]
@@ -53,7 +54,7 @@ ark-snark = { version = "0.6.0", default-features = false }
 ark-std = { version = "0.6.0", default-features = false, features = ["std"] }
 async-trait = { version = "0.1.92", default-features = false }
 base64 = { version = "0.23", default-features = false, features = ["alloc"] }
-circom-witness-rs = { version = "=0.3.0", default-features = false }
+circom-witness-rs = { path = "vendor/circom-witness-rs", default-features = false }
 clap = { version = "4.6.7", default-features = false, features = [
     "std",
     "color",

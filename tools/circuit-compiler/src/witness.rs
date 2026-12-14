@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
+use zk_primitives::Curve;
 
 #[cfg(feature = "witness-graph")]
 use crate::copy;
@@ -53,9 +54,13 @@ fn check_circom_version(circuits_dir: &Path) -> Result<()> {
 
 /// Rebuild circom-witness-rs once per production circuit and emit its graph.
 ///
-/// Version 0.3 selects the circuit in its build script, so each worker needs a
-/// clean dependency build with a different `WITNESS_CPP`.
-pub(crate) fn generate_witness_graphs(circuits_dir: &Path, out_dir: &Path) -> Result<()> {
+/// Version 0.3 selects the circuit and its prime in its build script, so each
+/// worker needs a clean dependency build with a different `WITNESS_CPP`.
+pub(crate) fn generate_witness_graphs(
+    circuits_dir: &Path,
+    out_dir: &Path,
+    curve: Curve,
+) -> Result<()> {
     check_circom_version(circuits_dir)?;
 
     let circuits_dir = fs::canonicalize(circuits_dir)
@@ -99,6 +104,7 @@ pub(crate) fn generate_witness_graphs(circuits_dir: &Path, out_dir: &Path) -> Re
                 circuits_dir.join("src").join(format!("{stem}.circom")),
             )
             .env("CIRCOM_LIBRARY_PATH", circuits_dir.join("src"))
+            .env("CIRCOM_PRIME", curve.circom_prime())
             .current_dir(&workspace_dir)
             .status()
             .with_context(|| format!("start witness graph worker for {stem}"))?;

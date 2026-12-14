@@ -369,7 +369,7 @@ pub fn run(opts: CompileOptions) -> Result<()> {
     }
 
     if opts.graphs {
-        witness::generate_witness_graphs(&circuits_dir, &publish_dir)?;
+        witness::generate_witness_graphs(&circuits_dir, &publish_dir, opts.curve)?;
     }
 
     Ok(())

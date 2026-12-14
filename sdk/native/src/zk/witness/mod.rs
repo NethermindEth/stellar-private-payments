@@ -6,9 +6,8 @@
 //! `wasm32-unknown-unknown`.
 
 use anyhow::{Context as _, Result, bail, ensure};
-use ark_bn254::Fr as BbfFr;
 use ark_ff::{BigInteger as _, Field as _, PrimeField as _};
-use circom_witness_rs::{BlackBoxFunction, Graph, M, calculate_witness, init_graph};
+use circom_witness_rs::{Graph, calculate_witness, init_graph, modulus};
 use ruint::aliases::U256;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -16,10 +15,14 @@ use std::{
     sync::Arc,
     vec::Vec,
 };
+use zk_primitives::{Bn254, ProvingCurve};
+
+type BbfFr = <Bn254 as ProvingCurve>::Fr;
+type BlackBoxFunction = circom_witness_rs::BlackBoxFunction<BbfFr>;
 
 /// Witness calculator backed by a `circom-witness-rs` operation graph.
 pub struct WitnessCalculator {
-    graph: Graph,
+    graph: Graph<BbfFr>,
     bbfs: HashMap<String, BlackBoxFunction>,
     /// Every input name the graph declares, by fnv1a hash.
     ///
@@ -289,7 +292,10 @@ fn parse_field(s: &str) -> Result<U256> {
         None => U256::from_str_radix(s, 10),
     }
     .map_err(|e| anyhow::anyhow!("invalid field element {s:?}: {e}"))?;
-    ensure!(value < M, "witness input exceeds BN254 field modulus");
+    ensure!(
+        value < modulus::<BbfFr>(),
+        "witness input exceeds the scalar field modulus"
+    );
     Ok(value)
 }
 

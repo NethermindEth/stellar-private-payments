@@ -27,6 +27,7 @@ on:
       - "contracts/**"
       - "tools/circuit-compiler/**"
       - "zk-primitives/**"
+      - "vendor/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"

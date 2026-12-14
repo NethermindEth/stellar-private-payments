@@ -31,6 +31,7 @@ stellar-private-payments/
 ├── circuits/                   # Circom circuits, Rust circuit helpers and per-circuit tests
 ├── circuit-keys/               # Shared Groth16 key serialization (Arkworks/Soroban formats)
 ├── zk-primitives/              # Proving curves and their parameters, shared by the SDK, circuits and tools
+├── vendor/circom-witness-rs/   # Vendored witness-graph generator and evaluator, generic over the scalar field
 ├── contracts/                  # Soroban smart contracts
 │   ├── pool/, pool-gvk/        # Privacy pools (pool-gvk adds the Global View Key); pool-core is their shared logic
 │   ├── asp-membership/         # ASP allowlist Merkle tree
