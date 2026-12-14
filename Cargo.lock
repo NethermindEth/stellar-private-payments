@@ -2037,6 +2037,7 @@ dependencies = [
  "stellar-xdr",
  "tokio",
  "wiremock",
+ "zk-primitives",
 ]
 
 [[package]]
@@ -2579,6 +2580,7 @@ dependencies = [
  "clap",
  "serde_json",
  "stellar-private-payments",
+ "zk-primitives",
 ]
 
 [[package]]

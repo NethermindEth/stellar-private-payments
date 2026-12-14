@@ -18,5 +18,8 @@ clap.workspace = true
 serde_json.workspace = true
 stellar-private-payments = { workspace = true, features = ["encrypted-storage"] }
 
+[dev-dependencies]
+zk-primitives = { workspace = true }
+
 [lints]
 workspace = true

@@ -18,20 +18,19 @@ use crate::{
     },
 };
 use anyhow::{Result, anyhow};
-use ark_bn254::Fr as Scalar;
 use zk_primitives::{Bn254, ProvingCurve};
 
 /// Poseidon2 compression for merkle tree nodes.
 ///
 /// Computes `P(left, right)[0] + left` where P is the Poseidon2 permutation.
 #[inline]
-pub fn poseidon2_compression(left: Scalar, right: Scalar) -> Scalar {
-    let perm = Bn254::poseidon2_t2(&[left, right]);
+pub fn poseidon2_compression<C: ProvingCurve>(left: C::Fr, right: C::Fr) -> C::Fr {
+    let perm = C::poseidon2_t2(&[left, right]);
     perm[0].add(left)
 }
 
 /// Build a Merkle root from a full power-of-two leaf list.
-pub fn merkle_root(mut leaves: Vec<Scalar>) -> Scalar {
+pub fn merkle_root<C: ProvingCurve>(mut leaves: Vec<C::Fr>) -> C::Fr {
     assert!(!leaves.is_empty(), "leaves cannot be empty");
     assert!(
         leaves.len().is_power_of_two(),
@@ -40,7 +39,7 @@ pub fn merkle_root(mut leaves: Vec<Scalar>) -> Scalar {
     while leaves.len() > 1 {
         let mut next = Vec::with_capacity(leaves.len() / 2);
         for pair in leaves.as_chunks::<2>().0 {
-            next.push(poseidon2_compression(pair[0], pair[1]));
+            next.push(poseidon2_compression::<C>(pair[0], pair[1]));
         }
         leaves = next;
     }
@@ -48,7 +47,10 @@ pub fn merkle_root(mut leaves: Vec<Scalar>) -> Scalar {
 }
 
 /// Merkle proof: sibling path, path-index bits, and tree depth.
-pub fn merkle_proof_internal(leaves: &[Scalar], mut index: usize) -> (Vec<Scalar>, u64, usize) {
+pub fn merkle_proof_internal<C: ProvingCurve>(
+    leaves: &[C::Fr],
+    mut index: usize,
+) -> (Vec<C::Fr>, u64, usize) {
     assert!(!leaves.is_empty() && leaves.len().is_power_of_two());
     let mut level_nodes = leaves.to_vec();
     let levels = level_nodes.len().ilog2() as usize;
@@ -68,7 +70,7 @@ pub fn merkle_proof_internal(leaves: &[Scalar], mut index: usize) -> (Vec<Scalar
 
         let mut next = Vec::with_capacity(leaves.len() / 2);
         for pair in level_nodes.as_chunks::<2>().0 {
-            next.push(poseidon2_compression(pair[0], pair[1]));
+            next.push(poseidon2_compression::<C>(pair[0], pair[1]));
         }
         level_nodes = next;
         index /= 2;
@@ -83,9 +85,7 @@ pub fn merkle_proof_internal(leaves: &[Scalar], mut index: usize) -> (Vec<Scalar
 }
 
 fn hash_pair(left: Field, right: Field) -> Field {
-    let left_s = field_to_scalar(&left);
-    let right_s = field_to_scalar(&right);
-    let hashed = poseidon2_compression(left_s, right_s);
+    let hashed = poseidon2_compression::<Bn254>(field_to_scalar(&left), field_to_scalar(&right));
     scalar_to_field(&hashed)
 }
 
@@ -416,8 +416,9 @@ impl MerklePrefixTreeBuilt {
 mod tests {
     use super::*;
     use crate::zk::serialization::scalar_to_bytes;
-    use ark_bn254::Fr as Scalar;
     use ark_ff::{BigInteger, PrimeField, Zero};
+
+    type Scalar = <Bn254 as ProvingCurve>::Fr;
 
     #[test]
     fn prefix_built_root_matches_prefix_root() {
@@ -459,14 +460,14 @@ mod tests {
             full[i] = field_to_scalar(leaf);
         }
 
-        let root_scalar = merkle_root(full.clone());
+        let root_scalar = merkle_root::<Bn254>(full.clone());
         let root_le = scalar_to_bytes(&root_scalar);
         let root_le: [u8; 32] = root_le.try_into().expect("32");
         let root_field = Field::try_from_le_bytes(root_le).expect("field");
         assert_eq!(tree.root().expect("root"), root_field);
 
         for idx in 0..leaves.len() {
-            let (path, indices, levels) = merkle_proof_internal(&full, idx);
+            let (path, indices, levels) = merkle_proof_internal::<Bn254>(&full, idx);
             assert_eq!(levels, depth_usize);
 
             let proof = tree
@@ -607,8 +608,8 @@ mod tests {
         let zero = Field::ZERO;
         let one = Field::ONE;
 
-        assert_eq!(field_to_scalar(&zero), Scalar::from(0u64));
-        assert_eq!(field_to_scalar(&one), Scalar::from(1u64));
+        assert_eq!(field_to_scalar::<Scalar>(&zero), Scalar::from(0u64));
+        assert_eq!(field_to_scalar::<Scalar>(&one), Scalar::from(1u64));
     }
 
     #[test]
@@ -630,7 +631,7 @@ mod tests {
         let scalar = Scalar::from_le_bytes_mod_order(&modulus_le);
         let field = scalar_to_field(&scalar);
 
-        assert_eq!(field_to_scalar(&field), scalar);
+        assert_eq!(field_to_scalar::<Scalar>(&field), scalar);
     }
 
     #[test]
@@ -644,6 +645,6 @@ mod tests {
         assert!(reduced.is_zero());
 
         let field = scalar_to_field(&reduced);
-        assert_eq!(field_to_scalar(&field), Scalar::from(0u64));
+        assert_eq!(field_to_scalar::<Scalar>(&field), Scalar::from(0u64));
     }
 }

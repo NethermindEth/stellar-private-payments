@@ -7,7 +7,6 @@ use crate::{
     zk::serialization::{bytes_to_scalar, scalar_to_bytes},
 };
 use anyhow::{Result, anyhow};
-use ark_bn254::Fr as Scalar;
 use core::ops::Add;
 use std::vec::Vec;
 use zk_primitives::{Bn254, ProvingCurve};
@@ -29,29 +28,33 @@ pub const ZERO_LEAF_BYTES: [u8; 32] = [
 ///
 /// This is the core hash function used throughout the crate for merkle trees
 /// and other cryptographic operations.
-pub(crate) fn poseidon2_hash2_internal(a: Scalar, b: Scalar, domain: Option<Scalar>) -> Scalar {
-    let perm = Bn254::poseidon2_t3(&[a, b, domain.unwrap_or_else(|| Scalar::from(0u64))]);
+pub(crate) fn poseidon2_hash2_internal<C: ProvingCurve>(
+    a: C::Fr,
+    b: C::Fr,
+    domain: Option<C::Fr>,
+) -> C::Fr {
+    let perm = C::poseidon2_t3(&[a, b, domain.unwrap_or_else(|| C::Fr::from(0u64))]);
     perm[0]
 }
 
 /// Poseidon2 hash with 3 inputs and optional domain separation
 ///
 /// Used for leaf hashing in sparse merkle trees and commitment generation.
-pub(crate) fn poseidon2_hash3_internal(
-    a: Scalar,
-    b: Scalar,
-    c: Scalar,
-    domain: Option<Scalar>,
-) -> Scalar {
-    let perm = Bn254::poseidon2_t4(&[a, b, c, domain.unwrap_or_else(|| Scalar::from(0u64))]);
+pub(crate) fn poseidon2_hash3_internal<C: ProvingCurve>(
+    a: C::Fr,
+    b: C::Fr,
+    c: C::Fr,
+    domain: Option<C::Fr>,
+) -> C::Fr {
+    let perm = C::poseidon2_t4(&[a, b, c, domain.unwrap_or_else(|| C::Fr::from(0u64))]);
     perm[0]
 }
 
 /// Poseidon2 compression (2 inputs, no domain separation)
 ///
 /// Used for internal nodes in merkle trees.
-pub(crate) fn poseidon2_compression(left: Scalar, right: Scalar) -> Scalar {
-    let perm = Bn254::poseidon2_t2(&[left, right]);
+pub(crate) fn poseidon2_compression<C: ProvingCurve>(left: C::Fr, right: C::Fr) -> C::Fr {
+    let perm = C::poseidon2_t2(&[left, right]);
     // Feed-forward: add inputs back to permutation output
     perm[0].add(left)
 }
@@ -62,9 +65,7 @@ pub(crate) fn poseidon2_compression(left: Scalar, right: Scalar) -> Scalar {
 pub fn poseidon2_hash2(input0: &[u8], input1: &[u8], domain_separation: u8) -> Result<Vec<u8>> {
     let a = bytes_to_scalar(input0)?;
     let b = bytes_to_scalar(input1)?;
-    let domain = Scalar::from(domain_separation);
-
-    let result = poseidon2_hash2_internal(a, b, Some(domain));
+    let result = poseidon2_hash2_internal::<Bn254>(a, b, Some(domain_separation.into()));
     Ok(scalar_to_bytes(&result))
 }
 
@@ -73,7 +74,7 @@ pub fn poseidon2_hash2(input0: &[u8], input1: &[u8], domain_separation: u8) -> R
 /// publicKey = Poseidon2(privateKey, 0, domain=0x03)
 pub fn derive_public_key(private_key: &[u8]) -> Result<Vec<u8>> {
     let sk = bytes_to_scalar(private_key)?;
-    let pk = derive_public_key_internal(sk);
+    let pk = derive_public_key_internal::<Bn254>(sk);
     Ok(scalar_to_bytes(&pk))
 }
 
@@ -86,7 +87,7 @@ pub fn compute_commitment(amount: &[u8], public_key: &[u8], blinding: &[u8]) -> 
     let blind = bytes_to_scalar(blinding)?;
 
     // Domain separation 0x01 for leaf commitment
-    let commitment = poseidon2_hash3_internal(amt, pk, blind, Some(Scalar::from(1u64)));
+    let commitment = poseidon2_hash3_internal::<Bn254>(amt, pk, blind, Some(1u64.into()));
     Ok(scalar_to_bytes(&commitment))
 }
 
@@ -100,7 +101,7 @@ pub fn compute_signature(
     let comm = bytes_to_scalar(commitment)?;
     let path = bytes_to_scalar(merkle_path)?;
 
-    let sig = poseidon2_hash3_internal(sk, comm, path, Some(Scalar::from(4u64)));
+    let sig = poseidon2_hash3_internal::<Bn254>(sk, comm, path, Some(4u64.into()));
     Ok(scalar_to_bytes(&sig))
 }
 
@@ -117,7 +118,7 @@ pub fn compute_nullifier(
     let sig = bytes_to_scalar(signature)?;
 
     // Domain separation 0x02 for nullifier
-    let nullifier = poseidon2_hash3_internal(comm, indices, sig, Some(Scalar::from(2u64)));
+    let nullifier = poseidon2_hash3_internal::<Bn254>(comm, indices, sig, Some(2u64.into()));
     Ok(scalar_to_bytes(&nullifier))
 }
 
@@ -147,8 +148,8 @@ pub fn asp_membership_leaf(
 
 /// Internal public key derivation
 /// Uses domain separation 0x03 (matching Keypair template in circom)
-pub(crate) fn derive_public_key_internal(private_key: Scalar) -> Scalar {
-    poseidon2_hash2_internal(private_key, Scalar::from(0u64), Some(Scalar::from(3u64)))
+pub(crate) fn derive_public_key_internal<C: ProvingCurve>(private_key: C::Fr) -> C::Fr {
+    poseidon2_hash2_internal::<C>(private_key, C::Fr::from(0u64), Some(C::Fr::from(3u64)))
 }
 
 #[cfg(test)]
