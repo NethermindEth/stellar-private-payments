@@ -1134,7 +1134,6 @@ name = "circuit-compiler"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "ark-bn254 0.6.0",
  "ark-groth16",
  "ark-snark",
  "ark-std 0.6.0",

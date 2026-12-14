@@ -6,6 +6,7 @@ PORT ?=
 TESTS ?=
 REGEN_KEYS ?=
 GRAPHS ?=
+CURVE ?=
 RELEASE ?=
 # LOGS=1 builds the WASM SDK with verbose diagnostic logging enabled
 # (WASM_PROFILE=release-with-logs) instead of the quiet, privacy-first default.
@@ -46,7 +47,7 @@ circuits:
 	@echo "Building circuits (this may take a while)..."
 	cargo run -p circuit-compiler --bin circuit-compiler --release -- compile \
 		--circuits $(CURDIR)/circuits \
-		--out $(CURDIR)/target/circuits-artifacts $(if $(TESTS),--tests) $(if $(REGEN_KEYS),--regen-keys) $(if $(GRAPHS),--graphs)
+		--out $(CURDIR)/target/circuits-artifacts $(if $(TESTS),--tests) $(if $(REGEN_KEYS),--regen-keys) $(if $(GRAPHS),--graphs) $(if $(CURVE),--curve $(CURVE))
 
 .PHONY: circuits-lock
 circuits-lock: circuits

@@ -5,14 +5,13 @@
 //! `bin/compiler.rs`.
 
 use anyhow::{Context, Result, anyhow, bail};
-use ark_bn254::Bn254;
-use ark_groth16::{Groth16, ProvingKey, VerifyingKey};
+use ark_groth16::{Groth16, ProvingKey};
 use ark_snark::SNARK;
 use ark_std::rand::thread_rng;
 use circuits::circom_compat::{CircomReduction, read_r1cs, setup_circuit};
 use compiler::{
     compiler_interface::{Config, VCP, run_compiler, write_wasm},
-    num_bigint::BigInt,
+    num_bigint::{BigInt, Sign},
 };
 use constraint_generation::{BuildConfig, build_circuit};
 use constraint_writers::ConstraintExporter;
@@ -25,12 +24,11 @@ use std::{
     string::ToString,
 };
 use type_analysis::check_types::check_types;
+use zk_primitives::{Curve, ProvingCurve, with_curve};
 
 mod witness;
 
 pub use witness::generate_witness_graph;
-
-const CURVE_ID: &str = "bn128";
 
 const SELECTIVE_DISCLOSURE_CIRCUITS: &[&str] = &[
     "selectiveDisclosure_1",
@@ -133,6 +131,8 @@ pub struct CompileOptions {
     pub regen_keys: bool,
     /// Regenerate witness graphs after a successful compile.
     pub graphs: bool,
+    /// Curve whose scalar field the circuits are compiled over.
+    pub curve: Curve,
 }
 
 /// Run the full compile pipeline (circomlib, R1CS/WASM, keys, optional graphs).
@@ -190,14 +190,7 @@ pub fn run(opts: CompileOptions) -> Result<()> {
         let r1cs_file = out_file.with_extension("r1cs");
         let sym_file = out_file.with_extension("sym");
 
-        // Hardcoded Values for BN128 (also known as BN254) and only R1CS and
-        // SYM compilation
-        let prime = BigInt::parse_bytes(
-            "21888242871839275222246405745257275088548364400416034343698204186575808495617"
-                .as_bytes(),
-            10,
-        )
-        .expect("Can not parse  BN128 prime");
+        let prime = BigInt::from_bytes_be(Sign::Plus, &opts.curve.fr_modulus_be());
         let flag_no_init = false;
 
         // === PARSE CIRCUIT ===
@@ -266,6 +259,7 @@ pub fn run(opts: CompileOptions) -> Result<()> {
                     // that ship PK/VK under testdata/
                     if circuit_needs_groth16_keys(circuit_name.as_str(), &groth16_key_circuits)
                         && let Err(e) = generate_keys_if_needed(
+                            opts.curve,
                             &testdata_dir,
                             &circuit_name,
                             &r1cs_file,
@@ -309,7 +303,7 @@ pub fn run(opts: CompileOptions) -> Result<()> {
             flag_verbose: false,
             inspect_constraints: false,
             flag_old_heuristics: false,
-            prime: CURVE_ID.to_string(),
+            prime: opts.curve.circom_prime().to_string(),
         };
 
         // Build the constraint system
@@ -360,8 +354,13 @@ pub fn run(opts: CompileOptions) -> Result<()> {
 
         // === GROTH16 Proving/Verifying key generation ===
         if circuit_needs_groth16_keys(circuit_name.as_str(), &groth16_key_circuits) {
-            match generate_keys_if_needed(&testdata_dir, &circuit_name, &r1cs_file, opts.regen_keys)
-            {
+            match generate_keys_if_needed(
+                opts.curve,
+                &testdata_dir,
+                &circuit_name,
+                &r1cs_file,
+                opts.regen_keys,
+            ) {
                 Ok(true) => println!("Key generation completed for {}", circuit_name),
                 Ok(false) => {}
                 Err(e) => eprintln!("Key generation failed for {}: {}", circuit_name, e),
@@ -928,26 +927,23 @@ fn wat_to_wasm(wat_file: &Path, wasm_file: &Path) -> Result<()> {
 }
 
 // Groth16 Key Generation Utility Functions
-/// Generate Groth16 proving and verification keys from circuit artifacts.
+/// Generate a Groth16 proving key, which holds its verifying key, from circuit
+/// artifacts.
 ///
 /// Performs a trusted setup for the circuit using random parameters.
 ///
 /// # Arguments
 ///
 /// * `r1cs_path` - Path to the R1CS constraint system file
-///
-/// # Returns
-///
-/// Returns `Ok((ProvingKey, VerifyingKey))` on success.
-fn generate_groth16_keys(r1cs_path: &Path) -> Result<(ProvingKey<Bn254>, VerifyingKey<Bn254>)> {
+fn generate_groth16_keys<C: ProvingCurve>(r1cs_path: &Path) -> Result<ProvingKey<C::Engine>> {
     // The setup needs only the constraints, not a witness calculator.
-    let empty = setup_circuit(read_r1cs(r1cs_path)?);
+    let empty = setup_circuit(read_r1cs::<C::Fr>(r1cs_path)?);
     let mut rng = thread_rng();
 
-    let (pk, vk) = Groth16::<Bn254, CircomReduction>::circuit_specific_setup(empty, &mut rng)
+    let (pk, _) = Groth16::<C::Engine, CircomReduction>::circuit_specific_setup(empty, &mut rng)
         .map_err(|e| anyhow!("circuit_specific_setup failed: {e}"))?;
 
-    Ok((pk, vk))
+    Ok(pk)
 }
 
 /// Check if the essential Groth16 keys exist (the 3 files needed for
@@ -1056,6 +1052,7 @@ fn check_keys_need_generation(
 /// Returns `Ok(true)` if keys were generated, `Ok(false)` if skipped,
 /// or an error if generation failed critically.
 fn generate_keys_if_needed(
+    curve: Curve,
     testdata_dir: &Path,
     circuit_name: &str,
     r1cs_file: &Path,
@@ -1090,44 +1087,72 @@ fn generate_keys_if_needed(
 
     println!("Key generation needed for {}: {}", circuit_name, reason);
 
-    eprintln!("Generating Groth16 keys for {circuit_name}...");
-    match generate_groth16_keys(r1cs_file) {
-        Ok((pk, vk)) => {
+    eprintln!("Generating {curve} Groth16 keys for {circuit_name}...");
+    let paths = KeyPaths {
+        pk: &pk_path,
+        vk: &vk_path,
+        vk_soroban: &vk_soroban_path,
+        vk_const: &vk_const_path,
+    };
+    with_curve!(curve, C => generate_and_write_keys::<C>(circuit_name, r1cs_file, &paths))?;
+    Ok(true)
+}
+
+/// Destinations of the key files [`generate_and_write_keys`] writes.
+struct KeyPaths<'a> {
+    pk: &'a Path,
+    vk: &'a Path,
+    vk_soroban: &'a Path,
+    vk_const: &'a Path,
+}
+
+/// Runs a local Groth16 setup over `r1cs_file` and writes the key files.
+///
+/// Only a failed setup is an error; a file that fails to write is reported and
+/// skipped.
+fn generate_and_write_keys<C: ProvingCurve>(
+    circuit_name: &str,
+    r1cs_file: &Path,
+    paths: &KeyPaths<'_>,
+) -> Result<()> {
+    match generate_groth16_keys::<C>(r1cs_file) {
+        Ok(pk) => {
+            let vk = &pk.vk;
             // Write proving key (binary)
-            if let Err(e) = write_proving_key(&pk, &pk_path) {
+            if let Err(e) = circuit_keys::write_proving_key_bin::<C>(&pk, paths.pk) {
                 eprintln!("Failed to write proving key: {e}");
             } else {
-                eprintln!("Proving key written to {}", pk_path.display());
+                eprintln!("Proving key written to {}", paths.pk.display());
             }
 
             // Write verification key (snarkjs JSON format)
-            if let Err(e) = write_verification_key(&vk, &vk_path) {
+            if let Err(e) = circuit_keys::write_vk_snarkjs_json::<C>(vk, paths.vk) {
                 eprintln!("Failed to write verification key JSON: {e}");
             } else {
                 eprintln!(
                     "Verification key (snark JSON) written to {}",
-                    vk_path.display()
+                    paths.vk.display()
                 );
             }
 
             // Write verification key for Soroban binary format
-            if let Err(e) = write_verification_key_soroban_bin(&vk, &vk_soroban_path) {
+            if let Err(e) = circuit_keys::write_vk_soroban_bin::<C>(vk, paths.vk_soroban) {
                 eprintln!("Failed to write VK Soroban binary: {e}");
             } else {
                 eprintln!(
                     "Verification key (Soroban bin) written to {}",
-                    vk_soroban_path.display()
+                    paths.vk_soroban.display()
                 );
             }
 
             // Write verification key (const Rust) for potential embedding in
             // contract
-            if let Err(e) = write_verification_key_rust_const(&vk, &vk_const_path) {
+            if let Err(e) = circuit_keys::write_vk_rust_const::<C>(vk, paths.vk_const) {
                 eprintln!("Failed to write VK Rust const: {e}");
             } else {
                 eprintln!(
                     "Verification key (Rust const) written to {}",
-                    vk_const_path.display()
+                    paths.vk_const.display()
                 );
             }
 
@@ -1137,31 +1162,11 @@ fn generate_keys_if_needed(
                 vk.gamma_abc_g1.len().saturating_sub(1)
             );
 
-            Ok(true)
+            Ok(())
         }
         Err(e) => {
             eprintln!("Failed to generate keys for {circuit_name}: {e}");
             Err(e)
         }
     }
-}
-
-/// Write the proving key to a binary file using compressed serialization.
-fn write_proving_key(pk: &ProvingKey<Bn254>, path: &Path) -> Result<()> {
-    circuit_keys::write_proving_key_bin::<zk_primitives::Bn254>(pk, path)
-}
-
-/// Write the verification key to a JSON file in snarkjs-compatible format.
-fn write_verification_key(vk: &VerifyingKey<Bn254>, path: &Path) -> Result<()> {
-    circuit_keys::write_vk_snarkjs_json::<zk_primitives::Bn254>(vk, path)
-}
-
-/// Write the verification key as a Rust const file for embedding in contracts.
-fn write_verification_key_rust_const(vk: &VerifyingKey<Bn254>, path: &Path) -> Result<()> {
-    circuit_keys::write_vk_rust_const::<zk_primitives::Bn254>(vk, path)
-}
-
-/// Write the verification key as binary Soroban-compatible format.
-fn write_verification_key_soroban_bin(vk: &VerifyingKey<Bn254>, path: &Path) -> Result<()> {
-    circuit_keys::write_vk_soroban_bin::<zk_primitives::Bn254>(vk, path)
 }

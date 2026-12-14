@@ -4,6 +4,7 @@ use anyhow::Result;
 use circuit_compiler::CompileOptions;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
+use zk_primitives::Curve;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -34,6 +35,9 @@ enum Commands {
         /// Regenerate witness graphs after compilation
         #[arg(long)]
         graphs: bool,
+        /// Curve to compile over and generate keys for
+        #[arg(long, default_value_t = Curve::Bn254)]
+        curve: Curve,
     },
 }
 
@@ -46,12 +50,14 @@ fn main() -> Result<()> {
             tests,
             regen_keys,
             graphs,
+            curve,
         } => circuit_compiler::run(CompileOptions {
             circuits,
             out,
             tests,
             regen_keys,
             graphs,
+            curve,
         }),
     }
 }
