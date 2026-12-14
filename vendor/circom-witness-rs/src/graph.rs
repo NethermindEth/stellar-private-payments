@@ -1,70 +1,11 @@
 use std::{cmp::Ordering, collections::HashMap, ops::Shr};
 
-use crate::{modulus, BlackBoxFunction, WitnessField};
-use ark_ff::PrimeField;
-use eyre::bail;
-use num_bigint::BigUint;
+use crate::{modulus, WitnessField};
 use rand::Rng;
 use ruint::aliases::U256;
 use ruint::uint;
-use serde::{Deserialize, Serialize};
 
-use ark_serialize::{CanonicalDeserialize, CanonicalSerialize, Compress, Validate};
-
-fn ark_se<S, A: CanonicalSerialize>(a: &A, s: S) -> Result<S::Ok, S::Error>
-where
-    S: serde::Serializer,
-{
-    let mut bytes = vec![];
-    a.serialize_with_mode(&mut bytes, Compress::Yes)
-        .map_err(serde::ser::Error::custom)?;
-    s.serialize_bytes(&bytes)
-}
-
-fn ark_de<'de, D, A: CanonicalDeserialize>(data: D) -> Result<A, D::Error>
-where
-    D: serde::de::Deserializer<'de>,
-{
-    let s: Vec<u8> = serde::de::Deserialize::deserialize(data)?;
-    let a = A::deserialize_with_mode(s.as_slice(), Compress::Yes, Validate::Yes);
-    a.map_err(serde::de::Error::custom)
-}
-
-#[derive(Hash, PartialEq, Eq, Debug, Clone, Copy, Serialize, Deserialize)]
-pub enum Operation {
-    Mul,
-    MMul,
-    Add,
-    Sub,
-    Eq,
-    Neq,
-    Lt,
-    Gt,
-    Leq,
-    Geq,
-    Lor,
-    Shl,
-    Shr,
-    Band,
-    Neg,
-    Inv,
-    Div,
-    Mod,
-    Pow,
-    Land,
-    IDiv,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(bound(serialize = "F: CanonicalSerialize", deserialize = "F: CanonicalDeserialize"))]
-pub enum Node<F> {
-    Input(usize),
-    Constant(U256),
-    #[serde(serialize_with = "ark_se", deserialize_with = "ark_de")]
-    MontConstant(F),
-    Op(Operation, usize, usize),
-    BBF(String, Vec<usize>),
-}
+pub use zk_primitives::witness::{Node, Operation};
 
 fn cmp_balanced(a: U256, b: U256, m: U256) -> Ordering {
     match (a > m.shr(1), b > m.shr(1)) {
@@ -80,58 +21,34 @@ fn cmp_balanced(a: U256, b: U256, m: U256) -> Ordering {
     }
 }
 
-impl Operation {
-    pub fn eval<F: WitnessField>(&self, a: U256, b: U256) -> U256 {
-        let m = modulus::<F>();
-        let a = a % m;
-        let b = b % m;
-        use Operation::*;
-        match self {
-            Add => a.add_mod(b, m),
-            Sub => a.add_mod(m - b, m),
-            Mul => a.mul_mod(b, m),
-            Eq => U256::from(a == b),
-            Neq => U256::from(a != b),
-            Lt => U256::from(cmp_balanced(a, b, m).is_lt()),
-            Gt => U256::from(cmp_balanced(a, b, m).is_gt()),
-            Leq => U256::from(cmp_balanced(a, b, m).is_le()),
-            Geq => U256::from(cmp_balanced(a, b, m).is_ge()),
-            Lor => U256::from(a != U256::ZERO || b != U256::ZERO),
-            Shl => compute_shl(a, b, m),
-            Shr => compute_shr(a, b, m),
-            Band => a.bitand(b) % m,
-            Land => U256::from(a != U256::ZERO && b != U256::ZERO),
-            Neg => (m - a) % m,
-            Inv => a.inv_mod(m).unwrap(),
-            Div => a.mul_mod(b.inv_mod(m).unwrap(), m),
-            Mod => a.reduce_mod(b),
-            Pow => a.pow_mod(b, m),
-            IDiv => a / b,
-            _ => unimplemented!("operator {:?} not implemented", self),
-        }
-    }
-
-    pub fn eval_fr<F: PrimeField>(&self, a: F, b: F) -> F {
-        use Operation::*;
-        match self {
-            Add => a + b,
-            Sub => a - b,
-            Mul => a * b,
-            Eq => (a == b).into(),
-            Neg => -a,
-            Div => a / b,
-            IDiv => {
-                let a: BigUint = a.into();
-                let b: BigUint = b.into();
-                F::from(a / b)
-            }
-            Mod => {
-                let a: BigUint = a.into();
-                let b: BigUint = b.into();
-                F::from(a % b)
-            }
-            _ => unimplemented!("operator {:?} not implemented for Montgomery", self),
-        }
+/// `op` on canonical field elements, as plain integers modulo the prime.
+pub fn eval<F: WitnessField>(op: Operation, a: U256, b: U256) -> U256 {
+    let m = modulus::<F>();
+    let a = a % m;
+    let b = b % m;
+    use Operation::*;
+    match op {
+        Add => a.add_mod(b, m),
+        Sub => a.add_mod(m - b, m),
+        Mul => a.mul_mod(b, m),
+        Eq => U256::from(a == b),
+        Neq => U256::from(a != b),
+        Lt => U256::from(cmp_balanced(a, b, m).is_lt()),
+        Gt => U256::from(cmp_balanced(a, b, m).is_gt()),
+        Leq => U256::from(cmp_balanced(a, b, m).is_le()),
+        Geq => U256::from(cmp_balanced(a, b, m).is_ge()),
+        Lor => U256::from(a != U256::ZERO || b != U256::ZERO),
+        Shl => compute_shl(a, b, m),
+        Shr => compute_shr(a, b, m),
+        Band => a.bitand(b) % m,
+        Land => U256::from(a != U256::ZERO && b != U256::ZERO),
+        Neg => (m - a) % m,
+        Inv => a.inv_mod(m).unwrap(),
+        Div => a.mul_mod(b.inv_mod(m).unwrap(), m),
+        Mod => a.reduce_mod(b),
+        Pow => a.pow_mod(b, m),
+        IDiv => a / b,
+        _ => unimplemented!("operator {:?} not implemented", op),
     }
 }
 
@@ -172,64 +89,6 @@ fn to_field<F: WitnessField>(x: U256) -> F {
     F::from_bigint(x.into()).unwrap_or_else(|| F::from_le_bytes_mod_order(&x.to_le_bytes::<32>()))
 }
 
-fn strip_suffix_number(s: String) -> String {
-    if let Some(pos) = s.rfind('_') {
-        let (prefix, suffix) = s.split_at(pos);
-        if suffix[1..].chars().all(|c| c.is_ascii_digit()) {
-            return prefix.to_string();
-        }
-    }
-    s
-}
-
-pub fn evaluate<F: WitnessField>(
-    nodes: &[Node<F>],
-    inputs: &[U256],
-    outputs: &[usize],
-    bbfs: Option<&HashMap<String, BlackBoxFunction<F>>>,
-) -> eyre::Result<Vec<U256>> {
-    assert_valid(nodes);
-
-    // Evaluate the graph.
-    let mut values = Vec::with_capacity(nodes.len());
-    for node in nodes.iter() {
-        let value = match node {
-            Node::Constant(c) => to_field(*c),
-            Node::MontConstant(c) => *c,
-            Node::Input(i) => {
-                if *i < inputs.len() {
-                    to_field(inputs[*i])
-                } else {
-                    to_field(U256::MAX)
-                }
-            }
-            Node::Op(op, a, b) => op.eval_fr(values[*a], values[*b]),
-            Node::BBF(name, params) => {
-                if let Some(bbfs) = bbfs {
-                    let params = params.iter().map(|i| values[*i]).collect::<Vec<_>>();
-                    let name = strip_suffix_number(name.clone());
-                    if let Some(bbf) = bbfs.get(&name) {
-                        bbf(&params)
-                    } else {
-                        bail!("black box function {:?} not found", name);
-                    }
-                } else {
-                    bail!("no black box functions provided");
-                }
-            }
-        };
-        values.push(value);
-    }
-
-    // Convert from Montgomery form and return the outputs.
-    let mut out = vec![U256::ZERO; outputs.len()];
-    for i in 0..outputs.len() {
-        out[i] = U256::from_limbs(values[outputs[i]].into_bigint().0);
-    }
-
-    Ok(out)
-}
-
 /// Constant propagation
 pub fn propagate<F: WitnessField>(nodes: &mut [Node<F>]) {
     assert_valid(nodes);
@@ -237,7 +96,7 @@ pub fn propagate<F: WitnessField>(nodes: &mut [Node<F>]) {
     for i in 0..nodes.len() {
         if let Node::Op(op, a, b) = nodes[i] {
             if let (Node::Constant(va), Node::Constant(vb)) = (nodes[a].clone(), nodes[b].clone()) {
-                nodes[i] = Node::Constant(op.eval::<F>(va, vb));
+                nodes[i] = Node::Constant(eval::<F>(op, va, vb));
                 constants += 1;
             } else if a == b {
                 // Not constant but equal
@@ -340,7 +199,7 @@ fn random_eval<F: WitnessField>(nodes: &mut [Node<F>]) -> Vec<U256> {
             // Algebraic Ops are evaluated directly
             // Since the field is large, by Swartz-Zippel if
             // two values are the same then they are likely algebraically equal.
-            Node::Op(op @ (Add | Sub | Mul | Neg), a, b) => op.eval::<F>(values[*a], values[*b]),
+            Node::Op(op @ (Add | Sub | Mul | Neg), a, b) => eval::<F>(*op, values[*a], values[*b]),
 
             // Input and non-algebraic ops are random functions
             // TODO: https://github.com/recmo/uint/issues/95 and use .gen_range(..M)

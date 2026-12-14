@@ -8,10 +8,14 @@
 #![no_std]
 
 extern crate alloc;
+#[cfg(feature = "witness")]
+extern crate std;
 
 mod curve;
 mod proving;
 pub mod soroban;
+#[cfg(feature = "witness")]
+pub mod witness;
 
 pub use curve::{Curve, UnknownCurve};
 pub use proving::{Bn254, ProvingCurve};

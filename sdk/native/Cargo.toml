@@ -80,7 +80,6 @@ anyhow = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }
 bigdecimal = "0.4.11"
-circom-witness-rs = { workspace = true }
 ed25519-dalek = { workspace = true, features = ["zeroize"] }
 futures = { workspace = true, features = ["executor"] }
 getrandom = { workspace = true }
@@ -102,7 +101,7 @@ tracing = { workspace = true, features = ["attributes"] }
 uint = { workspace = true }
 web-time = { workspace = true }
 zeroize = { workspace = true }
-zk-primitives = { workspace = true, features = ["poseidon2"] }
+zk-primitives = { workspace = true, features = ["poseidon2", "witness"] }
 
 # Arkworks ZK proving
 ark-bn254 = { workspace = true }

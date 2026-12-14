@@ -7,7 +7,6 @@
 
 use anyhow::{Context as _, Result, bail, ensure};
 use ark_ff::{BigInteger as _, Field as _, PrimeField as _};
-use circom_witness_rs::{Graph, calculate_witness, init_graph, modulus};
 use ruint::aliases::U256;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -15,10 +14,13 @@ use std::{
     sync::Arc,
     vec::Vec,
 };
-use zk_primitives::{Bn254, ProvingCurve};
+use zk_primitives::{
+    Bn254, ProvingCurve,
+    witness::{Graph, calculate_witness, init_graph, modulus},
+};
 
 type BbfFr = <Bn254 as ProvingCurve>::Fr;
-type BlackBoxFunction = circom_witness_rs::BlackBoxFunction<BbfFr>;
+type BlackBoxFunction = zk_primitives::witness::BlackBoxFunction<BbfFr>;
 
 /// Witness calculator backed by a `circom-witness-rs` operation graph.
 pub struct WitnessCalculator {
@@ -94,8 +96,8 @@ impl WitnessCalculator {
         Ok(witness_to_bytes(&witness))
     }
 
-    /// Reject inputs that circom-witness-rs would not report itself: names
-    /// the graph does not declare (it panics on those), values of the wrong
+    /// Reject inputs the graph evaluator would not report itself, or not by
+    /// name: names the graph does not declare, values of the wrong
     /// length, signals assigned under two names (the result would depend on
     /// map iteration order) and signals left unassigned (they would be
     /// zero-padded and only surface later as a failed proof).

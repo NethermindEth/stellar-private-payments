@@ -674,7 +674,7 @@ dependencies = [
  "num-bigint",
  "soroban-sdk",
  "soroban-utils",
- "zk-primitives",
+ "stellar-private-payments-zk",
 ]
 
 [[package]]
@@ -961,10 +961,10 @@ dependencies = [
  "serde_json",
  "sha2 0.11.0",
  "shlex",
+ "stellar-private-payments-zk",
  "tar",
  "tempfile",
  "zeroize",
- "zk-primitives",
 ]
 
 [[package]]
@@ -1092,7 +1092,7 @@ dependencies = [
  "serde_json",
  "soroban-sdk",
  "soroban-utils",
- "zk-primitives",
+ "stellar-private-payments-zk",
 ]
 
 [[package]]
@@ -1100,21 +1100,14 @@ name = "circom-witness-rs"
 version = "0.3.0"
 dependencies = [
  "ark-bn254 0.6.0",
- "ark-ff 0.6.0",
- "ark-serialize 0.6.0",
  "byteorder",
  "cxx",
  "cxx-build",
  "eyre",
- "hex",
- "num-bigint",
- "num-traits",
  "postcard",
  "rand 0.8.8",
  "ruint",
- "serde",
- "serde_json",
- "zk-primitives",
+ "stellar-private-payments-zk",
 ]
 
 [[package]]
@@ -1145,9 +1138,9 @@ dependencies = [
  "parser",
  "program_structure",
  "regex",
+ "stellar-private-payments-zk",
  "type_analysis",
  "wast",
- "zk-primitives",
 ]
 
 [[package]]
@@ -1161,7 +1154,7 @@ dependencies = [
  "ark-serialize 0.6.0",
  "num-bigint",
  "serde_json",
- "zk-primitives",
+ "stellar-private-payments-zk",
 ]
 
 [[package]]
@@ -1182,8 +1175,8 @@ dependencies = [
  "num-integer",
  "rayon",
  "serde_json",
+ "stellar-private-payments-zk",
  "tempfile",
- "zk-primitives",
 ]
 
 [[package]]
@@ -2034,10 +2027,10 @@ dependencies = [
  "soroban-sdk",
  "soroban-utils",
  "stellar-private-payments",
+ "stellar-private-payments-zk",
  "stellar-xdr",
  "tokio",
  "wiremock",
- "zk-primitives",
 ]
 
 [[package]]
@@ -2580,7 +2573,7 @@ dependencies = [
  "clap",
  "serde_json",
  "stellar-private-payments",
- "zk-primitives",
+ "stellar-private-payments-zk",
 ]
 
 [[package]]
@@ -5318,7 +5311,6 @@ dependencies = [
  "base64 0.23.1",
  "bigdecimal",
  "cc",
- "circom-witness-rs",
  "circuit-keys",
  "contract-types",
  "criterion",
@@ -5351,6 +5343,7 @@ dependencies = [
  "soroban-sdk",
  "sqlite-wasm-rs",
  "sqlite3mc-src",
+ "stellar-private-payments-zk",
  "stellar-strkey 0.0.18",
  "stellar-xdr",
  "subtle",
@@ -5368,7 +5361,6 @@ dependencies = [
  "wiremock",
  "x-wing",
  "zeroize",
- "zk-primitives",
 ]
 
 [[package]]
@@ -5409,6 +5401,7 @@ dependencies = [
  "sqlite-wasm-rs",
  "sqlite-wasm-vfs",
  "stellar-private-payments",
+ "stellar-private-payments-zk",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -5418,7 +5411,21 @@ dependencies = [
  "wasm-bindgen-test",
  "web-sys",
  "zeroize",
- "zk-primitives",
+]
+
+[[package]]
+name = "stellar-private-payments-zk"
+version = "0.5.0"
+dependencies = [
+ "ark-bn254 0.6.0",
+ "ark-ec 0.6.0",
+ "ark-ff 0.6.0",
+ "ark-groth16",
+ "ark-serialize 0.6.0",
+ "postcard",
+ "ruint",
+ "serde",
+ "taceo-poseidon2",
 ]
 
 [[package]]
@@ -6755,18 +6762,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.6",
-]
-
-[[package]]
-name = "zk-primitives"
-version = "0.1.0"
-dependencies = [
- "ark-bn254 0.6.0",
- "ark-ec 0.6.0",
- "ark-ff 0.6.0",
- "ark-groth16",
- "ark-serialize 0.6.0",
- "taceo-poseidon2",
 ]
 
 [[package]]

@@ -1,5 +1,5 @@
 use crate::{
-    graph::{Node, Operation},
+    graph::{self, Node, Operation},
     modulus,
 };
 use rand::Rng;
@@ -95,7 +95,7 @@ fn binop(op: Operation, to: *mut FrElement, a: *const FrElement, b: *const FrEle
     *to = nodes.len() - 1;
 
     let (va, vb) = (values[a], values[b]);
-    values.push(op.eval::<F>(va, vb));
+    values.push(graph::eval::<F>(op, va, vb));
 
     let (ca, cb) = (constant[a], constant[b]);
     constant.push(ca && cb);
