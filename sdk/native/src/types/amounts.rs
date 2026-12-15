@@ -406,11 +406,14 @@ impl Field {
     /// The largest scalar field modulus of the supported curves. Every
     /// parsed [`Field`] is below it.
     pub fn bound() -> U256 {
-        Curve::ALL
-            .into_iter()
-            .map(Field::modulus)
-            .max()
-            .expect("at least one curve")
+        static BOUND: std::sync::LazyLock<U256> = std::sync::LazyLock::new(|| {
+            Curve::ALL
+                .into_iter()
+                .map(Field::modulus)
+                .max()
+                .expect("at least one curve")
+        });
+        *BOUND
     }
 
     /// Returns true if this field element is zero.
@@ -450,11 +453,19 @@ impl Field {
     /// This accepts arbitrary 32-byte values (e.g. SHA-256 outputs) that may
     /// exceed the field modulus.
     pub fn from_le_bytes_mod_order(bytes: [u8; 32], curve: Curve) -> Self {
-        let v = U256::from_little_endian(&bytes);
-        let reduced = v
-            .checked_rem(Field::modulus(curve))
-            .expect("modulus is non-zero");
-        Field(reduced)
+        Self::reduce(U256::from_little_endian(&bytes), curve)
+    }
+
+    /// Big-endian counterpart of [`Field::from_le_bytes_mod_order`].
+    pub fn from_be_bytes_mod_order(bytes: [u8; 32], curve: Curve) -> Self {
+        Self::reduce(U256::from_big_endian(&bytes), curve)
+    }
+
+    fn reduce(v: U256, curve: Curve) -> Self {
+        Field(
+            v.checked_rem(Field::modulus(curve))
+                .expect("modulus is non-zero"),
+        )
     }
 
     /// Builds a field element from a `U256`.

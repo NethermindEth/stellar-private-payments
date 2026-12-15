@@ -390,11 +390,7 @@ pub(crate) async fn router(req: ProverWorkerRequest) -> Result<ProverWorkerRespo
             tracing::debug!("[{WORKER_NAME}] disclosure");
 
             let curve = circuit_curve().map_err(|e| anyhow::anyhow!("{e:?}"))?;
-            anyhow::ensure!(
-                req.curve == curve,
-                "{} parameters for a {curve} prover",
-                req.curve
-            );
+            stellar_private_payments::prover::check_curve(curve, req.curve)?;
             let context = req.context;
             let ext_context_hash = disclosure::derive_ext_context_hash(curve, &context)?;
 

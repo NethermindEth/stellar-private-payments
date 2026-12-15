@@ -34,32 +34,36 @@ const OUT_OF_RANGE: &str = "field element is not below the curve's scalar field 
 /// is not below that field's modulus.
 trait NodeHasher: Send + Sync {
     /// Poseidon2 hash for leaf nodes: Poseidon2(key, value, domain=1)
-    fn leaf(&self, key: Field, value: Field) -> Result<Field>;
+    fn leaf(&self, key: Field, value: Field) -> Result<Field, &'static str>;
     /// Poseidon2 compression of two child nodes.
-    fn pair(&self, left: Field, right: Field) -> Result<Field>;
+    fn pair(&self, left: Field, right: Field) -> Result<Field, &'static str>;
     /// Split a key into 256 bits (LSB first)
-    fn key_bits(&self, key: &Field) -> Result<Vec<bool>>;
+    fn key_bits(&self, key: &Field) -> Result<Vec<bool>, &'static str>;
+}
+
+fn scalar<C: ProvingCurve>(field: &Field) -> Result<C::Fr, &'static str> {
+    field_to_scalar(field).map_err(|_| OUT_OF_RANGE)
 }
 
 struct CurveHasher<C>(PhantomData<C>);
 
 impl<C: ProvingCurve> NodeHasher for CurveHasher<C> {
-    fn leaf(&self, key: Field, value: Field) -> Result<Field> {
+    fn leaf(&self, key: Field, value: Field) -> Result<Field, &'static str> {
         let hashed = poseidon2_hash2_internal::<C>(
-            field_to_scalar(&key)?,
-            field_to_scalar(&value)?,
+            scalar::<C>(&key)?,
+            scalar::<C>(&value)?,
             Some(1u64.into()),
         );
         Ok(scalar_to_field(&hashed))
     }
 
-    fn pair(&self, left: Field, right: Field) -> Result<Field> {
-        let hashed = poseidon2_compression::<C>(field_to_scalar(&left)?, field_to_scalar(&right)?);
+    fn pair(&self, left: Field, right: Field) -> Result<Field, &'static str> {
+        let hashed = poseidon2_compression::<C>(scalar::<C>(&left)?, scalar::<C>(&right)?);
         Ok(scalar_to_field(&hashed))
     }
 
-    fn key_bits(&self, key: &Field) -> Result<Vec<bool>> {
-        let mut bits = field_to_scalar::<C::Fr>(key)?.into_bigint().to_bits_le();
+    fn key_bits(&self, key: &Field) -> Result<Vec<bool>, &'static str> {
+        let mut bits = scalar::<C>(key)?.into_bigint().to_bits_le();
         bits.resize(256, false);
         Ok(bits)
     }
@@ -164,7 +168,7 @@ impl SparseMerkleTree {
 
     /// Find a key in the tree
     pub fn find(&self, key: &Field) -> Result<FindResult, &'static str> {
-        let key_bits = self.hasher.key_bits(key).map_err(|_| OUT_OF_RANGE)?;
+        let key_bits = self.hasher.key_bits(key)?;
         let mut result = self.find_internal(key, &key_bits, &self.root, 0)?;
         result.siblings.reverse();
         Ok(result)
@@ -252,10 +256,10 @@ impl SparseMerkleTree {
         }
 
         let old_root = self.root;
-        let key_bits = self.hasher.key_bits(key).map_err(|_| OUT_OF_RANGE)?;
+        let key_bits = self.hasher.key_bits(key)?;
 
         // Create the new leaf
-        let new_leaf_hash = self.hasher.leaf(*key, *value).map_err(|_| OUT_OF_RANGE)?;
+        let new_leaf_hash = self.hasher.leaf(*key, *value)?;
         self.put_node(
             new_leaf_hash,
             Node::Leaf {
@@ -271,10 +275,7 @@ impl SparseMerkleTree {
         // If there's a collision (not_found_key != 0 and is_old0 == false), we
         // need to extend the path
         if !find_result.is_old0 {
-            let old_key_bits = self
-                .hasher
-                .key_bits(&find_result.not_found_key)
-                .map_err(|_| OUT_OF_RANGE)?;
+            let old_key_bits = self.hasher.key_bits(&find_result.not_found_key)?;
 
             // Find where the paths diverge
             let mut diverge_level = siblings.len();
@@ -286,8 +287,7 @@ impl SparseMerkleTree {
             // Add the old leaf as a sibling at the divergence point
             let old_leaf_hash = self
                 .hasher
-                .leaf(find_result.not_found_key, find_result.not_found_value)
-                .map_err(|_| OUT_OF_RANGE)?;
+                .leaf(find_result.not_found_key, find_result.not_found_value)?;
             siblings.push(old_leaf_hash);
         }
 
@@ -299,7 +299,7 @@ impl SparseMerkleTree {
                 (current_hash, *sibling)
             };
 
-            current_hash = self.hasher.pair(left, right).map_err(|_| OUT_OF_RANGE)?;
+            current_hash = self.hasher.pair(left, right)?;
             self.put_node(current_hash, Node::Internal { left, right });
         }
 
@@ -337,13 +337,10 @@ impl SparseMerkleTree {
 
         let old_root = self.root;
         let old_value = find_result.found_value;
-        let key_bits = self.hasher.key_bits(key).map_err(|_| OUT_OF_RANGE)?;
+        let key_bits = self.hasher.key_bits(key)?;
 
         // Create the new leaf
-        let new_leaf_hash = self
-            .hasher
-            .leaf(*key, *new_value)
-            .map_err(|_| OUT_OF_RANGE)?;
+        let new_leaf_hash = self.hasher.leaf(*key, *new_value)?;
         self.put_node(
             new_leaf_hash,
             Node::Leaf {
@@ -361,7 +358,7 @@ impl SparseMerkleTree {
                 (current_hash, *sibling)
             };
 
-            current_hash = self.hasher.pair(left, right).map_err(|_| OUT_OF_RANGE)?;
+            current_hash = self.hasher.pair(left, right)?;
             self.put_node(current_hash, Node::Internal { left, right });
         }
 
@@ -667,7 +664,7 @@ impl SMTProof {
 pub fn smt_hash_pair(curve: Curve, left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
     let l = bytes_to_field(left)?;
     let r = bytes_to_field(right)?;
-    let result = hasher(curve).pair(l, r)?;
+    let result = hasher(curve).pair(l, r).map_err(|e| anyhow!(e))?;
     Ok(result.to_le_bytes().to_vec())
 }
 
@@ -675,6 +672,6 @@ pub fn smt_hash_pair(curve: Curve, left: &[u8], right: &[u8]) -> Result<Vec<u8>>
 pub fn smt_hash_leaf(curve: Curve, key: &[u8], value: &[u8]) -> Result<Vec<u8>> {
     let k = bytes_to_field(key)?;
     let v = bytes_to_field(value)?;
-    let result = hasher(curve).leaf(k, v)?;
+    let result = hasher(curve).leaf(k, v).map_err(|e| anyhow!(e))?;
     Ok(result.to_le_bytes().to_vec())
 }

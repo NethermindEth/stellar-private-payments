@@ -338,9 +338,7 @@ pub fn registration_digest(message: &str) -> [u8; 32] {
 /// The `keyOwnership` circuit's `registrationHash`: `D` read big-endian and
 /// reduced mod `curve`'s r, as the registry does.
 pub fn registration_hash(curve: Curve, digest: &[u8; 32]) -> Field {
-    let mut le = *digest;
-    le.reverse();
-    Field::from_le_bytes_mod_order(le, curve)
+    Field::from_be_bytes_mod_order(*digest, curve)
 }
 
 /// Generate a cryptographically random blinding factor for a note.

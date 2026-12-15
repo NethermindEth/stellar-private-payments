@@ -27,6 +27,15 @@ use crate::{
     types::{DISCLOSURE_RECEIPT_VERSION, DisclosurePublicInputs, DisclosureReceipt},
 };
 
+/// Rejects parameters prepared for another curve than the prover's.
+pub fn check_curve(prover: Curve, params: Curve) -> Result<()> {
+    anyhow::ensure!(
+        params == prover,
+        "{params} parameters for a {prover} prover"
+    );
+    Ok(())
+}
+
 /// In-process Groth16 prover for transact circuits.
 pub struct ProverEngine {
     witness: WitnessCalculator,
@@ -71,15 +80,6 @@ impl ProverEngine {
         self.prover.curve()
     }
 
-    fn ensure_curve(&self, curve: Curve) -> Result<()> {
-        anyhow::ensure!(
-            curve == self.curve(),
-            "{curve} parameters for a {} prover",
-            self.curve()
-        );
-        Ok(())
-    }
-
     /// Serialize the proving key in arkworks-*uncompressed* form, for caching.
     ///
     /// The output is the exact byte layout expected by
@@ -89,7 +89,7 @@ impl ProverEngine {
     }
 
     pub fn prove_transact(&self, params: TransactParams) -> Result<PreparedProverTx> {
-        self.ensure_curve(params.curve)?;
+        check_curve(self.curve(), params.curve)?;
         let curve = params.curve;
         let artifacts = transact(params, |ext, pool, token| {
             hash_ext_data_offchain(curve, ext, pool, token)
@@ -114,7 +114,7 @@ impl ProverEngine {
 
         let context = params.context;
         let curve = params.curve;
-        self.ensure_curve(curve)?;
+        check_curve(self.curve(), curve)?;
         let ext_context_hash = crate::zk::disclosure::derive_ext_context_hash(curve, &context)?;
         let roots = params.notes.iter().map(|input| input.root).collect();
         let note_commitments = params
@@ -186,7 +186,7 @@ impl ProverEngine {
     /// Proves the `keyOwnership` circuit and returns the uncompressed proof
     /// (the registry's `Groth16Proof` encoding).
     pub fn prove_key_ownership(&self, params: KeyOwnershipParams) -> Result<Vec<u8>> {
-        self.ensure_curve(params.curve)?;
+        check_curve(self.curve(), params.curve)?;
         let circuit_inputs_json = serde_json::to_string(&key_ownership(&params)?)?;
         let witness_bytes = self
             .witness

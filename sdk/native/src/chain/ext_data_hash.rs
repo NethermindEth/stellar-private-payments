@@ -62,7 +62,5 @@ pub(crate) fn hash_ext_data_offchain(
     let digest = hasher.finalize();
 
     // 5. Reduce modulo the scalar field order, as the contract does.
-    let mut digest_le: [u8; 32] = digest.into();
-    digest_le.reverse();
-    Ok(Field::from_le_bytes_mod_order(digest_le, curve).to_be_bytes())
+    Ok(Field::from_be_bytes_mod_order(digest.into(), curve).to_be_bytes())
 }

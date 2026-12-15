@@ -28,7 +28,7 @@ use stellar_private_payments::{
         OperationalFeedItem, PortfolioBalance, PortfolioPoolEntry, RecipientLookup, Sensitive,
         SyncMetadata, UserNoteSummary, UserOperation,
     },
-    zk::{crypto::asp_membership_leaf, flows::TransactParams},
+    zk::flows::TransactParams,
 };
 use tracing::Instrument;
 use wasm_bindgen::prelude::*;
@@ -105,14 +105,6 @@ pub(crate) struct DisclaimerStatePayload {
     disclaimer_text_md: String,
     disclaimer_hash_hex: String,
     accepted: bool,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AdminASPRequest {
-    curve: Curve,
-    membership_blinding: Field,
-    pubkey: NotePublicKey,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -205,7 +197,6 @@ pub(crate) enum StorageWorkerRequest {
     DisclosureInputs(DisclosureInputsRequest),
     Transact(TransactRequest),
     Registration(RegistrationRequest),
-    DeriveASPleaf(AdminASPRequest),
     ConfigureTelemetry(WorkerTelemetryConfig),
     DumpLogs,
     ListPoolGvkEvents {
@@ -245,7 +236,6 @@ pub(crate) enum StorageWorkerResponse {
     DisclosureNotes(Vec<DisclosureInputs>),
     TransactParams(TransactParams),
     RegistrationInputs(RegistrationInputs),
-    DeriveASPleaf(Field),
     Logs(String),
     PoolGvkEvents(Vec<GvkEvent>),
     PoolHasCommitments(Vec<Field>),
@@ -998,16 +988,6 @@ pub(crate) async fn router(req: StorageWorkerRequest) -> Result<StorageWorkerRes
                     StorageWorkerResponse::AspMembershipSync(status)
                 }
             })?
-        }
-        StorageWorkerRequest::DeriveASPleaf(AdminASPRequest {
-            curve,
-            membership_blinding,
-            pubkey,
-        }) => {
-            tracing::trace!("[{WORKER_NAME}] derive user leaf from the pubkey for the admin");
-            let user_leaf = asp_membership_leaf(curve, &pubkey, &membership_blinding)?;
-            tracing::trace!("[{WORKER_NAME}] derived user leaf from the pubkey for the admin");
-            StorageWorkerResponse::DeriveASPleaf(user_leaf)
         }
         StorageWorkerRequest::ConfigureTelemetry(config) => {
             let _ = crate::telemetry::set_log_level(&config.level);

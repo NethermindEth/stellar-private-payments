@@ -3,8 +3,8 @@
 //! Handles conversion between JavaScript types and Arkworks field elements.
 //! All byte arrays use Little-Endian format (as expected by Arkworks).
 use crate::types::{Field, U256};
-use anyhow::{Result, anyhow, ensure};
-use ark_ff::{BigInteger, PrimeField};
+use anyhow::{Result, anyhow};
+use ark_ff::{BigInt, BigInteger, PrimeField};
 
 use crate::zk::types::FIELD_SIZE;
 
@@ -39,14 +39,10 @@ pub fn scalar_to_bytes<F: PrimeField>(scalar: &F) -> Vec<u8> {
 /// Convert an app `Field` to a Scalar (Little-Endian).
 ///
 /// Fails if the value is not below `F`'s modulus.
-pub fn field_to_scalar<F: PrimeField>(field: &Field) -> Result<F> {
-    let bytes = field.to_le_bytes();
-    let scalar = F::from_le_bytes_mod_order(&bytes);
-    ensure!(
-        scalar_to_bytes(&scalar) == bytes,
-        "field element {field} is not below the curve's scalar field modulus"
-    );
-    Ok(scalar)
+pub fn field_to_scalar<F: PrimeField<BigInt = BigInt<4>>>(field: &Field) -> Result<F> {
+    F::from_bigint(BigInt((field.0).0)).ok_or_else(|| {
+        anyhow!("field element {field} is not below the curve's scalar field modulus")
+    })
 }
 
 /// Convert a Scalar to an app `Field` (Little-Endian).

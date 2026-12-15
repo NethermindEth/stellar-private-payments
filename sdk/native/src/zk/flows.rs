@@ -673,9 +673,6 @@ where
 
     let priv_key_scalar: C::Fr = bytes_to_scalar(&priv_key.0)?;
     let sender_note_pubkey_scalar = crypto::derive_public_key_internal::<C>(priv_key_scalar);
-    let sender_note_pubkey: [u8; 32] = scalar_to_bytes(&sender_note_pubkey_scalar)
-        .try_into()
-        .map_err(|v: Vec<u8>| anyhow!("derive_public_key: expected 32 bytes, got {}", v.len()))?;
 
     // Prepare inputs (pad to 2).
     let mut input_slots: Vec<TransactInputNote> = inputs;
@@ -977,7 +974,7 @@ where
             gvk_mode,
             admin,
             &nonce,
-            &sender_note_pubkey,
+            scalar_to_field(&sender_note_pubkey_scalar),
             &input_slots,
             &output_slots,
             in_gvk_salts.as_ref().expect("salts"),
@@ -1027,22 +1024,20 @@ fn build_transact_gvk_ciphertexts(
     gvk_mode: GvkMode,
     admin: &BabyJubJubPoint,
     nonce: &Field,
-    sender_note_pubkey: &[u8; 32],
+    input_pk: Field,
     input_slots: &[TransactInputNote],
     output_slots: &[TransactOutput],
     in_salts: &[Field; N_INPUTS],
     out_salts: &[Field; N_OUTPUTS],
 ) -> Result<(Vec<GlobalViewKeyCiphertext>, Vec<GlobalViewKeyCiphertext>)> {
-    let input_pk = Field::try_from_le_bytes(*sender_note_pubkey)?;
     let mut outputs = Vec::with_capacity(N_OUTPUTS);
     for (k, out) in output_slots.iter().enumerate() {
-        let recipient_note_pubkey: [u8; 32] = out
-            .recipient_note_pubkey
-            .as_ref()
-            .map(|key| *key.as_ref())
-            .unwrap_or(*sender_note_pubkey);
+        let pk = match &out.recipient_note_pubkey {
+            Some(key) => Field::try_from_le_bytes(*key.as_ref())?,
+            None => input_pk,
+        };
         let note = GvkNote {
-            pk: Field::try_from_le_bytes(recipient_note_pubkey)?,
+            pk,
             amount: note_amount_to_field(&out.amount),
             blinding: out.blinding,
             salt: out_salts[k],
