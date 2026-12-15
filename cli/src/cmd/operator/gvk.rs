@@ -127,7 +127,7 @@ fn note_text(note: Option<&GvkAuditedNote>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stellar_private_payments::types::BabyJubJubPoint;
+    use stellar_private_payments::types::EdwardsPoint;
 
     struct KeyFile(PathBuf);
 
@@ -166,7 +166,7 @@ mod tests {
     fn a_key_file_whose_public_key_does_not_match_is_refused() {
         let mut setting = GvkAuthoritySetting::generate().expect("generate key");
         let other = GvkAuthoritySetting::generate().expect("generate key");
-        setting.public_key = BabyJubJubPoint::clone(&other.public_key);
+        setting.public_key = EdwardsPoint::clone(&other.public_key);
         let file = KeyFile::write(&setting);
         assert!(read_key_file(&file.0).is_err());
     }

@@ -11,8 +11,8 @@
 
 use crate::{
     types::{
-        BabyJubJubPoint, Curve, Field, GlobalViewKeyCiphertext, GlobalViewKeyMemo,
-        GlobalViewKeyMode, GvkMode, NoteAmount,
+        Curve, EdwardsPoint, Field, GlobalViewKeyCiphertext, GlobalViewKeyMemo, GlobalViewKeyMode,
+        GvkMode, NoteAmount,
     },
     zk::{
         crypto::{self, poseidon2_hash3_internal},
@@ -75,7 +75,7 @@ impl GvkNote {
     /// Encrypt this note under authority key `D`, nonce, and per-note index.
     pub fn encrypt(
         &self,
-        admin_pub_key: &BabyJubJubPoint,
+        admin_pub_key: &EdwardsPoint,
         nonce: &Field,
         idx: usize,
     ) -> Result<GlobalViewKeyCiphertext> {
@@ -96,7 +96,7 @@ impl GvkNote {
         }
         let k = keystream(shared);
         Ok(GlobalViewKeyCiphertext {
-            r: BabyJubJubPoint::from_coords(big_r.x, big_r.y),
+            r: EdwardsPoint::from_coords(big_r.x, big_r.y),
             c1: scalar_to_field(&(field_to_scalar::<Scalar>(&self.pk)? + k[0])),
             c2: scalar_to_field(&(field_to_scalar::<Scalar>(&self.amount)? + k[1])),
             c3: scalar_to_field(&(field_to_scalar::<Scalar>(&self.blinding)? + k[2])),
@@ -207,7 +207,7 @@ impl GlobalViewKeyMemo {
     /// traceable mode.
     pub fn build(
         gvk_mode: GvkMode,
-        admin_pub_key: BabyJubJubPoint,
+        admin_pub_key: EdwardsPoint,
         nonce: Field,
         input_notes: &[GvkNote],
         output_notes: &[GvkNote],
@@ -300,7 +300,7 @@ impl GlobalViewKeyMemo {
     }
 }
 
-impl BabyJubJubPoint {
+impl EdwardsPoint {
     /// Returns `scalar` times the generator.
     pub fn from_priv_scalar(scalar: &Field) -> Option<Self> {
         let p = Point::generator().checked_mul(field_to_scalar(scalar).ok()?)?;
@@ -320,30 +320,30 @@ impl BabyJubJubPoint {
 }
 
 /// Validates admin key `D` as the circuit does: on-curve and not low-order
-pub fn validate_global_view_public_key(admin_pub_key: &BabyJubJubPoint) -> Result<()> {
+pub fn validate_global_view_public_key(admin_pub_key: &EdwardsPoint) -> Result<()> {
     global_view_public_key_point(admin_pub_key).map(|_| ())
 }
 
 /// Validates admin key `D` for deployment: [`validate_global_view_public_key`]
 /// plus prime-order subgroup membership, which every `d·G` key satisfies.
-pub fn validate_deployable_global_view_public_key(admin_pub_key: &BabyJubJubPoint) -> Result<()> {
+pub fn validate_deployable_global_view_public_key(admin_pub_key: &EdwardsPoint) -> Result<()> {
     if !global_view_public_key_point(admin_pub_key)?.is_in_prime_subgroup() {
         bail!("admin public key is not in the prime-order subgroup");
     }
     Ok(())
 }
 
-fn global_view_public_key_point(admin_pub_key: &BabyJubJubPoint) -> Result<Point> {
+fn global_view_public_key_point(admin_pub_key: &EdwardsPoint) -> Result<Point> {
     let point = Point::new(
         field_to_scalar::<Scalar>(&admin_pub_key.x)?,
         field_to_scalar::<Scalar>(&admin_pub_key.y)?,
     );
     if !point.is_on_curve() {
-        bail!("admin public key is not on the Baby JubJub curve");
+        bail!("admin public key is not on the curve");
     }
     let eight_d = point
         .mul_by_cofactor()
-        .ok_or_else(|| anyhow!("admin public key is not a valid Baby JubJub point"))?;
+        .ok_or_else(|| anyhow!("admin public key is not a valid curve point"))?;
     if eight_d.x.is_zero() {
         bail!("admin public key has low order");
     }
@@ -393,7 +393,7 @@ mod tests {
     #[test]
     fn decrypt_audited_for_commitment_rejects_wrong_commitment() -> Result<()> {
         let d_priv = field(7);
-        let admin = BabyJubJubPoint::from_priv_scalar(&d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(&d_priv).expect("valid admin key");
         let note = sample_note();
         let ct = note.encrypt(&admin, &field(5), 0)?;
         assert!(
@@ -406,7 +406,7 @@ mod tests {
     #[test]
     fn decrypt_audited_for_commitment_accepts_valid_note() -> Result<()> {
         let d_priv = field(7);
-        let admin = BabyJubJubPoint::from_priv_scalar(&d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(&d_priv).expect("valid admin key");
         let note = sample_note();
         let ct = note.encrypt(&admin, &field(5), 0)?;
         let commitment_le = crypto::compute_commitment(
@@ -433,7 +433,7 @@ mod tests {
     #[test]
     fn known_answer_roundtrip() -> Result<()> {
         let d_priv = field(987_654_321);
-        let admin = BabyJubJubPoint::from_priv_scalar(&d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(&d_priv).expect("valid admin key");
         let note = sample_note();
         let ct = note.encrypt(&admin, &field(42), 0)?;
         let recovered = ct.decrypt(&d_priv)?;
@@ -451,12 +451,12 @@ mod tests {
     fn decrypt_clears_the_cofactor() -> Result<()> {
         // Odd, so `d·(0, -1)` is not the identity.
         let d_priv = field(987_654_321);
-        let admin = BabyJubJubPoint::from_priv_scalar(&d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(&d_priv).expect("valid admin key");
         let note = sample_note();
         let mut ct = note.encrypt(&admin, &field(42), 0)?;
         // `R + (0, -1)` is `(-x, -y)`.
         let (x, y) = ct.r.to_coords().expect("in range");
-        ct.r = BabyJubJubPoint::from_coords(-x, -y);
+        ct.r = EdwardsPoint::from_coords(-x, -y);
         let recovered = ct.decrypt(&d_priv)?;
         assert_eq!(recovered.pk, note.pk);
         assert_eq!(recovered.amount, note.amount);
@@ -480,7 +480,7 @@ mod tests {
     #[test]
     fn keystream_no_reuse_across_idx() -> Result<()> {
         let d_priv = field(11);
-        let admin = BabyJubJubPoint::from_priv_scalar(&d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(&d_priv).expect("valid admin key");
         let nonce = field(99);
         let note = sample_note();
         let ct0 = note.encrypt(&admin, &nonce, 0)?;
@@ -494,7 +494,7 @@ mod tests {
     #[test]
     fn distinct_nonce_changes_ciphertext() -> Result<()> {
         let d_priv = field(11);
-        let admin = BabyJubJubPoint::from_priv_scalar(&d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(&d_priv).expect("valid admin key");
         let note = sample_note();
         let a = note.encrypt(&admin, &field(1), 0)?;
         let b = note.encrypt(&admin, &field(2), 0)?;
@@ -506,7 +506,7 @@ mod tests {
     #[test]
     fn tampered_ciphertext_not_recovered() -> Result<()> {
         let d_priv = field(7);
-        let admin = BabyJubJubPoint::from_priv_scalar(&d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(&d_priv).expect("valid admin key");
         let note = sample_note();
         let mut ct = note.encrypt(&admin, &field(5), 0)?;
         ct.c1 = field(0x1234_5678);
@@ -518,10 +518,10 @@ mod tests {
     #[test]
     fn decrypt_rejects_off_curve_ephemeral_key() -> Result<()> {
         let d_priv = field(7);
-        let admin = BabyJubJubPoint::from_priv_scalar(&d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(&d_priv).expect("valid admin key");
         let note = sample_note();
         let mut ct = note.encrypt(&admin, &field(5), 0)?;
-        ct.r = BabyJubJubPoint {
+        ct.r = EdwardsPoint {
             x: field(1),
             y: field(1),
         };
@@ -532,7 +532,7 @@ mod tests {
     #[test]
     fn view_only_memo_roundtrip() -> Result<()> {
         let d_priv = field(0x5EED);
-        let admin = BabyJubJubPoint::from_priv_scalar(&d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(&d_priv).expect("valid admin key");
         let nonce = field(0xFEED_FACE);
 
         let outputs = vec![
@@ -570,7 +570,7 @@ mod tests {
     #[test]
     fn traceable_memo_roundtrip() -> Result<()> {
         let d_priv = field(0x5EED);
-        let admin = BabyJubJubPoint::from_priv_scalar(&d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(&d_priv).expect("valid admin key");
         let nonce = field(0xFEED_FACE);
 
         let inputs = vec![GvkNote {
@@ -602,7 +602,7 @@ mod tests {
 
     #[test]
     fn traceable_build_rejects_input_count_mismatch() -> Result<()> {
-        let admin = BabyJubJubPoint::from_priv_scalar(&field(1)).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(&field(1)).expect("valid admin key");
         let inputs = vec![sample_note(), sample_note()];
         let outputs = vec![sample_note()];
         assert!(
@@ -615,15 +615,15 @@ mod tests {
     #[test]
     fn validate_pub_gvk_accepts_base8_derived_key() {
         let d_priv = field(987_654_321);
-        let admin = BabyJubJubPoint::from_priv_scalar(&d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(&d_priv).expect("valid admin key");
         validate_global_view_public_key(&admin).expect("valid for gvk");
         validate_deployable_global_view_public_key(&admin).expect("deployable");
     }
 
     /// `D + (0, -1)` is `(-x, -y)`.
-    fn torsion_shifted(admin: &BabyJubJubPoint) -> BabyJubJubPoint {
+    fn torsion_shifted(admin: &EdwardsPoint) -> EdwardsPoint {
         let (x, y) = admin.to_coords().expect("in range");
-        BabyJubJubPoint::from_coords(-x, -y)
+        EdwardsPoint::from_coords(-x, -y)
     }
 
     /// The circuit clears the torsion (`S = r·8·D`), so the admin still
@@ -631,7 +631,7 @@ mod tests {
     #[test]
     fn torsion_shifted_key_encrypts_but_is_not_deployable() -> Result<()> {
         let d_priv = field(987_654_321);
-        let admin = BabyJubJubPoint::from_priv_scalar(&d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(&d_priv).expect("valid admin key");
         let shifted = torsion_shifted(&admin);
         validate_global_view_public_key(&shifted)?;
         assert!(validate_deployable_global_view_public_key(&shifted).is_err());
@@ -646,7 +646,7 @@ mod tests {
 
     #[test]
     fn validate_pub_gvk_rejects_identity() {
-        let identity = BabyJubJubPoint {
+        let identity = EdwardsPoint {
             x: field(0),
             y: field(1),
         };
@@ -655,7 +655,7 @@ mod tests {
 
     #[test]
     fn validate_pub_gvk_rejects_off_curve() {
-        let admin = BabyJubJubPoint {
+        let admin = EdwardsPoint {
             x: field(1),
             y: field(1),
         };
@@ -669,7 +669,7 @@ mod tests {
         const NEG_ONE: &str =
             "21888242871839275222246405745257275088548364400416034343698204186575808495616";
         let neg_one = Scalar::from_str(NEG_ONE).expect("valid p-1");
-        let admin = BabyJubJubPoint {
+        let admin = EdwardsPoint {
             x: field(0),
             y: scalar_to_field(&neg_one),
         };
@@ -680,7 +680,7 @@ mod tests {
     #[test]
     fn encrypt_rejects_off_curve_pub_gvk() -> Result<()> {
         let note = sample_note();
-        let admin = BabyJubJubPoint {
+        let admin = EdwardsPoint {
             x: field(1),
             y: field(1),
         };
@@ -696,7 +696,7 @@ mod tests {
             "21888242871839275222246405745257275088548364400416034343698204186575808495616";
         let neg_one = Scalar::from_str(NEG_ONE).expect("valid p-1");
         let note = sample_note();
-        let admin = BabyJubJubPoint {
+        let admin = EdwardsPoint {
             x: field(0),
             y: scalar_to_field(&neg_one),
         };
@@ -704,8 +704,8 @@ mod tests {
         Ok(())
     }
 
-    fn order_eight_admin() -> BabyJubJubPoint {
-        BabyJubJubPoint::from_coords(
+    fn order_eight_admin() -> EdwardsPoint {
+        EdwardsPoint::from_coords(
             MontFp!("4342719913949491028786768530115087822524712248835451589697801404893164183326"),
             MontFp!("4826523245007015323400664741523384119579596407052839571721035538011798951543"),
         )

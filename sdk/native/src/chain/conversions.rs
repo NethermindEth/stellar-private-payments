@@ -1,6 +1,6 @@
 use crate::{
     chain::rpc::Error,
-    types::{BabyJubJubPoint, ContractEvent, Field, GlobalViewKeyCiphertext, U256},
+    types::{ContractEvent, EdwardsPoint, Field, GlobalViewKeyCiphertext, U256},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use core::ops::Shl;
@@ -208,10 +208,10 @@ pub(crate) fn scval_to_policy_flags(val: &xdr::ScVal) -> Result<crate::types::Po
 /// Decode a `pool-gvk::gvk::BabyJubJubPoint` (`{ x: U256, y: U256 }`) from
 /// contract storage. Soroban encodes a plain-field `#[contracttype]` struct
 /// as `ScVal::Map` with `ScVal::Symbol` field names.
-pub(crate) fn scval_to_baby_jub_jub_point(val: &xdr::ScVal) -> Result<BabyJubJubPoint, Error> {
+pub(crate) fn scval_to_edwards_point(val: &xdr::ScVal) -> Result<EdwardsPoint, Error> {
     let xdr::ScVal::Map(Some(map)) = val else {
         return Err(Error::UnexpectedScVal(format!(
-            "BabyJubJubPoint: expected ScVal::Map, found: {val:?}"
+            "EdwardsPoint: expected ScVal::Map, found: {val:?}"
         )));
     };
 
@@ -228,14 +228,14 @@ pub(crate) fn scval_to_baby_jub_jub_point(val: &xdr::ScVal) -> Result<BabyJubJub
         }
     }
 
-    let x = x.ok_or_else(|| Error::UnexpectedScVal("BabyJubJubPoint missing field: x".into()))?;
-    let y = y.ok_or_else(|| Error::UnexpectedScVal("BabyJubJubPoint missing field: y".into()))?;
+    let x = x.ok_or_else(|| Error::UnexpectedScVal("EdwardsPoint missing field: x".into()))?;
+    let y = y.ok_or_else(|| Error::UnexpectedScVal("EdwardsPoint missing field: y".into()))?;
 
-    Ok(BabyJubJubPoint {
+    Ok(EdwardsPoint {
         x: Field::try_from_u256(x)
-            .map_err(|e| Error::UnexpectedScVal(format!("BabyJubJubPoint.x: {e}")))?,
+            .map_err(|e| Error::UnexpectedScVal(format!("EdwardsPoint.x: {e}")))?,
         y: Field::try_from_u256(y)
-            .map_err(|e| Error::UnexpectedScVal(format!("BabyJubJubPoint.y: {e}")))?,
+            .map_err(|e| Error::UnexpectedScVal(format!("EdwardsPoint.y: {e}")))?,
     })
 }
 
@@ -304,7 +304,7 @@ pub fn scval_to_global_view_key_ciphertext(
             continue;
         };
         match name.to_utf8_string_lossy().as_str() {
-            "r" => r = Some(scval_to_baby_jub_jub_point(val)?),
+            "r" => r = Some(scval_to_edwards_point(val)?),
             "c1" => c1 = Some(scval_to_u256(val)?),
             "c2" => c2 = Some(scval_to_u256(val)?),
             "c3" => c3 = Some(scval_to_u256(val)?),
@@ -513,7 +513,7 @@ mod tests {
         let y = Field(U256::from(11u64));
         let scval = baby_jub_jub_point_scval(field_to_scval_u256(x), field_to_scval_u256(y));
 
-        let point = scval_to_baby_jub_jub_point(&scval).expect("decode BabyJubJubPoint");
+        let point = scval_to_edwards_point(&scval).expect("decode EdwardsPoint");
 
         assert_eq!(point.x, x);
         assert_eq!(point.y, y);
@@ -532,14 +532,14 @@ mod tests {
         );
         let scval = xdr::ScVal::Map(Some(entries));
 
-        let err = scval_to_baby_jub_jub_point(&scval).expect_err("missing y must be rejected");
+        let err = scval_to_edwards_point(&scval).expect_err("missing y must be rejected");
         assert!(matches!(err, Error::UnexpectedScVal(_)));
     }
 
     #[test]
     fn baby_jub_jub_point_rejects_non_map_scval() {
-        let err = scval_to_baby_jub_jub_point(&xdr::ScVal::Void)
-            .expect_err("non-map ScVal must be rejected");
+        let err =
+            scval_to_edwards_point(&xdr::ScVal::Void).expect_err("non-map ScVal must be rejected");
         assert!(matches!(err, Error::UnexpectedScVal(_)));
     }
 

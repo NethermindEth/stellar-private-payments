@@ -254,7 +254,7 @@ mod tests {
         state::Storage as SqliteStorage,
         storage::LocalStorage,
         types::{
-            BabyJubJubPoint, ContractEvent, ContractsEventData, Curve, NewCommitmentEvent,
+            ContractEvent, ContractsEventData, Curve, EdwardsPoint, NewCommitmentEvent,
             NewNullifierEvent, NoteAmount,
         },
         zk::{
@@ -327,7 +327,7 @@ mod tests {
     #[test]
     fn audit_commitment_event_roundtrip() -> anyhow::Result<()> {
         let d_priv = field(0xA11CE);
-        let admin = BabyJubJubPoint::from_priv_scalar(&d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(&d_priv).expect("valid admin key");
         let nonce = generate_gvk_nonce()?;
         let note = GvkNote::new(
             field(0xBEEF),
@@ -357,7 +357,7 @@ mod tests {
     #[test]
     fn audit_commitment_event_rejects_tampered_ciphertext() -> anyhow::Result<()> {
         let d_priv = field(0xA11CE);
-        let admin = BabyJubJubPoint::from_priv_scalar(&d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(&d_priv).expect("valid admin key");
         let note = GvkNote::new(field(1), 1u128.into(), field(2), field(3));
         let mut ct = note.encrypt(&admin, &field(4), 0)?;
         ct.c1 = field(0xFFFF);
@@ -389,7 +389,7 @@ mod tests {
     async fn cursor_audits_output_note() -> anyhow::Result<()> {
         let (path, storage) = open_audit_db("output")?;
         let d_priv = field(0xA11CE);
-        let admin = BabyJubJubPoint::from_priv_scalar(&d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(&d_priv).expect("valid admin key");
         let note = GvkNote::new(
             field(0xBEEF),
             NoteAmount::from(5_000_000u128),
@@ -438,7 +438,7 @@ mod tests {
     async fn cursor_audits_traceable_input() -> anyhow::Result<()> {
         let (path, storage) = open_audit_db("traceable")?;
         let d_priv = field(0x510);
-        let admin = BabyJubJubPoint::from_priv_scalar(&d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(&d_priv).expect("valid admin key");
 
         let spent = GvkNote::new(
             field(0xABC),

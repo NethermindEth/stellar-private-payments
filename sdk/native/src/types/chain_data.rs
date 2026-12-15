@@ -1,5 +1,5 @@
 use super::{
-    BabyJubJubPoint, EncryptionPublicKey, ExtAmount, Field, GlobalViewKeyCiphertext, GvkMode,
+    EdwardsPoint, EncryptionPublicKey, ExtAmount, Field, GlobalViewKeyCiphertext, GvkMode,
     NoteAmount, NotePublicKey, PolicyFlags,
 };
 use serde::{Deserialize, Serialize};
@@ -79,7 +79,7 @@ pub struct PoolInfo {
     ///
     /// Omitted from serialized output when absent
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub admin_view_key: Option<BabyJubJubPoint>,
+    pub admin_view_key: Option<EdwardsPoint>,
     /// Global View Key mode (`1` = view-only, `2` = traceable). `None` for
     /// pools deployed from `contracts/pool`
     /// Omitted from serialized output when absent, as for `admin_view_key`.
@@ -156,7 +156,7 @@ pub struct TransactChainContext {
     pub non_membership_proof: Option<AspNonMembershipProof>,
     pub policy_flags: PolicyFlags,
     pub gvk_mode: GvkMode,
-    pub admin_view_key: Option<BabyJubJubPoint>,
+    pub admin_view_key: Option<EdwardsPoint>,
     /// Whether the pool refuses deposits; see [`PoolInfo::deposits_paused`].
     pub deposits_paused: bool,
     /// Fee every `transact` pays; see [`PoolInfo::fee`].
@@ -409,7 +409,7 @@ pub(crate) mod pool_info_gvk_tests {
             merkle_capacity: 1_048_576,
             total_commitments: "6".to_string(),
             policy_flags: PolicyFlags::EMPTY,
-            admin_view_key: Some(BabyJubJubPoint {
+            admin_view_key: Some(EdwardsPoint {
                 x: Field(U256::from(1)),
                 y: Field(U256::from(2)),
             }),

@@ -5,8 +5,8 @@ use stellar_private_payments::{
     Client, LocalStorage,
     gvk::GvkAudit,
     types::{
-        BabyJubJubPoint, ContractConfig, Field, GlobalViewKeyCiphertext, GvkAuthoritySetting,
-        GvkMode, NoteAmount, PolicyFlags, TransferRecipient,
+        ContractConfig, EdwardsPoint, Field, GlobalViewKeyCiphertext, GvkAuthoritySetting, GvkMode,
+        NoteAmount, PolicyFlags, TransferRecipient,
     },
 };
 
@@ -484,7 +484,7 @@ async fn viewonly_input_encrypted() -> Result<()> {
     let mut prepared = pool.prove_next(&mut plan).await?;
 
     prepared.prepared.input_gvk_ciphertexts = Some(vec![GlobalViewKeyCiphertext {
-        r: BabyJubJubPoint {
+        r: EdwardsPoint {
             x: Field::ONE,
             y: Field::ONE,
         },

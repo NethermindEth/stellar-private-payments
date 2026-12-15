@@ -4010,7 +4010,7 @@ mod tests {
     #[tokio::test]
     async fn gvk_ciphertext_persists_and_audits() -> Result<()> {
         use crate::{
-            types::BabyJubJubPoint,
+            types::EdwardsPoint,
             zk::gvk::{GvkNote, generate_gvk_nonce},
         };
 
@@ -4024,7 +4024,7 @@ mod tests {
         ));
         let mut storage = crate::state::test_storage(&path)?;
         let d_priv = Field(crate::types::U256::from(0xAD00));
-        let admin = BabyJubJubPoint::from_priv_scalar(&d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(&d_priv).expect("valid admin key");
         let note = GvkNote::new(
             Field(crate::types::U256::from(0xBEEF)),
             NoteAmount::from(99u128),

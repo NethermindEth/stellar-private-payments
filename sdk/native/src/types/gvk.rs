@@ -12,16 +12,17 @@ use serde::{Deserialize, Serialize};
 /// Current `GlobalViewKeyMemo` schema version.
 pub const GLOBAL_VIEW_KEY_MEMO_VERSION: u32 = 1;
 
-/// A Baby JubJub curve point.
+/// A point on the twisted Edwards curve embedded in the deployment's proving
+/// curve: Baby JubJub on BN254.
 ///
-/// Baby JubJub's base field equals BN254's scalar field, so coordinates are
-/// represented with the existing [`Field`] type. Deserialization does not
+/// The embedded curve's base field is the proving curve's scalar field, so
+/// coordinates are [`Field`]s. Deserialization does not
 /// validate that `(x, y)` lies on the curve; callers using these coordinates
 /// in curve arithmetic must handle invalid points via
 /// [`zk_primitives::edwards`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct BabyJubJubPoint {
+pub struct EdwardsPoint {
     pub x: Field,
     pub y: Field,
 }
@@ -32,7 +33,7 @@ pub struct BabyJubJubPoint {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GlobalViewKeyCiphertext {
     /// Ephemeral public key `R = r * G`.
-    pub r: BabyJubJubPoint,
+    pub r: EdwardsPoint,
     /// Encrypted note public key.
     pub c1: Field,
     /// Encrypted note amount.
@@ -86,7 +87,7 @@ pub struct GlobalViewKeyMemo {
     pub version: u32,
     /// View-only vs. traceable, see field docs on [`GlobalViewKeyMemo`].
     pub mode: GlobalViewKeyMode,
-    /// The admin Baby JubJub public key `D` this memo claims to be
+    /// The admin public key `D` this memo claims to be
     /// encrypted under.
     ///
     /// This is informational only and is not verified by
@@ -94,7 +95,7 @@ pub struct GlobalViewKeyMemo {
     /// inspected apart from live pool configuration. Callers that need the
     /// security guarantee must cross-check this value against the pool's
     /// registered GVK authority key themselves.
-    pub admin_pub_key: BabyJubJubPoint,
+    pub admin_pub_key: EdwardsPoint,
     /// Per-transaction nonce bound into every ciphertext in this memo.
     pub nonce: Field,
     /// Output-note ciphertexts, one per output slot, in output order.
@@ -186,7 +187,7 @@ impl GvkMode {
 pub struct GvkAuthoritySetting {
     /// Admin authority scalar `d`.
     pub private_key: Field,
-    pub public_key: BabyJubJubPoint,
+    pub public_key: EdwardsPoint,
 }
 
 impl GvkAuthoritySetting {
@@ -195,7 +196,7 @@ impl GvkAuthoritySetting {
         use crate::{types::Curve, zk::encryption::generate_random_blinding};
 
         let private_key = generate_random_blinding(Curve::Bn254)?;
-        let public_key = BabyJubJubPoint::from_priv_scalar(&private_key)
+        let public_key = EdwardsPoint::from_priv_scalar(&private_key)
             .ok_or_else(|| anyhow!("invalid GVK authority private key"))?;
         Ok(Self {
             private_key,
@@ -205,7 +206,7 @@ impl GvkAuthoritySetting {
 
     /// Re-derive the public point and check it matches the stored copy.
     pub fn validate_consistency(&self) -> Result<()> {
-        let derived = BabyJubJubPoint::from_priv_scalar(&self.private_key)
+        let derived = EdwardsPoint::from_priv_scalar(&self.private_key)
             .ok_or_else(|| anyhow!("invalid GVK authority private key"))?;
         if derived != self.public_key {
             return Err(anyhow!(
@@ -215,7 +216,7 @@ impl GvkAuthoritySetting {
         Ok(())
     }
 
-    pub fn matches_config(&self, configured: &BabyJubJubPoint) -> bool {
+    pub fn matches_config(&self, configured: &EdwardsPoint) -> bool {
         self.public_key == *configured
     }
 }
@@ -247,7 +248,7 @@ pub fn validate_gvk_authority_key(d_priv: &Field, pool: &PoolConfigEntry) -> Res
             pool.pool_contract_id
         )
     })?;
-    let derived = BabyJubJubPoint::from_priv_scalar(d_priv)
+    let derived = EdwardsPoint::from_priv_scalar(d_priv)
         .ok_or_else(|| anyhow!("invalid GVK authority private key"))?;
     if &derived != configured {
         return Err(anyhow!(
@@ -270,8 +271,8 @@ mod tests {
         Field(crate::types::U256::from(value))
     }
 
-    fn point(x: u64, y: u64) -> BabyJubJubPoint {
-        BabyJubJubPoint {
+    fn point(x: u64, y: u64) -> EdwardsPoint {
+        EdwardsPoint {
             x: field(x),
             y: field(y),
         }
@@ -384,7 +385,7 @@ mod tests {
             "unexpected": true
         }"#;
 
-        assert!(serde_json::from_str::<BabyJubJubPoint>(json).is_err());
+        assert!(serde_json::from_str::<EdwardsPoint>(json).is_err());
     }
 
     #[test]
@@ -426,7 +427,7 @@ mod tests {
         assert!(memo.validate(3, 2).is_err());
     }
 
-    fn pool_entry(key: Option<BabyJubJubPoint>) -> PoolConfigEntry {
+    fn pool_entry(key: Option<EdwardsPoint>) -> PoolConfigEntry {
         PoolConfigEntry {
             pool_contract_id: "CPOOL".to_string(),
             token_contract_id: "CTOKEN".to_string(),
@@ -444,7 +445,7 @@ mod tests {
         use crate::zk::encryption::generate_random_blinding;
 
         let d_priv = generate_random_blinding(Curve::Bn254)?;
-        let pub_key = BabyJubJubPoint::from_priv_scalar(&d_priv).expect("derive pubkey");
+        let pub_key = EdwardsPoint::from_priv_scalar(&d_priv).expect("derive pubkey");
         validate_gvk_authority_key(&d_priv, &pool_entry(Some(pub_key)))?;
         Ok(())
     }
@@ -514,7 +515,7 @@ mod on_chain_mode_tests {
             "round-trip through JSON changed the authority setting"
         );
         assert_eq!(
-            BabyJubJubPoint::from_priv_scalar(&parsed.private_key),
+            EdwardsPoint::from_priv_scalar(&parsed.private_key),
             Some(parsed.public_key)
         );
         Ok(())

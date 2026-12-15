@@ -2,7 +2,7 @@
 
 use crate::{
     registration::RegistrationProof,
-    types::{BabyJubJubPoint, ExtData, Field, GlobalViewKeyCiphertext},
+    types::{EdwardsPoint, ExtData, Field, GlobalViewKeyCiphertext},
 };
 use anyhow::{Result, anyhow};
 use stellar_xdr::{self as xdr, ScAddress, ScMap, ScMapEntry, ScSymbol, ScVal};
@@ -97,7 +97,7 @@ pub fn pool_proof_to_scval(
     ])
 }
 
-fn baby_jub_jub_point_to_scval(point: &BabyJubJubPoint) -> Result<ScVal> {
+fn edwards_point_to_scval(point: &EdwardsPoint) -> Result<ScVal> {
     sorted_map(vec![
         map_entry("x", field_to_scval_u256(point.x))?,
         map_entry("y", field_to_scval_u256(point.y))?,
@@ -109,7 +109,7 @@ fn global_view_key_ciphertext_to_scval(ct: &GlobalViewKeyCiphertext) -> Result<S
         map_entry("c1", field_to_scval_u256(ct.c1))?,
         map_entry("c2", field_to_scval_u256(ct.c2))?,
         map_entry("c3", field_to_scval_u256(ct.c3))?,
-        map_entry("r", baby_jub_jub_point_to_scval(&ct.r)?)?,
+        map_entry("r", edwards_point_to_scval(&ct.r)?)?,
     ])
 }
 
@@ -231,7 +231,7 @@ mod tests {
     };
 
     const TEST_ACCOUNT: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
-    use crate::types::{BabyJubJubPoint, Curve, ExtAmount, GlobalViewKeyCiphertext, U256};
+    use crate::types::{Curve, EdwardsPoint, ExtAmount, GlobalViewKeyCiphertext, U256};
     use stellar_xdr::{Limits, ReadXdr, WriteXdr};
 
     fn scval_xdr(sc: &ScVal) -> std::vec::Vec<u8> {
@@ -535,7 +535,7 @@ mod tests {
 
     fn mk_gvk_ciphertext_sdk(x: u32, y: u32, c1: u32, c2: u32, c3: u32) -> GlobalViewKeyCiphertext {
         GlobalViewKeyCiphertext {
-            r: BabyJubJubPoint {
+            r: EdwardsPoint {
                 x: field_from_u32(x),
                 y: field_from_u32(y),
             },

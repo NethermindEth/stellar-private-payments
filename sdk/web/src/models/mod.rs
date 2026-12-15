@@ -1,8 +1,8 @@
-mod baby_jubjub_point;
 mod chain;
 mod config;
 mod convert;
 mod disclosure;
+mod edwards_point;
 mod global_view_key_ciphertext;
 mod options;
 mod pool_estimate;

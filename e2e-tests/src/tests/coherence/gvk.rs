@@ -3,7 +3,7 @@
 use ark_bn254::Fr as Scalar;
 use circuits::test::utils::global_view_key::{Note, admin_public_key, encrypt_note};
 use stellar_private_payments::{
-    types::{BabyJubJubPoint, Field, U256},
+    types::{EdwardsPoint, Field, U256},
     zk::{
         gvk::GvkNote,
         serialization::{field_to_scalar, scalar_to_field},
@@ -36,8 +36,7 @@ fn gvk_encrypt_matches_circuit_reference() {
         blinding: field(0xDEAD_BEEF),
         salt: field(0xCAFE_F00D),
     };
-    let admin =
-        BabyJubJubPoint::from_priv_scalar(&scalar_to_field(&d_priv)).expect("valid admin key");
+    let admin = EdwardsPoint::from_priv_scalar(&scalar_to_field(&d_priv)).expect("valid admin key");
     let sdk_ct = sdk_note
         .encrypt(&admin, &field(42), 0)
         .expect("sdk encrypt");

@@ -8,8 +8,8 @@ use stellar_private_payments::types::{
 use wasm_bindgen::prelude::*;
 
 use super::{
-    baby_jubjub_point::BabyJubJubPoint,
     convert::{gvk_mode_name, policy_flag_names},
+    edwards_point::EdwardsPoint,
 };
 
 #[wasm_bindgen]
@@ -138,11 +138,11 @@ impl PoolConfigEntry {
     }
 
     #[wasm_bindgen(getter, js_name = gvkAuthorityPubKey)]
-    pub fn gvk_authority_pub_key(&self) -> Option<BabyJubJubPoint> {
+    pub fn gvk_authority_pub_key(&self) -> Option<EdwardsPoint> {
         self.inner
             .gvk_authority_pub_key
             .as_ref()
-            .map(BabyJubJubPoint::from)
+            .map(EdwardsPoint::from)
     }
 }
 

@@ -7,7 +7,7 @@ use clap::{ArgAction, Parser, Subcommand};
 use stellar_private_payments::{
     LocalStorage,
     state::{database_key::DatabaseKey, native_wallet},
-    types::{BabyJubJubPoint, GvkAuthoritySetting},
+    types::{EdwardsPoint, GvkAuthoritySetting},
     zk::gvk::validate_deployable_global_view_public_key,
 };
 
@@ -162,7 +162,7 @@ fn validate(args: ValidateArgs) -> Result<()> {
 }
 
 fn validate_json(raw: &str) -> Result<()> {
-    let key: BabyJubJubPoint = serde_json::from_str(raw).context("parse public key JSON")?;
+    let key: EdwardsPoint = serde_json::from_str(raw).context("parse public key JSON")?;
     validate_deployable_global_view_public_key(&key)
 }
 
@@ -403,7 +403,7 @@ mod tests {
     #[test]
     fn validate_rejects_a_torsion_shifted_key() -> Result<()> {
         let key = GvkAuthoritySetting::generate()?.public_key;
-        let shifted = BabyJubJubPoint {
+        let shifted = EdwardsPoint {
             x: scalar_to_field(&-field_to_scalar::<Scalar>(&key.x)?),
             y: scalar_to_field(&-field_to_scalar::<Scalar>(&key.y)?),
         };

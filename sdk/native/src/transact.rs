@@ -6,7 +6,7 @@ use crate::{
     planner::{SpendableNote, Transact},
     state::{SqliteStorage, StoredPrivateKeys},
     types::{
-        AspMembershipProof, AspMembershipSync, AspNonMembershipProof, BabyJubJubPoint, Curve,
+        AspMembershipProof, AspMembershipSync, AspNonMembershipProof, Curve, EdwardsPoint,
         EncryptionKeyPair, EncryptionPublicKey, ExtAmount, ExtData, Field, GlobalViewKeyCiphertext,
         GvkMode, NoteAmount, NoteKeyPair, NotePrivateKey, NotePublicKey, PolicyFlags, PoolInfo,
         SMT_DEPTH, TransactChainContext,
@@ -49,7 +49,7 @@ pub struct TransactRequest {
     pub non_membership_proof: Option<AspNonMembershipProof>,
     pub policy_flags: PolicyFlags,
     pub gvk_mode: GvkMode,
-    pub admin_view_key: Option<BabyJubJubPoint>,
+    pub admin_view_key: Option<EdwardsPoint>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
