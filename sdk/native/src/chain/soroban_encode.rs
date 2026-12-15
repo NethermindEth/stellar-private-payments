@@ -374,7 +374,12 @@ mod tests {
         // Run inside the pool's contract frame, as `internal_transact` does,
         // so `env.current_contract_address()` resolves to `pool_address`.
         let on_chain_hash = env.as_contract(&pool_address, || {
-            hash_ext_data(&env, &on_chain_ext, &token_address)
+            hash_ext_data(
+                &env,
+                contract_types::Curve::Bn254,
+                &on_chain_ext,
+                &token_address,
+            )
         });
 
         let app = ExtData {
@@ -411,7 +416,12 @@ mod tests {
             encrypted_output1: Bytes::new(&env),
         };
         let on_chain_hash = env.as_contract(&pool_address, || {
-            hash_ext_data(&env, &on_chain_ext, &token_address)
+            hash_ext_data(
+                &env,
+                contract_types::Curve::Bn254,
+                &on_chain_ext,
+                &token_address,
+            )
         });
 
         let app = ExtData {

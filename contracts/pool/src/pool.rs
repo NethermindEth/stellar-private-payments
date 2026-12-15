@@ -13,7 +13,7 @@
 //! - Token integration for deposits and withdrawals
 
 #![allow(clippy::too_many_arguments)]
-use contract_types::Groth16Proof;
+use contract_types::{Curve, Groth16Proof};
 use pool_core::{
     ASPMembershipClient, ASPNonMembershipClient, CircomGroth16VerifierClient, N_INPUT_NULLIFIERS,
     amounts,
@@ -30,7 +30,9 @@ use soroban_sdk::{
     Address, Bytes, BytesN, Env, I256, String, U256, Vec, contract, contracterror, contractevent,
     contractimpl, contracttype, token::TokenClient,
 };
-use soroban_utils::{AdminError, EventChain, constants::bn256_modulus, event_chain, publish_event};
+use soroban_utils::{
+    AdminError, EventChain, constants::scalar_modulus, event_chain, publish_event,
+};
 
 // Re-exported rather than merely imported so `pool::ExtData` and
 // `pool::hash_ext_data` keep resolving for existing consumers (`e2e-tests`,
@@ -71,7 +73,7 @@ pub enum Error {
     NotInitialized = 11,
     /// Arithmetic overflow occurred
     Overflow = 12,
-    /// Public input is not canonical in the BN254 scalar field
+    /// Public input is not canonical in the scalar field
     NonCanonicalPublicInput = 13,
     /// Unsupported policy flag bits.
     InvalidPolicyFlags = 14,
@@ -297,7 +299,7 @@ impl PoolContract {
         totals::init(&env);
 
         // Initialize the Merkle tree for commitment storage
-        MerkleTreeWithHistory::init(&env, levels)?;
+        MerkleTreeWithHistory::init(&env, Self::get_curve(&env), levels)?;
 
         Ok(())
     }
@@ -319,9 +321,9 @@ impl PoolContract {
 
     /// Calculate the public amount from external amount
     ///
-    /// Computes `public_amount = ext_amount` in the BN256 field.
+    /// Computes `public_amount = ext_amount` in the scalar field.
     /// For positive results, returns the value directly.
-    /// For negative results, returns `FIELD_SIZE - |public_amount|`.
+    /// For negative results, returns `r - |public_amount|`.
     ///
     /// # Arguments
     ///
@@ -331,10 +333,11 @@ impl PoolContract {
     ///
     /// # Returns
     ///
-    /// Returns the public amount as U256 in the BN256 field, or an error
+    /// Returns the public amount as U256 in the scalar field, or an error
     /// if the amounts exceed limits
     fn calculate_public_amount(env: &Env, ext_amount: I256) -> Result<U256, Error> {
-        amounts::calculate_public_amount(env, ext_amount).ok_or(Error::WrongExtAmount)
+        amounts::calculate_public_amount(env, Self::get_curve(env), ext_amount)
+            .ok_or(Error::WrongExtAmount)
     }
 
     /// Mark a nullifier as spent
@@ -354,13 +357,13 @@ impl PoolContract {
     /// input vector. The transaction path checks `ext_data_hash` against
     /// `hash_ext_data` before proof verification, so this covers the remaining
     /// public-input values.
-    fn validate_bn256_public_inputs(
+    fn validate_public_inputs(
         _env: &Env,
         proof: &Proof,
         policy_flags: u32,
         modulus: &U256,
     ) -> Result<(), Error> {
-        if !amounts::is_canonical_common_bn256_public_inputs(
+        if !amounts::is_canonical_common_public_inputs(
             &proof.root,
             &proof.public_amount,
             &proof.input_nullifiers,
@@ -395,7 +398,12 @@ impl PoolContract {
         let verifier = Self::get_verifier(env)?;
         soroban_utils::extend_contract(env, &verifier);
         let client = CircomGroth16VerifierClient::new(env, &verifier);
-        Self::validate_bn256_public_inputs(env, proof, policy_flags, &bn256_modulus(env))?;
+        Self::validate_public_inputs(
+            env,
+            proof,
+            policy_flags,
+            &scalar_modulus(env, Self::get_curve(env)),
+        )?;
 
         // Public inputs must match the policy circuit:
         // [root, public_amount, ext_data_hash, input_nullifiers,
@@ -438,7 +446,7 @@ impl PoolContract {
     ///
     /// Serializes the external data together with this contract's address and
     /// configured token to XDR, hashes with Keccak256, and reduces the result
-    /// modulo the BN256 field size.
+    /// modulo the scalar-field order.
     ///
     /// # Arguments
     ///
@@ -450,7 +458,7 @@ impl PoolContract {
     ///
     /// Returns the 32-byte hash of the external data
     fn hash_ext_data(env: &Env, ext: &ExtData, token: &Address) -> BytesN<32> {
-        hash_ext_data(env, ext, token)
+        hash_ext_data(env, Self::get_curve(env), ext, token)
     }
 
     /// Executes a shielded transaction.
@@ -628,6 +636,7 @@ impl PoolContract {
         // 9. Insert new commitments into Merkle tree
         let (idx_0, idx_1) = MerkleTreeWithHistory::insert_two_leaves(
             env,
+            Self::get_curve(env),
             proof.output_commitment0.clone(),
             proof.output_commitment1.clone(),
         )?;
@@ -713,6 +722,11 @@ impl PoolContract {
             .instance()
             .get(&DataKey::KdfDomain)
             .ok_or(Error::NotInitialized)
+    }
+
+    /// The curve of this pool's proofs and hashes.
+    fn get_curve(_env: &Env) -> Curve {
+        Curve::Bn254
     }
 
     fn load_policy_flags(env: &Env) -> Result<u32, Error> {

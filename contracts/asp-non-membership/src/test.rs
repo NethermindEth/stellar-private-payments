@@ -5,7 +5,7 @@ use soroban_sdk::{
     Address, Bytes, Env, IntoVal, TryFromVal, U256,
     testutils::{Address as _, Deployer as _, MockAuth, MockAuthInvoke, storage::Persistent as _},
 };
-use soroban_utils::{MAX_EXTENSION_LEDGERS, constants::bn256_modulus};
+use soroban_utils::{MAX_EXTENSION_LEDGERS, constants::scalar_modulus};
 
 /// Create a test environment that disables snapshot writing under Miri.
 /// Miri's isolation mode blocks filesystem operations, which the Soroban SDK
@@ -248,7 +248,7 @@ fn insert_leaf_refuses_a_key_at_the_field_modulus() {
     let contract_id = env.register(ASPNonMembership, (admin,));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     env.mock_all_auths();
-    let r = bn256_modulus(&env);
+    let r = scalar_modulus(&env, Curve::Bn254);
     let below_r = r.sub(&U256::from_u32(&env, 1u32));
     let value = U256::from_u32(&env, 42u32);
 
@@ -279,7 +279,7 @@ fn every_entry_point_refuses_a_key_aliasing_a_listed_key() {
     client.insert_leaf(&key, &value);
     client.insert_leaf(&U256::from_u32(&env, 6u32), &value);
 
-    let alias = key.add(&bn256_modulus(&env));
+    let alias = key.add(&scalar_modulus(&env, Curve::Bn254));
     let zero = U256::from_u32(&env, 0u32);
     let root = client.get_root();
 

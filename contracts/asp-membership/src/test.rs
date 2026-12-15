@@ -11,7 +11,7 @@ use soroban_sdk::{
     vec,
     xdr::ToXdr,
 };
-use soroban_utils::{MAX_EXTENSION_LEDGERS, constants::bn256_modulus};
+use soroban_utils::{MAX_EXTENSION_LEDGERS, constants::scalar_modulus};
 use zk_primitives::{Bn254, ProvingCurve};
 
 fn tree_state(env: &Env, contract_id: &Address) -> TreeState {
@@ -263,7 +263,7 @@ fn insert_leaf_refuses_a_leaf_at_the_field_modulus() {
     let contract_id = env.register(ASPMembership, (admin, 3u32));
     let client = ASPMembershipClient::new(&env, &contract_id);
     env.mock_all_auths();
-    let r = bn256_modulus(&env);
+    let r = scalar_modulus(&env, Curve::Bn254);
 
     assert!(matches!(
         client.try_insert_leaf(&r),

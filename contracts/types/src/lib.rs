@@ -2,6 +2,14 @@
 
 use soroban_sdk::{Bytes, BytesN, Vec, contracterror, contracttype};
 
+/// Pairing-friendly curve a deployment proves over. Mirrors
+/// `zk_primitives::Curve`.
+#[contracttype]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum Curve {
+    Bn254,
+}
+
 /// Errors that can occur during Groth16 proof verification.
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]

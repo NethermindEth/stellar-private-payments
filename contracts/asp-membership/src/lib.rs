@@ -5,6 +5,7 @@
 //! tracking. The contract maintains a Merkle tree where each leaf represents a
 //! member, and the root serves as a commitment to the entire membership set.
 #![no_std]
+use contract_types::Curve;
 use soroban_sdk::{
     Address, Env, U256, Vec, contract, contracterror, contractevent, contractimpl, contracttype,
 };
@@ -145,11 +146,14 @@ impl ASPMembership {
         // sibling, so it is not written.
         let mut filled = Vec::new(&env);
         for lvl in 0..levels {
-            filled.push_back(zero_hash(&env, lvl).ok_or(Error::NotInitialized)?);
+            filled.push_back(
+                zero_hash(&env, Self::get_curve(&env), lvl).ok_or(Error::NotInitialized)?,
+            );
         }
 
         // Every slot starts at the empty root
-        let empty_root = zero_hash(&env, levels).ok_or(Error::NotInitialized)?;
+        let empty_root =
+            zero_hash(&env, Self::get_curve(&env), levels).ok_or(Error::NotInitialized)?;
         let mut roots = Vec::new(&env);
         for _ in 0..ROOT_HISTORY_SIZE {
             roots.push_back(empty_root.clone());
@@ -304,7 +308,12 @@ impl ASPMembership {
     /// # Returns
     /// The Poseidon2 hash result as U256
     pub fn hash_pair(env: &Env, left: U256, right: U256) -> U256 {
-        poseidon2_compress(env, left, right)
+        poseidon2_compress(env, Self::get_curve(env), left, right)
+    }
+
+    /// The curve of this tree's hashes.
+    fn get_curve(_env: &Env) -> Curve {
+        Curve::Bn254
     }
 
     /// Insert a new leaf into the Merkle tree
@@ -342,6 +351,7 @@ impl ASPMembership {
         if current_index >= 1u64.checked_shl(levels).ok_or(Error::MerkleTreeFull)? {
             return Err(Error::MerkleTreeFull);
         }
+        let curve = Self::get_curve(&env);
         let mut current_hash = leaf.clone();
 
         // Update tree by recomputing hashes along the path to root
@@ -353,12 +363,12 @@ impl ASPMembership {
                     .filled_subtrees
                     .get(lvl)
                     .ok_or(Error::NotInitialized)?;
-                current_hash = poseidon2_compress(&env, left, current_hash);
+                current_hash = poseidon2_compress(&env, curve, left, current_hash);
             } else {
                 // Leaf is left child, store it and pair with zero hash
                 state.filled_subtrees.set(lvl, current_hash.clone());
-                let zero_val = zero_hash(&env, lvl).ok_or(Error::NotInitialized)?;
-                current_hash = poseidon2_compress(&env, current_hash, zero_val);
+                let zero_val = zero_hash(&env, curve, lvl).ok_or(Error::NotInitialized)?;
+                current_hash = poseidon2_compress(&env, curve, current_hash, zero_val);
             }
             current_index >>= 1;
         }

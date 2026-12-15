@@ -727,7 +727,12 @@ pub fn prove_transaction(
         encrypted_output1: Bytes::new(env),
     };
     let ext_data_hash = env.as_contract(&contracts.pool, || {
-        hash_ext_data(env, &ext_data, &contracts.token)
+        hash_ext_data(
+            env,
+            contract_types::Curve::Bn254,
+            &ext_data,
+            &contracts.token,
+        )
     });
 
     let case = TxCase::new(
@@ -873,7 +878,10 @@ pub fn sync_contract_state(
         let leaf_2 = scalar_to_u256(env, pair[1]);
         env.as_contract(&contracts.pool, || {
             let _ = pool::merkle_with_history::MerkleTreeWithHistory::insert_two_leaves(
-                env, leaf_1, leaf_2,
+                env,
+                contract_types::Curve::Bn254,
+                leaf_1,
+                leaf_2,
             );
         });
     }
@@ -955,7 +963,8 @@ pub fn fast_forward_pool_tree(env: &Env, pool: &Address, leaves: &[Scalar], next
             let left = if index & 1 == 1 {
                 tree_node(env, &leaves, level, index ^ 1)
             } else {
-                soroban_utils::zero_hash(env, level).expect("a zero hash for every level")
+                soroban_utils::zero_hash(env, contract_types::Curve::Bn254, level)
+                    .expect("a zero hash for every level")
             };
             let slot = level.checked_sub(1).expect("levels start at 1");
             state.filled_subtrees.set(slot, left);
@@ -978,7 +987,8 @@ pub fn fast_forward_pool_tree(env: &Env, pool: &Address, leaves: &[Scalar], next
 fn tree_node(env: &Env, leaves: &[U256], level: u32, index: u64) -> U256 {
     let first = usize::try_from(index << level).unwrap_or(usize::MAX);
     if first >= leaves.len() {
-        return soroban_utils::zero_hash(env, level).expect("a zero hash for every level");
+        return soroban_utils::zero_hash(env, contract_types::Curve::Bn254, level)
+            .expect("a zero hash for every level");
     }
     if level == 0 {
         return leaves[first].clone();
@@ -987,6 +997,7 @@ fn tree_node(env: &Env, leaves: &[U256], level: u32, index: u64) -> U256 {
     let left = index << 1;
     soroban_utils::poseidon2_compress(
         env,
+        contract_types::Curve::Bn254,
         tree_node(env, leaves, below, left),
         tree_node(env, leaves, below, left | 1),
     )

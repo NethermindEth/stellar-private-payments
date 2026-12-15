@@ -8,7 +8,7 @@ use soroban_sdk::{
     Address, Bytes, BytesN, Env, String, U256, Vec, symbol_short,
     testutils::{Deployer as _, Events as _, storage::Persistent as _},
 };
-use soroban_utils::{MAX_EXTENSION_LEDGERS, constants::BN256_MOD_BYTES};
+use soroban_utils::{MAX_EXTENSION_LEDGERS, constants::scalar_modulus};
 use std::{format, string::String as StdString};
 
 fn test_env() -> Env {
@@ -368,9 +368,13 @@ fn contract_owner_is_refused() {
 fn note_key_must_be_below_the_field_modulus() {
     let setup = Setup::new();
     let env = &setup.env;
+    let mut modulus = [0u8; 32];
+    scalar_modulus(env, Curve::Bn254)
+        .to_be_bytes()
+        .copy_into_slice(&mut modulus);
 
     let at_modulus = Registrant {
-        note_key: le(BN256_MOD_BYTES),
+        note_key: le(modulus),
         ..Registrant::new(0x11)
     };
     let account = at_modulus.account(env);
@@ -380,7 +384,7 @@ fn note_key_must_be_below_the_field_modulus() {
         Err(Ok(Error::NonCanonicalNoteKey))
     );
 
-    let mut below = BN256_MOD_BYTES;
+    let mut below = modulus;
     below[31] = 0;
     let below_modulus = Registrant {
         note_key: le(below),

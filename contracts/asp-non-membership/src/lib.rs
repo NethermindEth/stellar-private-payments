@@ -28,12 +28,13 @@
 //! [A key the blocklist can't clear](https://github.com/NethermindEth/stellar-private-payments/blob/main/docs/src/operator/features-and-limits.md#a-key-the-blocklist-cant-clear).
 
 #![no_std]
+use contract_types::Curve;
 use soroban_sdk::{
     Address, Env, U256, Vec, contract, contracterror, contractevent, contractimpl, contracttype,
     vec,
 };
 use soroban_utils::{
-    AdminError, constants::bn256_modulus, extend_instance, poseidon2_compress, poseidon2_hash2,
+    AdminError, constants::scalar_modulus, extend_instance, poseidon2_compress, poseidon2_hash2,
 };
 
 /// Storage keys for contract data
@@ -226,7 +227,7 @@ impl ASPNonMembership {
     /// Returns the leaf hash as a U256 value
     fn hash_leaf(env: &Env, key: U256, value: U256) -> U256 {
         let one = U256::from_u32(env, 1u32);
-        poseidon2_hash2(env, key, value, Some(one))
+        poseidon2_hash2(env, Self::get_curve(env), key, value, Some(one))
     }
 
     /// Hash an internal node using Poseidon2 compression
@@ -245,11 +246,16 @@ impl ASPNonMembership {
     ///
     /// Returns the internal node hash as a U256 value
     fn hash_internal(env: &Env, left: U256, right: U256) -> U256 {
-        poseidon2_compress(env, left, right)
+        poseidon2_compress(env, Self::get_curve(env), left, right)
+    }
+
+    /// The curve of this tree's hashes.
+    fn get_curve(_env: &Env) -> Curve {
+        Curve::Bn254
     }
 
     fn check_key(env: &Env, key: &U256) -> Result<(), Error> {
-        if *key >= bn256_modulus(env) {
+        if *key >= scalar_modulus(env, Self::get_curve(env)) {
             return Err(Error::KeyOutOfRange);
         }
         Ok(())
@@ -269,7 +275,7 @@ impl ASPNonMembership {
     /// # Returns
     ///
     /// Returns a vector of 256 boolean values representing the key's bits
-    /// Rejects keys outside the BN254 scalar field. Such a key aliases a field
+    /// Rejects keys outside the scalar field. Such a key aliases a field
     /// element but takes a different path through the tree.
     fn split_bits(env: &Env, key: &U256) -> Vec<bool> {
         let mut bits = Vec::new(env);
@@ -420,7 +426,7 @@ impl ASPNonMembership {
     ///
     /// * `Error::KeyNotFound` - Database operations failed or invalid node
     ///   structure
-    /// * `Error::KeyOutOfRange` - Key is not below the BN254 scalar modulus
+    /// * `Error::KeyOutOfRange` - Key is not below the scalar modulus
     pub fn find_key(env: Env, key: U256) -> Result<FindResult, Error> {
         Self::check_key(&env, &key)?;
         let store = env.storage().persistent();
@@ -455,7 +461,7 @@ impl ASPNonMembership {
     ///
     /// * `Error::KeyAlreadyExists` - Key already exists in the tree
     /// * `Error::KeyNotFound` - Database operations failed
-    /// * `Error::KeyOutOfRange` - Key is not below the BN254 scalar modulus
+    /// * `Error::KeyOutOfRange` - Key is not below the scalar modulus
     pub fn insert_leaf(env: Env, key: U256, value: U256) -> Result<(), Error> {
         soroban_utils::get_admin(&env, &DataKey::Admin)?.require_auth();
         Self::insert(&env, key, value)
@@ -473,7 +479,7 @@ impl ASPNonMembership {
     ///
     /// Returns [`Error::KeyAlreadyExists`] if a key is in the tree or repeated,
     /// [`Error::KeyNotFound`] if a stored node is missing or malformed,
-    /// [`Error::KeyOutOfRange`] if a key is not below the BN254 scalar
+    /// [`Error::KeyOutOfRange`] if a key is not below the scalar
     /// modulus, and [`Error::NotInitialized`] if no admin is stored.
     ///
     /// # Panics
@@ -644,7 +650,7 @@ impl ASPNonMembership {
     ///
     /// * `Error::KeyNotFound` - Key does not exist in the tree or database
     ///   operations failed
-    /// * `Error::KeyOutOfRange` - Key is not below the BN254 scalar modulus
+    /// * `Error::KeyOutOfRange` - Key is not below the scalar modulus
     pub fn delete_leaf(env: Env, key: U256) -> Result<(), Error> {
         let store = env.storage().persistent();
         soroban_utils::get_admin(&env, &DataKey::Admin)?.require_auth();
@@ -779,7 +785,7 @@ impl ASPNonMembership {
     ///
     /// * `Error::InvalidProof` - The proof does not match the stored tree
     /// * `Error::KeyNotFound` - A stored node is missing or malformed
-    /// * `Error::KeyOutOfRange` - Key is not below the BN254 scalar modulus
+    /// * `Error::KeyOutOfRange` - Key is not below the scalar modulus
     #[allow(clippy::cast_possible_truncation)]
     pub fn verify_non_membership(
         env: Env,

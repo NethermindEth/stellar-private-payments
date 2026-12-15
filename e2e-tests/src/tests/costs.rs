@@ -284,12 +284,13 @@ impl PoolFixture {
             output_commitment1: U256::from_u32(&self.env, seed.saturating_add(11)),
             public_amount: pool_core::amounts::calculate_public_amount(
                 &self.env,
+                contract_types::Curve::Bn254,
                 I256::from_i32(&self.env, ext_amount),
             )
             .expect("amount within range"),
-            ext_data_hash: self
-                .env
-                .as_contract(&self.pool, || hash_ext_data(&self.env, &ext, &self.token)),
+            ext_data_hash: self.env.as_contract(&self.pool, || {
+                hash_ext_data(&self.env, contract_types::Curve::Bn254, &ext, &self.token)
+            }),
             asp_membership_root: membership_root,
             asp_non_membership_root: non_membership_root,
         };
@@ -356,7 +357,9 @@ fn gvk_transact_row() -> Row {
         output_commitment0: U256::from_u32(env, 11),
         output_commitment1: U256::from_u32(env, 12),
         public_amount: U256::from_u32(env, 0),
-        ext_data_hash: env.as_contract(&pool, || hash_ext_data(env, &ext, &base.token)),
+        ext_data_hash: env.as_contract(&pool, || {
+            hash_ext_data(env, contract_types::Curve::Bn254, &ext, &base.token)
+        }),
         asp_membership_root: membership_root,
         asp_non_membership_root: non_membership_root,
         output_gvk_ciphertexts: soroban_sdk::vec![env, ciphertext(20), ciphertext(30)],
@@ -750,8 +753,12 @@ fn a_withdrawal_encodes_the_public_amount_the_contract_computes() -> Result<()> 
 
     assert_eq!(
         proof.public_amount,
-        pool_core::amounts::calculate_public_amount(&env, I256::from_i32(&env, WITHDRAWAL))
-            .expect("amount within range"),
+        pool_core::amounts::calculate_public_amount(
+            &env,
+            contract_types::Curve::Bn254,
+            I256::from_i32(&env, WITHDRAWAL)
+        )
+        .expect("amount within range"),
         "the proof and the contract must agree on a withdrawal's public amount"
     );
     Ok(())

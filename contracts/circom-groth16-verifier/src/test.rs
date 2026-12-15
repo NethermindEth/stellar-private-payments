@@ -5,9 +5,10 @@ use ark_groth16::{Groth16, Proof};
 use ark_relations::gr1cs::{ConstraintSynthesizer, ConstraintSystemRef, SynthesisError, Variable};
 use ark_std::rand::{SeedableRng, rngs::StdRng};
 use circuits::circom_compat::CircomReduction;
+use contract_types::Curve;
 use soroban_sdk::{Bytes, Env, U256, Vec};
 use soroban_utils::{
-    constants::bn256_modulus, g1_bytes_from_ark, g2_bytes_from_ark, vk_bytes_from_ark,
+    constants::scalar_modulus, g1_bytes_from_ark, g2_bytes_from_ark, vk_bytes_from_ark,
 };
 
 /// Simple circuit that exposes eleven public inputs (as many as a tx circuit).
@@ -167,14 +168,14 @@ fn rejects_an_all_zero_proof() {
 
 /// Public inputs are reduced modulo r, so the verifier reads `x + r` as `x`.
 /// Callers must refuse non-canonical inputs, as the pool's
-/// `validate_bn256_public_inputs` does.
+/// `validate_public_inputs` does.
 #[test]
 fn reduces_public_inputs_modulo_the_field_order() {
     let env = test_env();
     let (vk_bytes, proof, mut public_inputs, _) = build_test(&env);
     let vk = verification_key_from_bytes(&env, &vk_bytes);
     let first = public_inputs.get(0).expect("eleven inputs");
-    public_inputs.set(0, first.add(&bn256_modulus(&env)));
+    public_inputs.set(0, first.add(&scalar_modulus(&env, Curve::Bn254)));
 
     let result = CircomGroth16Verifier::verify_with_vk(&env, &vk, proof, public_inputs);
 

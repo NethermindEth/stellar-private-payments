@@ -101,7 +101,13 @@ fn fast_forwarding_matches_inserting_empty_leaves() {
     let leaf = |value: u64| scalar_to_u256(&env, Scalar::from(value));
     let insert = |pool: &Address, left: U256, right: U256| {
         env.as_contract(pool, || {
-            MerkleTreeWithHistory::insert_two_leaves(&env, left, right).expect("the tree has room")
+            MerkleTreeWithHistory::insert_two_leaves(
+                &env,
+                contract_types::Curve::Bn254,
+                left,
+                right,
+            )
+            .expect("the tree has room")
         });
     };
     let root = |pool: &Address| PoolContractClient::new(&env, pool).get_root();
@@ -117,7 +123,8 @@ fn fast_forwarding_matches_inserting_empty_leaves() {
         }
     }
     // From 6 to 150 the insertion path changes sides at several levels.
-    let empty = soroban_utils::zero_hash(&env, 0).expect("the empty leaf");
+    let empty =
+        soroban_utils::zero_hash(&env, contract_types::Curve::Bn254, 0).expect("the empty leaf");
     for _ in (6..150).step_by(2) {
         insert(&real, empty.clone(), empty.clone());
     }

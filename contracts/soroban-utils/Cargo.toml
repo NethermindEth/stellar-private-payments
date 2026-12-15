@@ -17,6 +17,7 @@ testutils = ["soroban-sdk/testutils"]
 [dependencies]
 # workspace
 contract-types = { workspace = true }
+zk-primitives = { workspace = true }
 
 # external
 ark-bn254 = { workspace = true }

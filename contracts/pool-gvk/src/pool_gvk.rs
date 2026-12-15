@@ -14,7 +14,7 @@
 //! `#[contract]`/`#[contractimpl]`, so it carries no exports to collide.
 #![allow(clippy::too_many_arguments)]
 use crate::gvk::{self, BabyJubJubPoint, GvkCiphertext};
-use contract_types::Groth16Proof;
+use contract_types::{Curve, Groth16Proof};
 use pool_core::{
     ASPMembershipClient, ASPNonMembershipClient, CircomGroth16VerifierClient, N_INPUT_NULLIFIERS,
     amounts,
@@ -31,7 +31,9 @@ use soroban_sdk::{
     Address, Bytes, BytesN, Env, I256, String, U256, Vec, contract, contracterror, contractevent,
     contractimpl, contracttype, token::TokenClient,
 };
-use soroban_utils::{AdminError, EventChain, constants::bn256_modulus, event_chain, publish_event};
+use soroban_utils::{
+    AdminError, EventChain, constants::scalar_modulus, event_chain, publish_event,
+};
 
 // Re-exported rather than merely imported so `pool_gvk::ExtData` and
 // `pool_gvk::hash_ext_data` stay part of this crate's surface, mirroring
@@ -73,7 +75,7 @@ pub enum Error {
     NotInitialized = 11,
     /// Arithmetic overflow occurred
     Overflow = 12,
-    /// Public input is not canonical in the BN254 scalar field
+    /// Public input is not canonical in the scalar field
     NonCanonicalPublicInput = 13,
     /// Unsupported policy flag bits.
     InvalidPolicyFlags = 14,
@@ -329,7 +331,7 @@ impl PoolGvkContract {
         instance.set(&DataKey::DepositsPaused, &false);
         totals::init(&env);
 
-        MerkleTreeWithHistory::init(&env, levels)?;
+        MerkleTreeWithHistory::init(&env, Self::get_curve(&env), levels)?;
 
         Ok(())
     }
@@ -342,7 +344,7 @@ impl PoolGvkContract {
     /// Requires canonical coordinates, a point on the curve, and `8·D` not the
     /// identity: the same conditions the circuit enforces on every proof.
     fn validate_admin_view_key(env: &Env, key: &BabyJubJubPoint) -> Result<(), Error> {
-        let modulus = bn256_modulus(env);
+        let modulus = scalar_modulus(env, Self::get_curve(env));
         if key.x >= modulus || key.y >= modulus {
             return Err(Error::InvalidAdminViewKey);
         }
@@ -383,6 +385,11 @@ impl PoolGvkContract {
     /// Get the pool's ASP policy flags.
     pub fn get_policy_flags(env: &Env) -> Result<u32, Error> {
         Self::load_policy_flags(env)
+    }
+
+    /// The curve of this pool's proofs and hashes.
+    fn get_curve(_env: &Env) -> Curve {
+        Curve::Bn254
     }
 
     fn load_policy_flags(env: &Env) -> Result<u32, Error> {
@@ -776,10 +783,11 @@ impl PoolGvkContract {
     }
 
     /// Calculate the public amount from external amount:
-    /// `public_amount = ext_amount` in the BN256 field, wrapping negative
-    /// values to `FIELD_SIZE - |ext_amount|`.
+    /// `public_amount = ext_amount` in the scalar field, wrapping negative
+    /// values to `r - |ext_amount|`.
     fn calculate_public_amount(env: &Env, ext_amount: I256) -> Result<U256, Error> {
-        amounts::calculate_public_amount(env, ext_amount).ok_or(Error::WrongExtAmount)
+        amounts::calculate_public_amount(env, Self::get_curve(env), ext_amount)
+            .ok_or(Error::WrongExtAmount)
     }
 
     /// Mark a nullifier as spent. Presence of the key is the spent flag.
@@ -789,9 +797,9 @@ impl PoolGvkContract {
         Ok(())
     }
 
-    /// Reject values outside the canonical BN254 scalar-field range.
-    fn validate_bn256_public_input(value: &U256, modulus: &U256) -> Result<(), Error> {
-        if amounts::is_canonical_bn256_public_input(value, modulus) {
+    /// Reject values outside the canonical scalar-field range.
+    fn validate_public_input(value: &U256, modulus: &U256) -> Result<(), Error> {
+        if amounts::is_canonical_public_input(value, modulus) {
             Ok(())
         } else {
             Err(Error::NonCanonicalPublicInput)
@@ -800,11 +808,11 @@ impl PoolGvkContract {
 
     /// Validate a ciphertext's `r.x`, `r.y`, `c1`, `c2`, `c3` fields.
     fn validate_gvk_ciphertext(ct: &GvkCiphertext, modulus: &U256) -> Result<(), Error> {
-        Self::validate_bn256_public_input(&ct.r.x, modulus)?;
-        Self::validate_bn256_public_input(&ct.r.y, modulus)?;
-        Self::validate_bn256_public_input(&ct.c1, modulus)?;
-        Self::validate_bn256_public_input(&ct.c2, modulus)?;
-        Self::validate_bn256_public_input(&ct.c3, modulus)?;
+        Self::validate_public_input(&ct.r.x, modulus)?;
+        Self::validate_public_input(&ct.r.y, modulus)?;
+        Self::validate_public_input(&ct.c1, modulus)?;
+        Self::validate_public_input(&ct.c2, modulus)?;
+        Self::validate_public_input(&ct.c3, modulus)?;
         Ok(())
     }
 
@@ -813,13 +821,13 @@ impl PoolGvkContract {
     /// The transaction path checks `ext_data_hash` against `hash_ext_data`
     /// before proof verification, so this covers the remaining public-input
     /// values.
-    fn validate_bn256_public_inputs(
+    fn validate_public_inputs(
         _env: &Env,
         proof: &Proof,
         policy_flags: u32,
         modulus: &U256,
     ) -> Result<(), Error> {
-        if !amounts::is_canonical_common_bn256_public_inputs(
+        if !amounts::is_canonical_common_public_inputs(
             &proof.root,
             &proof.public_amount,
             &proof.input_nullifiers,
@@ -882,7 +890,12 @@ impl PoolGvkContract {
         soroban_utils::extend_contract(env, &verifier);
         let client = CircomGroth16VerifierClient::new(env, &verifier);
         Self::validate_gvk_ciphertext_counts(proof, gvk_mode)?;
-        Self::validate_bn256_public_inputs(env, proof, policy_flags, &bn256_modulus(env))?;
+        Self::validate_public_inputs(
+            env,
+            proof,
+            policy_flags,
+            &scalar_modulus(env, Self::get_curve(env)),
+        )?;
 
         let ext_data_hash = U256::from_be_bytes(env, proof.ext_data_hash.as_ref());
         let mut public_inputs: Vec<U256> = Vec::new(env);
@@ -1048,7 +1061,7 @@ impl PoolGvkContract {
         // `ExtData` on the same pool share a nonce. The per-note salt keeps the
         // ephemeral scalar distinct.
         let token = Self::get_token(env)?;
-        let ext_hash = hash_ext_data(env, &ext_data, &token);
+        let ext_hash = hash_ext_data(env, Self::get_curve(env), &ext_data, &token);
         if ext_hash != proof.ext_data_hash {
             return Err(Error::WrongExtHash);
         }
@@ -1117,6 +1130,7 @@ impl PoolGvkContract {
         // 9. Insert new commitments into Merkle tree
         let (idx_0, idx_1) = MerkleTreeWithHistory::insert_two_leaves(
             env,
+            Self::get_curve(env),
             proof.output_commitment0.clone(),
             proof.output_commitment1.clone(),
         )?;

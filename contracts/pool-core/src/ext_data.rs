@@ -4,8 +4,9 @@
 //! together with the calling pool and that pool's token, and checked against
 //! the proof's `ext_data_hash` rather than verified by the SNARK directly.
 
+use contract_types::Curve;
 use soroban_sdk::{Address, Bytes, BytesN, Env, I256, U256, contracttype, xdr::ToXdr};
-use soroban_utils::constants::bn256_modulus;
+use soroban_utils::constants::scalar_modulus;
 
 /// External data for a transaction
 ///
@@ -44,20 +45,21 @@ struct ExtDataDomain {
 ///
 /// Serializes the external data together with the calling contract's address
 /// and the given token to XDR, hashes it with Keccak256, and reduces the
-/// result modulo the BN256 field size. Pools sharing a verifier but differing
-/// in address or token hash identical `ext` differently, so a proof built for
-/// one is not valid for another.
+/// result modulo `curve`'s scalar-field order. Pools sharing a verifier but
+/// differing in address or token hash identical `ext` differently, so a proof
+/// built for one is not valid for another.
 ///
 /// # Arguments
 ///
 /// * `env` - The Soroban environment
+/// * `curve` - The curve of the pool's proofs
 /// * `ext` - The external data to hash
 /// * `token` - The calling pool's own configured token address
 ///
 /// # Returns
 ///
 /// Returns the 32-byte hash of the external data
-pub fn hash_ext_data(env: &Env, ext: &ExtData, token: &Address) -> BytesN<32> {
+pub fn hash_ext_data(env: &Env, curve: Curve, ext: &ExtData, token: &Address) -> BytesN<32> {
     let domain = ExtDataDomain {
         pool: env.current_contract_address(),
         token: token.clone(),
@@ -69,7 +71,7 @@ pub fn hash_ext_data(env: &Env, ext: &ExtData, token: &Address) -> BytesN<32> {
     let payload = domain.to_xdr(env);
     let digest: BytesN<32> = env.crypto().keccak256(&payload).into();
     let digest_u256 = U256::from_be_bytes(env, &Bytes::from(digest));
-    let reduced = digest_u256.rem_euclid(&bn256_modulus(env));
+    let reduced = digest_u256.rem_euclid(&scalar_modulus(env, curve));
     let mut buf = [0u8; 32];
     reduced.to_be_bytes().copy_into_slice(&mut buf);
     BytesN::from_array(env, &buf)
@@ -110,8 +112,8 @@ mod test {
         let token = Address::generate(&env);
         let ext = sample_ext(&env);
 
-        let first = env.as_contract(&pool, || hash_ext_data(&env, &ext, &token));
-        let second = env.as_contract(&pool, || hash_ext_data(&env, &ext, &token));
+        let first = env.as_contract(&pool, || hash_ext_data(&env, Curve::Bn254, &ext, &token));
+        let second = env.as_contract(&pool, || hash_ext_data(&env, Curve::Bn254, &ext, &token));
 
         assert_eq!(
             first, second,
@@ -127,8 +129,8 @@ mod test {
         let token = Address::generate(&env);
         let ext = sample_ext(&env);
 
-        let hash_a = env.as_contract(&pool_a, || hash_ext_data(&env, &ext, &token));
-        let hash_b = env.as_contract(&pool_b, || hash_ext_data(&env, &ext, &token));
+        let hash_a = env.as_contract(&pool_a, || hash_ext_data(&env, Curve::Bn254, &ext, &token));
+        let hash_b = env.as_contract(&pool_b, || hash_ext_data(&env, Curve::Bn254, &ext, &token));
 
         assert_ne!(
             hash_a, hash_b,
@@ -144,8 +146,8 @@ mod test {
         let token_b = Address::generate(&env);
         let ext = sample_ext(&env);
 
-        let hash_a = env.as_contract(&pool, || hash_ext_data(&env, &ext, &token_a));
-        let hash_b = env.as_contract(&pool, || hash_ext_data(&env, &ext, &token_b));
+        let hash_a = env.as_contract(&pool, || hash_ext_data(&env, Curve::Bn254, &ext, &token_a));
+        let hash_b = env.as_contract(&pool, || hash_ext_data(&env, Curve::Bn254, &ext, &token_b));
 
         assert_ne!(
             hash_a, hash_b,

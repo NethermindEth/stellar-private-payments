@@ -7,6 +7,7 @@ use crate::{
 use asp_membership::{ASPMembership, ASPMembershipClient};
 use asp_non_membership::{ASPNonMembership, ASPNonMembershipClient};
 use circom_groth16_verifier::{CircomGroth16Verifier, Groth16Proof};
+use contract_types::Curve;
 use pool_core::{
     events::{
         AspMembershipUpdated, AspNonMembershipUpdated, DepositPauseChanged, DepositPauseRepeated,
@@ -25,7 +26,7 @@ use soroban_sdk::{
 use soroban_utils::{
     AdminTransferAccepted, AdminTransferCancelled, AdminTransferProposed, LIFETIME_LEDGERS,
     MAX_EXTENSION_LEDGERS,
-    constants::bn256_modulus,
+    constants::scalar_modulus,
     utils::{AcceptingVerifier, MockToken},
 };
 
@@ -50,7 +51,7 @@ fn mk_ext_data(env: &Env, recipient: Address, ext_amount: i32) -> ExtData {
 /// the real `hash_ext_data` inside `pool`'s contract frame rather than
 /// reimplementing the encoding.
 fn compute_ext_hash(env: &Env, pool: &Address, token: &Address, ext: &ExtData) -> BytesN<32> {
-    env.as_contract(pool, || hash_ext_data(env, ext, token))
+    env.as_contract(pool, || hash_ext_data(env, Curve::Bn254, ext, token))
 }
 
 fn register_mock_token(env: &Env) -> Address {
@@ -328,7 +329,7 @@ fn assert_policy_transact_skips_ignored_asp_root_validation(flags: u32, nullifie
     let sender = Address::generate(&env);
 
     let (member_root, non_member_root) = asp_roots(&setup);
-    let non_canonical = bn256_modulus(&env);
+    let non_canonical = scalar_modulus(&env, Curve::Bn254);
     let (asp_membership_root, asp_non_membership_root) = match flags {
         0u32 => (non_canonical.clone(), non_canonical),
         policy::ALLOWLIST_BIT => (member_root, non_canonical),
@@ -375,6 +376,7 @@ fn insert_pair(env: &Env, pool_id: &Address, left: u32, right: u32) {
     env.as_contract(pool_id, || {
         MerkleTreeWithHistory::insert_two_leaves(
             env,
+            Curve::Bn254,
             U256::from_u32(env, left),
             U256::from_u32(env, right),
         )
@@ -457,7 +459,7 @@ fn merkle_init_only_once() {
     );
 
     env.as_contract(&pool_id, || {
-        let result = MerkleTreeWithHistory::init(&env, levels);
+        let result = MerkleTreeWithHistory::init(&env, Curve::Bn254, levels);
         assert!(matches!(result, Err(MerkleError::AlreadyInitialized)));
     });
 }
@@ -1139,8 +1141,9 @@ fn merkle_insert_updates_root_and_index() {
         let leaf1 = U256::from_u32(&env, 0x01);
         let leaf2 = U256::from_u32(&env, 0x02);
 
-        let (idx_0, idx_1) = MerkleTreeWithHistory::insert_two_leaves(&env, leaf1, leaf2)
-            .unwrap_or_else(|err| panic!("expected leaf insertion to succeed: {err:?}"));
+        let (idx_0, idx_1) =
+            MerkleTreeWithHistory::insert_two_leaves(&env, Curve::Bn254, leaf1, leaf2)
+                .unwrap_or_else(|err| panic!("expected leaf insertion to succeed: {err:?}"));
         assert_eq!(idx_0, 0);
         assert_eq!(idx_1, 1);
 
@@ -1190,6 +1193,7 @@ fn pool_is_known_root_returns_true_for_recent_historical_root() {
     env.as_contract(&pool_id, || {
         MerkleTreeWithHistory::insert_two_leaves(
             &env,
+            Curve::Bn254,
             U256::from_u32(&env, 1),
             U256::from_u32(&env, 2),
         )
@@ -1199,6 +1203,7 @@ fn pool_is_known_root_returns_true_for_recent_historical_root() {
     env.as_contract(&pool_id, || {
         MerkleTreeWithHistory::insert_two_leaves(
             &env,
+            Curve::Bn254,
             U256::from_u32(&env, 3),
             U256::from_u32(&env, 4),
         )
@@ -1245,6 +1250,7 @@ fn pool_is_known_root_returns_false_for_evicted_root() {
     env.as_contract(&pool_id, || {
         MerkleTreeWithHistory::insert_two_leaves(
             &env,
+            Curve::Bn254,
             U256::from_u32(&env, 1),
             U256::from_u32(&env, 2),
         )
@@ -1263,6 +1269,7 @@ fn pool_is_known_root_returns_false_for_evicted_root() {
         env.as_contract(&pool_id, || {
             MerkleTreeWithHistory::insert_two_leaves(
                 &env,
+                Curve::Bn254,
                 U256::from_u32(&env, left),
                 U256::from_u32(&env, right),
             )
@@ -1296,11 +1303,16 @@ fn merkle_insert_fails_when_full() {
         let leaf2 = U256::from_u32(&env, 0x0B);
 
         // First insert should succeed
-        let result1 = MerkleTreeWithHistory::insert_two_leaves(&env, leaf1.clone(), leaf2.clone());
+        let result1 = MerkleTreeWithHistory::insert_two_leaves(
+            &env,
+            Curve::Bn254,
+            leaf1.clone(),
+            leaf2.clone(),
+        );
         assert!(result1.is_ok());
 
         // Second insert should fail with MerkleTreeFull error
-        let result2 = MerkleTreeWithHistory::insert_two_leaves(&env, leaf1, leaf2);
+        let result2 = MerkleTreeWithHistory::insert_two_leaves(&env, Curve::Bn254, leaf1, leaf2);
         assert!(matches!(result2, Err(MerkleError::MerkleTreeFull)));
     });
 }
@@ -1324,7 +1336,7 @@ fn merkle_init_rejects_zero_levels() {
     let levels = 0u32;
 
     env.as_contract(&pool_id, || {
-        let result = MerkleTreeWithHistory::init(&env, levels);
+        let result = MerkleTreeWithHistory::init(&env, Curve::Bn254, levels);
         assert!(matches!(result, Err(MerkleError::WrongLevels)));
     });
 }
@@ -1339,7 +1351,7 @@ fn merkle_init_bounds_the_depth_at_32() {
 
     env.as_contract(&pool_id, || {
         assert!(matches!(
-            MerkleTreeWithHistory::init(&env, 33),
+            MerkleTreeWithHistory::init(&env, Curve::Bn254, 33),
             Err(MerkleError::WrongLevels)
         ));
     });
@@ -1477,7 +1489,7 @@ fn transact_bounds_withdrawals_to_i128() {
     let (member_root, non_member_root) = asp_roots(&setup);
     env.mock_all_auths();
 
-    let r = bn256_modulus(&env);
+    let r = scalar_modulus(&env, Curve::Bn254);
     let cases = [
         (
             I256::from_i128(&env, i128::MIN),
@@ -1543,7 +1555,7 @@ fn transact_rejects_non_canonical_nullifier() {
         root,
         input_nullifiers: {
             let mut v: Vec<U256> = Vec::new(&env);
-            let non_canonical_nullifier = bn256_modulus(&env);
+            let non_canonical_nullifier = scalar_modulus(&env, Curve::Bn254);
             v.push_back(non_canonical_nullifier);
             v.push_back(U256::from_u32(&env, 0x07));
             v
@@ -1613,7 +1625,7 @@ fn transact_accepts_a_previous_asp_membership_root() {
     let (mut proof, ext) =
         mk_transact_proof(&env, &pool, &setup.token, stale_root, non_member_root, 0xB8);
     // Checked after the ASP roots, so reaching it means the stale root passed.
-    proof.output_commitment0 = bn256_modulus(&env);
+    proof.output_commitment0 = scalar_modulus(&env, Curve::Bn254);
 
     assert!(matches!(
         pool.try_transact(&proof, &ext, &Address::generate(&env)),
@@ -1651,7 +1663,7 @@ fn transact_rejects_an_evicted_asp_membership_root() {
         non_member_root,
         0xB9,
     );
-    proof.output_commitment0 = bn256_modulus(&env);
+    proof.output_commitment0 = scalar_modulus(&env, Curve::Bn254);
 
     assert!(matches!(
         pool.try_transact(&proof, &ext, &Address::generate(&env)),
@@ -1683,7 +1695,7 @@ fn transact_rejects_a_blocklist_root_one_insert_old() {
 
     let (mut proof, ext) =
         mk_transact_proof(&env, &pool, &setup.token, member_root, stale_root, 0xBA);
-    proof.output_commitment0 = bn256_modulus(&env);
+    proof.output_commitment0 = scalar_modulus(&env, Curve::Bn254);
 
     let err = pool
         .try_transact(&proof, &ext, &Address::generate(&env))
@@ -1783,7 +1795,7 @@ fn mk_proof_stopping_after_the_asp_checks(
         non_member_root,
         nullifier,
     );
-    proof.output_commitment0 = bn256_modulus(env);
+    proof.output_commitment0 = scalar_modulus(env, Curve::Bn254);
     (proof, ext)
 }
 
@@ -1953,7 +1965,7 @@ fn a_swap_and_restore_forges_a_root_the_pool_accepts() {
     assert_eq!(pool.get_asp_non_membership_root(), forged);
     let (member_root, _) = asp_roots(&setup);
     let (mut proof, ext) = mk_transact_proof(&env, &pool, &setup.token, member_root, forged, 0xBE);
-    proof.output_commitment0 = bn256_modulus(&env);
+    proof.output_commitment0 = scalar_modulus(&env, Curve::Bn254);
     assert_eq!(
         pool.try_transact(&proof, &ext, &Address::generate(&env)),
         Err(Ok(Error::NonCanonicalPublicInput))
@@ -2470,7 +2482,7 @@ fn transact_rejects_non_canonical_output_commitment() {
         proof: mk_mock_groth16_proof(&env),
         root,
         input_nullifiers: mk_nullifiers(&env, 0xEE),
-        output_commitment0: bn256_modulus(&env),
+        output_commitment0: scalar_modulus(&env, Curve::Bn254),
         output_commitment1: U256::from_u32(&env, 0x08),
         public_amount: U256::from_u32(&env, 0),
         ext_data_hash: ext_hash,
@@ -2512,12 +2524,12 @@ fn transact_does_not_reject_boundary_canonical_public_input() {
         root,
         input_nullifiers: {
             let mut v: Vec<U256> = Vec::new(&env);
-            let canonical_boundary_nullifier = bn256_modulus(&env).sub(&one);
+            let canonical_boundary_nullifier = scalar_modulus(&env, Curve::Bn254).sub(&one);
             v.push_back(canonical_boundary_nullifier.sub(&one));
             v.push_back(canonical_boundary_nullifier);
             v
         },
-        output_commitment0: bn256_modulus(&env).sub(&one),
+        output_commitment0: scalar_modulus(&env, Curve::Bn254).sub(&one),
         output_commitment1: U256::from_u32(&env, 0x08),
         public_amount: U256::from_u32(&env, 0),
         ext_data_hash: ext_hash,
@@ -2957,6 +2969,7 @@ fn rotate_root(env: &Env, pool_id: &Address, left: u32, right: u32) {
     env.as_contract(pool_id, || {
         MerkleTreeWithHistory::insert_two_leaves(
             env,
+            Curve::Bn254,
             U256::from_u32(env, left),
             U256::from_u32(env, right),
         )
@@ -3195,7 +3208,7 @@ fn assert_transact_reports_a_failing_tree(field: PolicyAspRootField, nullifier: 
     let zero = U256::from_u32(&env, 0);
     let (mut proof, ext) =
         mk_transact_proof(&env, &pool, &setup.token, zero.clone(), zero, nullifier);
-    proof.output_commitment0 = bn256_modulus(&env);
+    proof.output_commitment0 = scalar_modulus(&env, Curve::Bn254);
 
     assert_eq!(
         pool.try_transact(&proof, &ext, &Address::generate(&env)),
@@ -3627,8 +3640,9 @@ fn mk_moving_transact_proof(
     let (mut proof, _) = mk_transact_proof(env, pool, token, zero.clone(), zero, nullifier);
     let ext = mk_ext_data(env, Address::generate(env), ext_amount);
     proof.ext_data_hash = compute_ext_hash(env, &pool.address, token, &ext);
-    proof.public_amount = pool_core::amounts::calculate_public_amount(env, ext.ext_amount.clone())
-        .expect("the amount must fit the field");
+    proof.public_amount =
+        pool_core::amounts::calculate_public_amount(env, Curve::Bn254, ext.ext_amount.clone())
+            .expect("the amount must fit the field");
     (proof, ext)
 }
 
@@ -3985,9 +3999,12 @@ fn mk_paying_proof(
     nullifier: u32,
 ) -> (Proof, ExtData) {
     let (mut proof, ext) = mk_moving_transact_proof(env, pool, token, ext_amount, nullifier);
-    proof.public_amount =
-        pool_core::amounts::calculate_public_amount(env, I256::from_i128(env, public_amount))
-            .expect("the amount must fit the field");
+    proof.public_amount = pool_core::amounts::calculate_public_amount(
+        env,
+        Curve::Bn254,
+        I256::from_i128(env, public_amount),
+    )
+    .expect("the amount must fit the field");
     (proof, ext)
 }
 

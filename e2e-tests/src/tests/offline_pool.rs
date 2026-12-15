@@ -367,6 +367,7 @@ fn insert_leaves(deployment: &Deployment, membership: &[Field], pool: &[Field]) 
             };
             MerkleTreeWithHistory::insert_two_leaves(
                 env,
+                contract_types::Curve::Bn254,
                 to_u256(env, *first),
                 to_u256(env, *second),
             )
