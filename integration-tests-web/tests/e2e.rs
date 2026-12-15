@@ -267,6 +267,7 @@ async fn build_test_client(storage: &StorageBridge) -> Client {
             // deploy-local.sh uses the canonical testnet keys for the local
             // network.
             include_str!("../../deployments/testnet/circuits.json").to_owned(),
+            test_contract_config_native().curve.to_string(),
         )
         .await
         .expect("prover worker must accept circuits base url and fingerprint lock");
