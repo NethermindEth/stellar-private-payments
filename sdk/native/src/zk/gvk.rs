@@ -15,7 +15,6 @@ use crate::{
         GlobalViewKeyMode, GvkMode, NoteAmount,
     },
     zk::{
-        babyjub::{self, Point},
         crypto::{self, poseidon2_hash3_internal},
         encryption::generate_random_blinding,
         serialization::{field_to_scalar, scalar_to_field},
@@ -25,7 +24,9 @@ use anyhow::{Result, anyhow, bail};
 use ark_bn254::Fr as Scalar;
 use ark_ff::Zero;
 use serde::{Deserialize, Serialize};
-use zk_primitives::{Bn254, ProvingCurve};
+use zk_primitives::{Bn254, ProvingCurve, edwards};
+
+type Point = edwards::Point<<Bn254 as ProvingCurve>::Embedded>;
 
 /// Domain separation for the `r` derivation chain.
 const DOM_R: u64 = 0x05;
@@ -85,10 +86,9 @@ impl GvkNote {
             .map(Scalar::from)
             .map_err(|_| anyhow!("note encryption index {idx} exceeds u64"))?;
         let r = self.derive_r(d, nonce, idx)?;
-        let big_r = babyjub::point_to_coords(
-            babyjub::scalar_mul(babyjub::base8(), r)
-                .ok_or_else(|| anyhow!("failed to derive ephemeral public key"))?,
-        );
+        let big_r = Point::generator()
+            .checked_mul(r)
+            .ok_or_else(|| anyhow!("failed to derive ephemeral public key"))?;
         let shared = shared_secret(r, d)
             .ok_or_else(|| anyhow!("invalid admin public key for global view key encryption"))?;
         if shared.x.is_zero() {
@@ -96,7 +96,7 @@ impl GvkNote {
         }
         let k = keystream(shared);
         Ok(GlobalViewKeyCiphertext {
-            r: BabyJubJubPoint::from_coords(big_r.0, big_r.1),
+            r: BabyJubJubPoint::from_coords(big_r.x, big_r.y),
             c1: scalar_to_field(&(field_to_scalar::<Scalar>(&self.pk)? + k[0])),
             c2: scalar_to_field(&(field_to_scalar::<Scalar>(&self.amount)? + k[1])),
             c3: scalar_to_field(&(field_to_scalar::<Scalar>(&self.blinding)? + k[2])),
@@ -153,7 +153,7 @@ impl GlobalViewKeyCiphertext {
     /// Admin-side decryption using the authority private scalar `d`.
     pub fn decrypt(&self, d_priv: &Field) -> Result<GvkRecoveredNote> {
         let (rx, ry) = self.r.to_coords()?;
-        if !babyjub::point_from_coords(rx, ry).is_on_curve() {
+        if !Point::new(rx, ry).is_on_curve() {
             bail!("ephemeral public key in global view key ciphertext is not on the curve");
         }
         let k = keystream(
@@ -300,13 +300,32 @@ impl GlobalViewKeyMemo {
     }
 }
 
+impl BabyJubJubPoint {
+    /// Returns `scalar` times the generator.
+    pub fn from_priv_scalar(scalar: &Field) -> Option<Self> {
+        let p = Point::generator().checked_mul(field_to_scalar(scalar).ok()?)?;
+        Some(Self::from_coords(p.x, p.y))
+    }
+
+    pub(crate) fn to_coords(&self) -> Result<(Scalar, Scalar)> {
+        Ok((field_to_scalar(&self.x)?, field_to_scalar(&self.y)?))
+    }
+
+    pub(crate) fn from_coords(x: Scalar, y: Scalar) -> Self {
+        Self {
+            x: scalar_to_field(&x),
+            y: scalar_to_field(&y),
+        }
+    }
+}
+
 /// Validates admin key `D` as the circuit does: on-curve and not low-order
 pub fn validate_global_view_public_key(admin_pub_key: &BabyJubJubPoint) -> Result<()> {
     global_view_public_key_point(admin_pub_key).map(|_| ())
 }
 
 /// Validates admin key `D` for deployment: [`validate_global_view_public_key`]
-/// plus prime-order subgroup membership, which every `d·BASE8` key satisfies.
+/// plus prime-order subgroup membership, which every `d·G` key satisfies.
 pub fn validate_deployable_global_view_public_key(admin_pub_key: &BabyJubJubPoint) -> Result<()> {
     if !global_view_public_key_point(admin_pub_key)?.is_in_prime_subgroup() {
         bail!("admin public key is not in the prime-order subgroup");
@@ -315,14 +334,15 @@ pub fn validate_deployable_global_view_public_key(admin_pub_key: &BabyJubJubPoin
 }
 
 fn global_view_public_key_point(admin_pub_key: &BabyJubJubPoint) -> Result<Point> {
-    let point = babyjub::point_from_coords(
+    let point = Point::new(
         field_to_scalar::<Scalar>(&admin_pub_key.x)?,
         field_to_scalar::<Scalar>(&admin_pub_key.y)?,
     );
     if !point.is_on_curve() {
         bail!("admin public key is not on the Baby JubJub curve");
     }
-    let eight_d = babyjub::mul8(point)
+    let eight_d = point
+        .mul_by_cofactor()
         .ok_or_else(|| anyhow!("admin public key is not a valid Baby JubJub point"))?;
     if eight_d.x.is_zero() {
         bail!("admin public key has low order");
@@ -343,12 +363,11 @@ pub fn generate_gvk_nonce() -> Result<Field> {
 /// Returns `k·(8·P)`, which equals `8·(k·P)` on the curve; doubling the public
 /// `P` first keeps the variable-time inversions off the secret `k`.
 fn shared_secret(k: Scalar, p: (Scalar, Scalar)) -> Option<Point> {
-    babyjub::scalar_mul(babyjub::mul8(babyjub::point_from_coords(p.0, p.1))?, k)
+    Point::new(p.0, p.1).mul_by_cofactor()?.checked_mul(k)
 }
 
 fn keystream(s: Point) -> [Scalar; 3] {
-    let (sx, sy) = babyjub::point_to_coords(s);
-    let perm = Bn254::poseidon2_t4(&[sx, sy, Scalar::from(0u64), Scalar::from(DOM_KDF)]);
+    let perm = Bn254::poseidon2_t4(&[s.x, s.y, Scalar::from(0u64), Scalar::from(DOM_KDF)]);
     [perm[0], perm[1], perm[2]]
 }
 
@@ -356,6 +375,7 @@ fn keystream(s: Point) -> [Scalar; 3] {
 mod tests {
     use super::*;
     use crate::types::GLOBAL_VIEW_KEY_MEMO_VERSION;
+    use ark_ff::MontFp;
 
     fn field(value: u64) -> Field {
         Field(crate::types::U256::from(value))
@@ -685,8 +705,10 @@ mod tests {
     }
 
     fn order_eight_admin() -> BabyJubJubPoint {
-        let (x, y) = babyjub::point_to_coords(babyjub::order_eight_point());
-        BabyJubJubPoint::from_coords(x, y)
+        BabyJubJubPoint::from_coords(
+            MontFp!("4342719913949491028786768530115087822524712248835451589697801404893164183326"),
+            MontFp!("4826523245007015323400664741523384119579596407052839571721035538011798951543"),
+        )
     }
 
     #[test]

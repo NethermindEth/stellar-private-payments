@@ -4179,6 +4179,7 @@ dependencies = [
  "postcard",
  "ruint",
  "serde",
+ "subtle",
  "taceo-poseidon2",
 ]
 

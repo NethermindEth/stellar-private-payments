@@ -12,6 +12,7 @@ extern crate alloc;
 extern crate std;
 
 mod curve;
+pub mod edwards;
 mod proving;
 pub mod soroban;
 #[cfg(feature = "witness")]
