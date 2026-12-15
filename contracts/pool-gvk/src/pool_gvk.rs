@@ -18,7 +18,7 @@ use contract_types::{Curve, Groth16Proof};
 use pool_core::{
     ASPMembershipClient, ASPNonMembershipClient, CircomGroth16VerifierClient, N_INPUT_NULLIFIERS,
     amounts,
-    clients::{asp_membership_on, asp_non_membership_on, runs_wasm, verifier_on},
+    clients::{on_curve, runs_wasm},
     events::{
         AspMembershipUpdated, AspNonMembershipUpdated, DepositPauseChanged, DepositPauseRepeated,
         FeesClaimed,
@@ -303,9 +303,9 @@ impl PoolGvkContract {
         {
             return Err(Error::TreeCodeMismatch);
         }
-        if !verifier_on(&env, &verifier, curve)
-            || !asp_membership_on(&env, &asp_membership, curve)
-            || !asp_non_membership_on(&env, &asp_non_membership, curve)
+        if ![&verifier, &asp_membership, &asp_non_membership]
+            .into_iter()
+            .all(|c| on_curve(&env, c, curve))
         {
             return Err(Error::CurveMismatch);
         }
@@ -661,7 +661,7 @@ impl PoolGvkContract {
         if !runs_wasm(&new_asp_membership, &wasm_hash) {
             return Err(Error::TreeCodeMismatch);
         }
-        if !asp_membership_on(env, &new_asp_membership, Self::get_curve(env)?) {
+        if !on_curve(env, &new_asp_membership, Self::get_curve(env)?) {
             return Err(Error::CurveMismatch);
         }
         let old_tree = Self::get_asp_membership(env)?;
@@ -700,7 +700,7 @@ impl PoolGvkContract {
         if !runs_wasm(&new_asp_non_membership, &wasm_hash) {
             return Err(Error::TreeCodeMismatch);
         }
-        if !asp_non_membership_on(env, &new_asp_non_membership, Self::get_curve(env)?) {
+        if !on_curve(env, &new_asp_non_membership, Self::get_curve(env)?) {
             return Err(Error::CurveMismatch);
         }
         let old_tree = Self::get_asp_non_membership(env)?;
@@ -814,9 +814,8 @@ impl PoolGvkContract {
     /// Calculate the public amount from external amount:
     /// `public_amount = ext_amount` in the scalar field, wrapping negative
     /// values to `r - |ext_amount|`.
-    fn calculate_public_amount(env: &Env, ext_amount: I256) -> Result<U256, Error> {
-        amounts::calculate_public_amount(env, Self::get_curve(env)?, ext_amount)
-            .ok_or(Error::WrongExtAmount)
+    fn calculate_public_amount(env: &Env, curve: Curve, ext_amount: I256) -> Result<U256, Error> {
+        amounts::calculate_public_amount(env, curve, ext_amount).ok_or(Error::WrongExtAmount)
     }
 
     /// Mark a nullifier as spent. Presence of the key is the spent flag.
@@ -911,7 +910,7 @@ impl PoolGvkContract {
     /// `D` always comes from this contract's own immutably-stored
     /// `AdminViewKey`, never from caller-supplied data — there is no `D`
     /// field on `Proof` at all, so a caller cannot influence it.
-    fn verify_proof(env: &Env, proof: &Proof) -> Result<bool, Error> {
+    fn verify_proof(env: &Env, curve: Curve, proof: &Proof) -> Result<bool, Error> {
         let policy_flags = Self::load_policy_flags(env)?;
         let gvk_mode = Self::load_gvk_mode(env)?;
         let admin_view_key = Self::get_admin_view_key(env)?;
@@ -919,12 +918,7 @@ impl PoolGvkContract {
         soroban_utils::extend_contract(env, &verifier);
         let client = CircomGroth16VerifierClient::new(env, &verifier);
         Self::validate_gvk_ciphertext_counts(proof, gvk_mode)?;
-        Self::validate_public_inputs(
-            env,
-            proof,
-            policy_flags,
-            &scalar_modulus(env, Self::get_curve(env)?),
-        )?;
+        Self::validate_public_inputs(env, proof, policy_flags, &scalar_modulus(env, curve))?;
 
         let ext_data_hash = U256::from_be_bytes(env, proof.ext_data_hash.as_ref());
         let mut public_inputs: Vec<U256> = Vec::new(env);
@@ -1044,6 +1038,7 @@ impl PoolGvkContract {
         ext_data: ExtData,
         sender: &Address,
     ) -> Result<(), Error> {
+        let curve = Self::get_curve(env)?;
         let zero = I256::from_i32(env, 0);
 
         // 1. Deposit pause, cap, minimum, and i128 range check
@@ -1090,7 +1085,7 @@ impl PoolGvkContract {
         // `ExtData` on the same pool share a nonce. The per-note salt keeps the
         // ephemeral scalar distinct.
         let token = Self::get_token(env)?;
-        let ext_hash = hash_ext_data(env, Self::get_curve(env)?, &ext_data, &token);
+        let ext_hash = hash_ext_data(env, curve, &ext_data, &token);
         if ext_hash != proof.ext_data_hash {
             return Err(Error::WrongExtHash);
         }
@@ -1102,7 +1097,8 @@ impl PoolGvkContract {
             .to_i128()
             .and_then(|amount| amount.checked_sub(fee))
             .ok_or(Error::WrongExtAmount)?;
-        let expected_public_amount = Self::calculate_public_amount(env, I256::from_i128(env, net))?;
+        let expected_public_amount =
+            Self::calculate_public_amount(env, curve, I256::from_i128(env, net))?;
         if proof.public_amount != expected_public_amount {
             return Err(Error::WrongExtAmount);
         }
@@ -1143,7 +1139,7 @@ impl PoolGvkContract {
 
         // 7. ZK proof verification (includes the GVK ciphertext-count and
         // canonical-range checks)
-        if !Self::verify_proof(env, &proof)? {
+        if !Self::verify_proof(env, curve, &proof)? {
             return Err(Error::InvalidProof);
         }
 
@@ -1159,7 +1155,7 @@ impl PoolGvkContract {
         // 9. Insert new commitments into Merkle tree
         let (idx_0, idx_1) = MerkleTreeWithHistory::insert_two_leaves(
             env,
-            Self::get_curve(env)?,
+            curve,
             proof.output_commitment0.clone(),
             proof.output_commitment1.clone(),
         )?;

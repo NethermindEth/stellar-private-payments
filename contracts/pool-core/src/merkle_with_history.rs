@@ -311,23 +311,6 @@ impl MerkleTreeWithHistory {
             .ok_or(Error::NotInitialized)
     }
 
-    /// Hash two U256 values using Poseidon2 compression
-    ///
-    /// Computes the Poseidon2 hash of two field elements in compression mode.
-    /// This is the core hashing function used for Merkle tree operations.
-    ///
-    /// # Arguments
-    /// * `env` - The Soroban environment
-    /// * `curve` - The curve the tree hashes over
-    /// * `left` - Left input value
-    /// * `right` - Right input value
-    ///
-    /// # Returns
-    /// The Poseidon2 hash result as U256
-    pub fn hash_pair(env: &Env, curve: Curve, left: U256, right: U256) -> U256 {
-        poseidon2_compress(env, curve, left, right)
-    }
-
     /// Returns the tree state entry.
     ///
     /// # Errors

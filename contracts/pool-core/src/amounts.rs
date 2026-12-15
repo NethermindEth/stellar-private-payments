@@ -4,15 +4,8 @@
 //! and maps the result to its own `Error` enum.
 
 use contract_types::Curve;
-use soroban_sdk::{BytesN, Env, I256, U256, Vec};
+use soroban_sdk::{Env, I256, U256, Vec};
 use soroban_utils::constants::scalar_modulus;
-
-/// Convert a U256 into a 32-byte big-endian field element.
-pub fn u256_to_bytes(env: &Env, v: &U256) -> BytesN<32> {
-    let mut buf = [0u8; 32];
-    v.to_be_bytes().copy_into_slice(&mut buf);
-    BytesN::from_array(env, &buf)
-}
 
 /// Convert a non-negative I256 to i128 with bounds checking.
 pub fn i256_to_i128_nonneg(env: &Env, v: &I256) -> Option<i128> {

@@ -248,35 +248,10 @@ pub fn zero_hash(env: &Env, curve: Curve, level: u32) -> Option<U256> {
     Some(U256::from_be_bytes(env, &Bytes::from_array(env, bytes)))
 }
 
-/// Returns `curve`'s zero hash for each level of a Merkle tree, lowest level
-/// first.
-///
-/// Prefer [`zero_hash`] when a single level is needed; this allocates the whole
-/// table.
-pub fn get_zeroes(env: &Env, curve: Curve) -> Vec<U256> {
-    let mut zeroes = Vec::new(env);
-    for bytes in zero_hashes(curve) {
-        zeroes.push_back(U256::from_be_bytes(env, &Bytes::from_array(env, bytes)));
-    }
-    zeroes
-}
-
 #[cfg(test)]
 mod test {
     use super::*;
 
-    #[test]
-    fn zero_hash_matches_get_zeroes_at_every_level() {
-        let env = Env::default();
-        let zeroes = get_zeroes(&env, Curve::Bn254);
-
-        for level in 0..ZERO_HASH_LEVELS {
-            assert_eq!(zero_hash(&env, Curve::Bn254, level), zeroes.get(level));
-        }
-    }
-
-    /// The table's own construction rule, checked against the hash function
-    /// rather than against another reader of the same constants.
     #[test]
     fn each_zero_hash_is_the_level_below_compressed_with_itself() {
         let env = Env::default();

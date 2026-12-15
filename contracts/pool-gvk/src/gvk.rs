@@ -7,25 +7,20 @@
 
 use contract_types::Curve;
 use core::ops::{Add, Mul};
-use soroban_sdk::{Env, U256, contracttype, crypto::bn254::Bn254Fr};
+use soroban_sdk::{Bytes, Env, U256, contracttype, crypto::bn254::Bn254Fr};
+use soroban_utils::constants::zk_curve;
 
-/// A curve's scalar field, as the host computes in it, with the twisted Edwards
-/// curve `a·x² + y² = 1 + d·x²·y²` embedded in it.
-pub(crate) trait EmbeddingField:
-    From<U256> + Add<Output = Self> + Mul<Output = Self> + Clone + PartialEq
-{
-    /// The coefficients `a` and `d`.
-    fn coefficients(env: &Env) -> (Self, Self);
-}
+/// A curve's scalar field as the host computes in it.
+trait HostField: From<U256> + Add<Output = Self> + Mul<Output = Self> + Clone + PartialEq {}
 
-/// Baby JubJub.
-impl EmbeddingField for Bn254Fr {
-    fn coefficients(env: &Env) -> (Self, Self) {
-        (
-            U256::from_u32(env, 168_700).into(),
-            U256::from_u32(env, 168_696).into(),
-        )
-    }
+impl<F: From<U256> + Add<Output = F> + Mul<Output = F> + Clone + PartialEq> HostField for F {}
+
+/// Coefficients `a` and `d` of the twisted Edwards curve
+/// `a·x² + y² = 1 + d·x²·y²` embedded in `curve`'s scalar field.
+fn coefficients(env: &Env, curve: Curve) -> (U256, U256) {
+    let (a, d) = zk_curve(curve).embedded_coefficients_be();
+    let u256 = |be: [u8; 32]| U256::from_be_bytes(env, &Bytes::from_array(env, &be));
+    (u256(a), u256(d))
 }
 
 /// Only output notes are encrypted under the admin view key.
@@ -63,8 +58,9 @@ impl EdwardsPoint {
     /// Coordinates must already be below the field modulus: the host's field
     /// types reduce larger values silently.
     pub fn is_on_curve(&self, curve: Curve) -> bool {
+        let (a, d) = coefficients(self.x.env(), curve);
         match curve {
-            Curve::Bn254 => self.is_on_curve_in::<Bn254Fr>(),
+            Curve::Bn254 => self.is_on_curve_in::<Bn254Fr>(a, d),
         }
     }
 
@@ -74,33 +70,32 @@ impl EdwardsPoint {
     /// These are the eight points with `x = 0` (orders 1 and 2), `y = 0`
     /// (order 4) or `y² = a·x²` (order 8: their double has `y = 0`).
     pub fn has_small_order(&self, curve: Curve) -> bool {
-        let zero = U256::from_u32(self.x.env(), 0);
+        let env = self.x.env();
+        let zero = U256::from_u32(env, 0);
         if self.x == zero || self.y == zero {
             return true;
         }
+        let (a, _) = coefficients(env, curve);
         match curve {
-            Curve::Bn254 => self.has_order_eight_in::<Bn254Fr>(),
+            Curve::Bn254 => self.has_order_eight_in::<Bn254Fr>(a),
         }
     }
 
     #[allow(clippy::arithmetic_side_effects)] // modular arithmetic in the host
-    fn is_on_curve_in<F: EmbeddingField>(&self) -> bool {
-        let env = self.x.env();
-        let (a, d) = F::coefficients(env);
+    fn is_on_curve_in<F: HostField>(&self, a: U256, d: U256) -> bool {
         let x = F::from(self.x.clone());
         let y = F::from(self.y.clone());
         let x2 = x.clone() * x;
         let y2 = y.clone() * y;
-        let one = F::from(U256::from_u32(env, 1));
-        a * x2.clone() + y2.clone() == one + d * x2 * y2
+        let one = F::from(U256::from_u32(self.x.env(), 1));
+        F::from(a) * x2.clone() + y2.clone() == one + F::from(d) * x2 * y2
     }
 
     #[allow(clippy::arithmetic_side_effects)] // modular arithmetic in the host
-    fn has_order_eight_in<F: EmbeddingField>(&self) -> bool {
-        let (a, _) = F::coefficients(self.x.env());
+    fn has_order_eight_in<F: HostField>(&self, a: U256) -> bool {
         let x = F::from(self.x.clone());
         let y = F::from(self.y.clone());
-        y.clone() * y == a * (x.clone() * x)
+        y.clone() * y == F::from(a) * (x.clone() * x)
     }
 }
 

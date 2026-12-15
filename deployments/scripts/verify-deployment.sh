@@ -39,6 +39,8 @@ Checks:
   - Every contract the manifest names has the manifest's admin and no pending
     admin transfer. An allowlist another party runs is checked against the
     admin its added_asp_memberships entry names.
+  - Every contract the manifest names, the verifiers and added allowlists
+    included, reports the manifest's curve from get_curve.
   - The manifest names at most 25 contracts for clients to index: its enabled
     pools, its allowlists, and the public key registry.
   - The public key registry stores the manifest's KDF domain and its
@@ -223,6 +225,22 @@ while read -r target want <&3; do
   # A merged manifest names the admin that holds the role, so a transfer still pending fails.
   check "$target" PendingAdmin none "$(read_address "$target" PendingAdmin || echo unreadable)"
 done 3<<<"$TARGETS"
+
+step "checking the curve of every contract in $MANIFEST"
+CURVE="$(jq -r '.curve // "none"' "$MANIFEST")"
+# The contracts' `Curve` variant for the manifest's curve.
+case "$CURVE" in
+  bn254) WANT_CURVE=Bn254 ;;
+  *) WANT_CURVE="a known curve in the manifest, not $CURVE" ;;
+esac
+while read -r id <&3; do
+  # Read-only simulation, so the source account only has to exist on the network.
+  check "$id" get_curve "$WANT_CURVE" "$(stellar contract invoke --id "$id" \
+    --source-account "$DEPLOYER" --network "$NETWORK" --send=no -- get_curve \
+    | jq -r . || echo unreadable)"
+done 3< <(jq -r '.pools[].poolContractId, .asp_membership,
+  (.added_asp_memberships // [])[].contractId, .asp_non_membership, .public_key_registry,
+  (.public_key_registry_verifier // empty), (.verifiers // {})[]' "$MANIFEST" | sort -u)
 
 step "counting the contracts clients index"
 # The SDK reads enabled pools, every named allowlist, and the registry in one request of at most

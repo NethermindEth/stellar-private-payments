@@ -38,9 +38,7 @@ pub(crate) struct VerificationKey<B: PairingBackend> {
 }
 
 /// Build a [`VerificationKey`] from a BN254 [`VerificationKeyBytes`].
-///
-/// Used directly in unit tests via [`CircomGroth16Verifier::verify_with_vk`].
-#[cfg(test)]
+#[cfg(any(test, feature = "testutils"))]
 pub(crate) fn verification_key_from_bytes(
     env: &Env,
     vk_bytes: &VerificationKeyBytes,
@@ -57,6 +55,19 @@ pub(crate) fn verification_key_from_bytes(
         delta: Bn254::g2(vk_bytes.delta.clone()),
         ic,
     }
+}
+
+/// Verifies `proof` against a BN254 key given as bytes, instead of the
+/// embedded one.
+#[cfg(any(test, feature = "testutils"))]
+pub fn verify_with_key_bytes(
+    env: &Env,
+    vk: &VerificationKeyBytes,
+    proof: Groth16Proof,
+    public_inputs: Vec<U256>,
+) -> Result<bool, Groth16Error> {
+    let vk = verification_key_from_bytes(env, vk);
+    CircomGroth16Verifier::verify_with_vk(env, &vk, proof, public_inputs)
 }
 
 fn embedded_vk(env: &Env) -> VerificationKey<VkCurve> {

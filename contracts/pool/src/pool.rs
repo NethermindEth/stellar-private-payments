@@ -17,7 +17,7 @@ use contract_types::{Curve, Groth16Proof};
 use pool_core::{
     ASPMembershipClient, ASPNonMembershipClient, CircomGroth16VerifierClient, N_INPUT_NULLIFIERS,
     amounts,
-    clients::{asp_membership_on, asp_non_membership_on, runs_wasm, verifier_on},
+    clients::{on_curve, runs_wasm},
     events::{
         AspMembershipUpdated, AspNonMembershipUpdated, DepositPauseChanged, DepositPauseRepeated,
         FeesClaimed,
@@ -276,9 +276,9 @@ impl PoolContract {
         {
             return Err(Error::TreeCodeMismatch);
         }
-        if !verifier_on(&env, &verifier, curve)
-            || !asp_membership_on(&env, &asp_membership, curve)
-            || !asp_non_membership_on(&env, &asp_non_membership, curve)
+        if ![&verifier, &asp_membership, &asp_non_membership]
+            .into_iter()
+            .all(|c| on_curve(&env, c, curve))
         {
             return Err(Error::CurveMismatch);
         }
@@ -349,9 +349,8 @@ impl PoolContract {
     ///
     /// Returns the public amount as U256 in the scalar field, or an error
     /// if the amounts exceed limits
-    fn calculate_public_amount(env: &Env, ext_amount: I256) -> Result<U256, Error> {
-        amounts::calculate_public_amount(env, Self::get_curve(env)?, ext_amount)
-            .ok_or(Error::WrongExtAmount)
+    fn calculate_public_amount(env: &Env, curve: Curve, ext_amount: I256) -> Result<U256, Error> {
+        amounts::calculate_public_amount(env, curve, ext_amount).ok_or(Error::WrongExtAmount)
     }
 
     /// Mark a nullifier as spent
@@ -407,17 +406,12 @@ impl PoolContract {
     /// the verifier refuses it. The verifier never answers `false`: every
     /// rejection is a `Groth16Error`, so that error is translated here rather
     /// than allowed to cross the contract boundary raw.
-    fn verify_proof(env: &Env, proof: &Proof) -> Result<bool, Error> {
+    fn verify_proof(env: &Env, curve: Curve, proof: &Proof) -> Result<bool, Error> {
         let policy_flags = Self::load_policy_flags(env)?;
         let verifier = Self::get_verifier(env)?;
         soroban_utils::extend_contract(env, &verifier);
         let client = CircomGroth16VerifierClient::new(env, &verifier);
-        Self::validate_public_inputs(
-            env,
-            proof,
-            policy_flags,
-            &scalar_modulus(env, Self::get_curve(env)?),
-        )?;
+        Self::validate_public_inputs(env, proof, policy_flags, &scalar_modulus(env, curve))?;
 
         // Public inputs must match the policy circuit:
         // [root, public_amount, ext_data_hash, input_nullifiers,
@@ -454,25 +448,6 @@ impl PoolContract {
             Ok(Ok(is_valid)) => Ok(is_valid),
             _ => Err(Error::InvalidProof),
         }
-    }
-
-    /// Hash external data using Keccak256, bound to this pool and its token
-    ///
-    /// Serializes the external data together with this contract's address and
-    /// configured token to XDR, hashes with Keccak256, and reduces the result
-    /// modulo the scalar-field order.
-    ///
-    /// # Arguments
-    ///
-    /// * `env` - The Soroban environment
-    /// * `ext` - The external data to hash
-    /// * `token` - This pool's own configured token address
-    ///
-    /// # Returns
-    ///
-    /// Returns the 32-byte hash of the external data
-    fn hash_ext_data(env: &Env, ext: &ExtData, token: &Address) -> Result<BytesN<32>, Error> {
-        Ok(hash_ext_data(env, Self::get_curve(env)?, ext, token))
     }
 
     /// Executes a shielded transaction.
@@ -538,6 +513,7 @@ impl PoolContract {
         ext_data: ExtData,
         sender: &Address,
     ) -> Result<(), Error> {
+        let curve = Self::get_curve(env)?;
         let zero = I256::from_i32(env, 0);
 
         // 1. Deposit pause, cap, minimum, and i128 range check
@@ -582,7 +558,7 @@ impl PoolContract {
         // own configured token, so a hash computed for another pool or token
         // cannot match here.
         let token = Self::get_token(env)?;
-        let ext_hash = Self::hash_ext_data(env, &ext_data, &token)?;
+        let ext_hash = hash_ext_data(env, curve, &ext_data, &token);
         if ext_hash != proof.ext_data_hash {
             return Err(Error::WrongExtHash);
         }
@@ -594,7 +570,8 @@ impl PoolContract {
             .to_i128()
             .and_then(|amount| amount.checked_sub(fee))
             .ok_or(Error::WrongExtAmount)?;
-        let expected_public_amount = Self::calculate_public_amount(env, I256::from_i128(env, net))?;
+        let expected_public_amount =
+            Self::calculate_public_amount(env, curve, I256::from_i128(env, net))?;
         if proof.public_amount != expected_public_amount {
             return Err(Error::WrongExtAmount);
         }
@@ -634,7 +611,7 @@ impl PoolContract {
         }
 
         // 7. ZK proof verification
-        if !Self::verify_proof(env, &proof)? {
+        if !Self::verify_proof(env, curve, &proof)? {
             return Err(Error::InvalidProof);
         }
 
@@ -650,7 +627,7 @@ impl PoolContract {
         // 9. Insert new commitments into Merkle tree
         let (idx_0, idx_1) = MerkleTreeWithHistory::insert_two_leaves(
             env,
-            Self::get_curve(env)?,
+            curve,
             proof.output_commitment0.clone(),
             proof.output_commitment1.clone(),
         )?;
@@ -1014,7 +991,7 @@ impl PoolContract {
         if !runs_wasm(&new_asp_membership, &wasm_hash) {
             return Err(Error::TreeCodeMismatch);
         }
-        if !asp_membership_on(env, &new_asp_membership, Self::get_curve(env)?) {
+        if !on_curve(env, &new_asp_membership, Self::get_curve(env)?) {
             return Err(Error::CurveMismatch);
         }
         let old_tree = Self::get_asp_membership(env)?;
@@ -1053,7 +1030,7 @@ impl PoolContract {
         if !runs_wasm(&new_asp_non_membership, &wasm_hash) {
             return Err(Error::TreeCodeMismatch);
         }
-        if !asp_non_membership_on(env, &new_asp_non_membership, Self::get_curve(env)?) {
+        if !on_curve(env, &new_asp_non_membership, Self::get_curve(env)?) {
             return Err(Error::CurveMismatch);
         }
         let old_tree = Self::get_asp_non_membership(env)?;

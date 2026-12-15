@@ -14,7 +14,7 @@ use zk_primitives::ProvingCurve;
 /// Zero leaf shared by the pool and ASP membership trees: `poseidon2("XLM")`,
 /// the width-4 permutation over the three ASCII bytes and a zero domain.
 ///
-/// Matches `get_zeroes()[0]` in `soroban-utils` and `ZERO_LEAF_BYTES` in the
+/// Matches `zero_hash(_, _, 0)` in `soroban-utils` and `ZERO_LEAF_BYTES` in the
 /// SDK prover.
 pub fn zero_leaf<C: ProvingCurve>() -> C::Fr {
     let [x, l, m] = (*b"XLM").map(|b| C::Fr::from(u64::from(b)));

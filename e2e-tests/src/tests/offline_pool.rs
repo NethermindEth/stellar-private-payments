@@ -1039,7 +1039,7 @@ impl Prover for ScriptedProver {
             Field::try_from_le_bytes(le).expect("a small field element")
         };
         Ok(PreparedTransaction {
-            proof_uncompressed: vec![0; 256],
+            proof_uncompressed: vec![0; params.curve.proof_bytes()],
             ext_data: ExtData {
                 recipient: params.ext_recipient,
                 ext_amount: params.ext_amount,

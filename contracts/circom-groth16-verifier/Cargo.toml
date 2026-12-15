@@ -25,6 +25,8 @@ vk-testnet-b-gvk-t = []
 vk-testnet-ab-gvk-v = []
 vk-testnet-ab-gvk-t = []
 vk-testnet-keyownership = []
+# Exposes `verify_with_key_bytes` to other crates' tests.
+testutils = []
 
 [dependencies]
 # workspace

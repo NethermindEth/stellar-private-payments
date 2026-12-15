@@ -31,7 +31,6 @@ use soroban_sdk::{
     Address, Bytes, BytesN, ConstructorArgs, ContractExecutable, ContractExecutableRef, Env,
     Executable, I256, IntoVal, String, Symbol, U256, Val, Vec, contract, contracterror,
     contractimpl, contracttype,
-    crypto::bn254::{Bn254Fr, Bn254G1Affine as G1Affine, Bn254G2Affine as G2Affine},
     testutils::{
         Address as _, Deployer as _, Events, MockAuth, MockAuthInvoke, storage::Persistent as _,
     },
@@ -509,14 +508,6 @@ fn has_small_order_matches_the_eight_torsion() {
     }
     assert!(!base8_key(&env).has_small_order(Curve::Bn254));
     assert!(!neg_base8_key(&env).has_small_order(Curve::Bn254));
-}
-
-#[test]
-fn baby_jubjub_coefficients_match_zk_primitives() {
-    let env = test_env();
-    let (a, d) = <Bn254Fr as gvk::EmbeddingField>::coefficients(&env);
-    assert_eq!(a.to_u256(), u256_from_ark(&env, BabyJubJub::A));
-    assert_eq!(d.to_u256(), u256_from_ark(&env, BabyJubJub::D));
 }
 
 #[test]
@@ -2794,8 +2785,6 @@ impl ReservedPoolAddress {
 /// (whose VK is embedded at compile time, fixed workspace-wide to an
 /// 11-public-input policy circuit), this lets each test prove against its
 /// own toy circuit sized to match a specific GVK public-input vector.
-/// Test-only scaffolding: the pairing-check logic is a duplicate of
-/// `circom_groth16_verifier::verify_with_vk`, which is private to its crate.
 #[contract]
 struct TestVerifier;
 
@@ -2816,54 +2805,12 @@ impl TestVerifier {
         proof: Groth16Proof,
         public_inputs: Vec<U256>,
     ) -> Result<bool, contract_types::Groth16Error> {
-        use contract_types::Groth16Error;
-
         let vk: VerificationKeyBytes = env
             .storage()
             .instance()
             .get(&soroban_sdk::symbol_short!("vk"))
             .expect("TestVerifier not initialized");
-        let mut ic: Vec<G1Affine> = Vec::new(&env);
-        for bytes in vk.ic.iter() {
-            ic.push_back(G1Affine::from_bytes(bytes));
-        }
-        let alpha = G1Affine::from_bytes(vk.alpha);
-        let beta = G2Affine::from_bytes(vk.beta);
-        let gamma = G2Affine::from_bytes(vk.gamma);
-        let delta = G2Affine::from_bytes(vk.delta);
-
-        let bn = env.crypto().bn254();
-        if public_inputs.len().checked_add(1) != Some(ic.len()) {
-            return Err(Groth16Error::MalformedPublicInputs);
-        }
-        let mut vk_x = ic.get(0).ok_or(Groth16Error::MalformedPublicInputs)?;
-        for i in 0..public_inputs.len() {
-            let s = soroban_sdk::crypto::bn254::Bn254Fr::from_u256(
-                public_inputs
-                    .get(i)
-                    .ok_or(Groth16Error::MalformedPublicInputs)?,
-            );
-            let ic_idx = i
-                .checked_add(1)
-                .ok_or(Groth16Error::MalformedPublicInputs)?;
-            let v = ic.get(ic_idx).ok_or(Groth16Error::MalformedPublicInputs)?;
-            let prod = bn.g1_mul(&v, &s);
-            vk_x = bn.g1_add(&vk_x, &prod);
-        }
-
-        let malformed = |_| Groth16Error::MalformedProof;
-        let a = G1Affine::from_bytes((&proof.a).try_into().map_err(malformed)?);
-        let b = G2Affine::from_bytes((&proof.b).try_into().map_err(malformed)?);
-        let c = G1Affine::from_bytes((&proof.c).try_into().map_err(malformed)?);
-        #[allow(clippy::arithmetic_side_effects)]
-        let neg_a = -a;
-        let g1_points = soroban_sdk::vec![&env, neg_a, alpha, vk_x, c];
-        let g2_points = soroban_sdk::vec![&env, b, beta, gamma, delta];
-        if bn.pairing_check(g1_points, g2_points) {
-            Ok(true)
-        } else {
-            Err(Groth16Error::InvalidProof)
-        }
+        circom_groth16_verifier::verify_with_key_bytes(&env, &vk, proof, public_inputs)
     }
 }
 

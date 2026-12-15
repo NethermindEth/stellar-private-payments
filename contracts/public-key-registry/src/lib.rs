@@ -1,7 +1,7 @@
 #![no_std]
 
 use contract_types::{Curve, Groth16Proof};
-use pool_core::{CircomGroth16VerifierClient, clients::verifier_on};
+use pool_core::{CircomGroth16VerifierClient, clients::on_curve};
 use soroban_sdk::{
     Address, Bytes, BytesN, Env, String, U256, address_payload::AddressPayload, contract,
     contracterror, contractevent, contractimpl, contracttype, vec,
@@ -189,7 +189,7 @@ impl PublicKeyRegistry {
         kdf_domain: String,
         verifier: Address,
     ) -> Result<(), Error> {
-        if !verifier_on(&env, &verifier, curve) {
+        if !on_curve(&env, &verifier, curve) {
             return Err(Error::CurveMismatch);
         }
         let instance = env.storage().instance();
