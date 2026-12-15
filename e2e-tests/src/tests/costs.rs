@@ -55,7 +55,7 @@ use pool::{ExtData, PoolContract, PoolContractClient, hash_ext_data, policy};
 use pool_core::merkle_with_history::MerkleDataKey;
 use pool_gvk::{
     PoolGvkContract, PoolGvkContractClient,
-    gvk::{self, BabyJubJubPoint, GvkCiphertext},
+    gvk::{self, EdwardsPoint, GvkCiphertext},
 };
 use public_key_registry::{
     Account, ENCRYPTION_KEY_LEN, KeyOwnershipProof, PublicKeyRegistry, PublicKeyRegistryClient,
@@ -325,7 +325,7 @@ fn gvk_transact_row() -> Row {
     let env = &base.env;
     let coord =
         |v: Fr| U256::from_be_bytes(env, &Bytes::from_slice(env, &v.into_bigint().to_bytes_be()));
-    let view_key = BabyJubJubPoint {
+    let view_key = EdwardsPoint {
         x: coord(MontFp!(
             "5299619240641551281634865583518297030282874472190772894086521144482721001553"
         )),
@@ -357,7 +357,7 @@ fn gvk_transact_row() -> Row {
     let ext = ext_data(env, &base.sender, 0);
     let (membership_root, non_membership_root) = base.roots();
     let ciphertext = |seed: u32| GvkCiphertext {
-        r: BabyJubJubPoint {
+        r: EdwardsPoint {
             x: U256::from_u32(env, seed),
             y: U256::from_u32(env, seed.saturating_add(1)),
         },

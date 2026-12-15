@@ -4,7 +4,7 @@ extern crate alloc;
 
 use crate::{
     Error, ExtData, PoolGvkContract, PoolGvkContractClient, Proof,
-    gvk::{self, BabyJubJubPoint, GvkCiphertext, TRACEABLE, VIEW_ONLY},
+    gvk::{self, EdwardsPoint, GvkCiphertext, TRACEABLE, VIEW_ONLY},
     hash_ext_data,
     merkle_with_history::{MerkleDataKey, MerkleTreeWithHistory, TreeState},
     policy,
@@ -31,7 +31,7 @@ use soroban_sdk::{
     Address, Bytes, BytesN, ConstructorArgs, ContractExecutable, ContractExecutableRef, Env,
     Executable, I256, IntoVal, String, Symbol, U256, Val, Vec, contract, contracterror,
     contractimpl, contracttype,
-    crypto::bn254::{Bn254G1Affine as G1Affine, Bn254G2Affine as G2Affine},
+    crypto::bn254::{Bn254Fr, Bn254G1Affine as G1Affine, Bn254G2Affine as G2Affine},
     testutils::{
         Address as _, Deployer as _, Events, MockAuth, MockAuthInvoke, storage::Persistent as _,
     },
@@ -42,6 +42,7 @@ use soroban_utils::{
     constants::scalar_modulus,
     utils::{AcceptingVerifier, MockToken},
 };
+use zk_primitives::edwards::{BabyJubJub, EdwardsParams};
 
 /// Number of levels for the ASP Membership Merkle tree in tests
 const ASP_MEMBERSHIP_LEVELS: u32 = 8;
@@ -60,8 +61,8 @@ fn test_env() -> Env {
     }
 }
 
-fn mk_point(env: &Env, x: u32, y: u32) -> BabyJubJubPoint {
-    BabyJubJubPoint {
+fn mk_point(env: &Env, x: u32, y: u32) -> EdwardsPoint {
+    EdwardsPoint {
         x: U256::from_u32(env, x),
         y: U256::from_u32(env, y),
     }
@@ -77,20 +78,20 @@ fn u256_from_ark(env: &Env, v: ArkFr) -> U256 {
     U256::from_be_bytes(env, &Bytes::from_slice(env, &v.into_bigint().to_bytes_be()))
 }
 
-fn ark_point(env: &Env, x: ArkFr, y: ArkFr) -> BabyJubJubPoint {
-    BabyJubJubPoint {
+fn ark_point(env: &Env, x: ArkFr, y: ArkFr) -> EdwardsPoint {
+    EdwardsPoint {
         x: u256_from_ark(env, x),
         y: u256_from_ark(env, y),
     }
 }
 
 /// A valid admin view key.
-fn base8_key(env: &Env) -> BabyJubJubPoint {
+fn base8_key(env: &Env) -> EdwardsPoint {
     ark_point(env, BASE8_X, BASE8_Y)
 }
 
 /// A valid admin view key distinct from [`base8_key`].
-fn neg_base8_key(env: &Env) -> BabyJubJubPoint {
+fn neg_base8_key(env: &Env) -> EdwardsPoint {
     ark_point(env, -BASE8_X, BASE8_Y)
 }
 
@@ -158,7 +159,7 @@ fn register_pool_gvk(
     maximum_deposit_amount: U256,
     levels: u32,
     policy_flags: u32,
-    admin_view_key: BabyJubJubPoint,
+    admin_view_key: EdwardsPoint,
     gvk_mode: u32,
 ) -> Address {
     register_pool_with(
@@ -199,7 +200,7 @@ fn register_pool_with(
     maximum_deposit_amount: U256,
     levels: u32,
     policy_flags: u32,
-    admin_view_key: BabyJubJubPoint,
+    admin_view_key: EdwardsPoint,
     gvk_mode: u32,
 ) -> Address {
     // 15 arguments, past the 13 a `ConstructorArgs` tuple holds.
@@ -356,7 +357,7 @@ fn pool_gvk_constructor_rejects_invalid_gvk_mode() {
     );
 }
 
-fn register_with_admin_view_key(env: &Env, key: BabyJubJubPoint) -> Address {
+fn register_with_admin_view_key(env: &Env, key: EdwardsPoint) -> Address {
     let setup = setup_test_contracts(env);
     register_pool_gvk(
         env,
@@ -371,7 +372,7 @@ fn register_with_admin_view_key(env: &Env, key: BabyJubJubPoint) -> Address {
 
 /// `1/sqrt(a)`: the order-4 points are `(±1/sqrt(a), 0)`.
 fn order_four_x() -> ArkFr {
-    ArkFr::from(gvk::CURVE_A)
+    BabyJubJub::A
         .sqrt()
         .and_then(|s| s.inverse())
         .expect("a is a nonzero square")
@@ -383,7 +384,7 @@ const ORDER_EIGHT_X: ArkFr =
 const ORDER_EIGHT_Y: ArkFr =
     MontFp!("4826523245007015323400664741523384119579596407052839571721035538011798951543");
 
-fn order_eight_point(env: &Env, neg_x: bool, neg_y: bool) -> BabyJubJubPoint {
+fn order_eight_point(env: &Env, neg_x: bool, neg_y: bool) -> EdwardsPoint {
     let x = if neg_x { -ORDER_EIGHT_X } else { ORDER_EIGHT_X };
     let y = if neg_y { -ORDER_EIGHT_Y } else { ORDER_EIGHT_Y };
     ark_point(env, x, y)
@@ -399,7 +400,7 @@ fn order_eight_point(env: &Env, neg_x: bool, neg_y: bool) -> BabyJubJubPoint {
 fn pool_gvk_constructor_rejects_non_canonical_admin_view_key_x() {
     let env = test_env();
     let key = base8_key(&env);
-    let key = BabyJubJubPoint {
+    let key = EdwardsPoint {
         x: key.x.add(&scalar_modulus(&env, Curve::Bn254)),
         y: key.y,
     };
@@ -411,7 +412,7 @@ fn pool_gvk_constructor_rejects_non_canonical_admin_view_key_x() {
 fn pool_gvk_constructor_rejects_non_canonical_admin_view_key_y() {
     let env = test_env();
     let key = base8_key(&env);
-    let key = BabyJubJubPoint {
+    let key = EdwardsPoint {
         x: key.x,
         y: key.y.add(&scalar_modulus(&env, Curve::Bn254)),
     };
@@ -504,10 +505,18 @@ fn has_small_order_matches_the_eight_torsion() {
         order_eight_point(&env, true, true),
     ];
     for p in &torsion {
-        assert!(p.is_on_curve() && p.has_small_order());
+        assert!(p.is_on_curve(Curve::Bn254) && p.has_small_order(Curve::Bn254));
     }
-    assert!(!base8_key(&env).has_small_order());
-    assert!(!neg_base8_key(&env).has_small_order());
+    assert!(!base8_key(&env).has_small_order(Curve::Bn254));
+    assert!(!neg_base8_key(&env).has_small_order(Curve::Bn254));
+}
+
+#[test]
+fn baby_jubjub_coefficients_match_zk_primitives() {
+    let env = test_env();
+    let (a, d) = <Bn254Fr as gvk::EmbeddingField>::coefficients(&env);
+    assert_eq!(a.to_u256(), u256_from_ark(&env, BabyJubJub::A));
+    assert_eq!(d.to_u256(), u256_from_ark(&env, BabyJubJub::D));
 }
 
 #[test]
@@ -2591,7 +2600,7 @@ fn transact_does_not_reject_boundary_canonical_gvk_ciphertext_field() {
 fn transact_with_admin_view_key(
     env: &Env,
     setup: &TestSetup,
-    admin_view_key: BabyJubJubPoint,
+    admin_view_key: EdwardsPoint,
     member_root: U256,
     non_member_root: U256,
 ) -> bool {
@@ -2933,7 +2942,7 @@ fn ark_fr_from_bytesn32(v: &BytesN<32>) -> ArkFr {
 /// against the same sequence without one implementation calling the other.
 fn expected_ark_public_inputs(
     proof: &Proof,
-    admin_view_key: &BabyJubJubPoint,
+    admin_view_key: &EdwardsPoint,
 ) -> alloc::vec::Vec<ArkFr> {
     let mut ciphertexts: alloc::vec::Vec<GvkCiphertext> = alloc::vec::Vec::new();
     for ct in proof.input_gvk_ciphertexts.iter() {

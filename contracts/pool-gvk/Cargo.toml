@@ -27,6 +27,7 @@ asp-non-membership = { workspace = true }
 circom-groth16-verifier = { workspace = true }
 circuits = { workspace = true, features = ["std"] }
 soroban-utils = { workspace = true, features = ["testutils"] }
+zk-primitives = { workspace = true }
 
 # external
 ark-bn254 = { workspace = true }

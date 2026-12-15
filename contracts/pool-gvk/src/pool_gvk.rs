@@ -13,7 +13,7 @@
 //! for cross-pool-variant SDK/indexer compatibility. `pool-core` declares no
 //! `#[contract]`/`#[contractimpl]`, so it carries no exports to collide.
 #![allow(clippy::too_many_arguments)]
-use crate::gvk::{self, BabyJubJubPoint, GvkCiphertext};
+use crate::gvk::{self, EdwardsPoint, GvkCiphertext};
 use contract_types::{Curve, Groth16Proof};
 use pool_core::{
     ASPMembershipClient, ASPNonMembershipClient, CircomGroth16VerifierClient, N_INPUT_NULLIFIERS,
@@ -292,7 +292,7 @@ impl PoolGvkContract {
         levels: u32,
         policy_flags: u32,
         kdf_domain: String,
-        admin_view_key: BabyJubJubPoint,
+        admin_view_key: EdwardsPoint,
         gvk_mode: u32,
     ) -> Result<(), Error> {
         if !policy::is_valid(policy_flags) {
@@ -357,16 +357,12 @@ impl PoolGvkContract {
     ///
     /// Requires canonical coordinates, a point on the curve, and `8·D` not the
     /// identity: the same conditions the circuit enforces on every proof.
-    fn validate_admin_view_key(
-        env: &Env,
-        curve: Curve,
-        key: &BabyJubJubPoint,
-    ) -> Result<(), Error> {
+    fn validate_admin_view_key(env: &Env, curve: Curve, key: &EdwardsPoint) -> Result<(), Error> {
         let modulus = scalar_modulus(env, curve);
         if key.x >= modulus || key.y >= modulus {
             return Err(Error::InvalidAdminViewKey);
         }
-        if !key.is_on_curve() || key.has_small_order() {
+        if !key.is_on_curve(curve) || key.has_small_order(curve) {
             return Err(Error::InvalidAdminViewKey);
         }
         Ok(())
@@ -377,7 +373,7 @@ impl PoolGvkContract {
     /// Read-only and unauthenticated on purpose: `D` is a circuit public
     /// input and is published in every proof, so it is not secret. There is
     /// no corresponding setter — see [`DataKey::AdminViewKey`].
-    pub fn get_admin_view_key(env: &Env) -> Result<BabyJubJubPoint, Error> {
+    pub fn get_admin_view_key(env: &Env) -> Result<EdwardsPoint, Error> {
         env.storage()
             .instance()
             .get(&DataKey::AdminViewKey)

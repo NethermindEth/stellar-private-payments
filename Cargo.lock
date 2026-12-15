@@ -3971,6 +3971,7 @@ dependencies = [
  "pool-core",
  "soroban-sdk",
  "soroban-utils",
+ "stellar-private-payments-zk",
 ]
 
 [[package]]

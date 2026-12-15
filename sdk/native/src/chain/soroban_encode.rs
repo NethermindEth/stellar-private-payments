@@ -557,7 +557,7 @@ mod tests {
         c3: u32,
     ) -> GvkCiphertext {
         GvkCiphertext {
-            r: pool_gvk::gvk::BabyJubJubPoint {
+            r: pool_gvk::gvk::EdwardsPoint {
                 x: SorobanU256::from_u32(env, x),
                 y: SorobanU256::from_u32(env, y),
             },
