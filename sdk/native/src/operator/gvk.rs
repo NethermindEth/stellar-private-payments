@@ -53,13 +53,18 @@ impl GvkAuthority {
                 "GVK audit requires a pool-gvk deployment; {pool_contract_id} is configured with gvk_mode Off"
             )));
         }
-        validate_gvk_authority_key(&self.global_view_private_key, pool)
-            .map_err(|e| Error::InvalidConfig(e.to_string()))?;
+        validate_gvk_authority_key(
+            self.contract_config.curve,
+            &self.global_view_private_key,
+            pool,
+        )
+        .map_err(|e| Error::InvalidConfig(e.to_string()))?;
         self.sync
             .ensure_synced(&self.rpc, &self.storage, &self.contract_config)
             .await?;
         Ok(GvkAudit::new(
             self.storage.fork()?,
+            self.contract_config.curve,
             pool_contract_id,
             *self.global_view_private_key,
         ))

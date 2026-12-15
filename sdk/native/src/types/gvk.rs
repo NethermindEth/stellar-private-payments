@@ -5,7 +5,7 @@
 //! `circuits/src/globalViewKey.circom`. Encryption and decryption live in
 //! [`crate::zk::gvk`].
 
-use super::{Field, PolicyFlags, PoolConfigEntry};
+use super::{Curve, Field, PolicyFlags, PoolConfigEntry};
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
 
@@ -185,20 +185,30 @@ impl GvkMode {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GvkAuthoritySetting {
+    /// Proving curve whose embedded curve the key is on.
+    #[serde(default = "bn254")]
+    pub curve: Curve,
     /// Admin authority scalar `d`.
     pub private_key: Field,
     pub public_key: EdwardsPoint,
 }
 
-impl GvkAuthoritySetting {
-    /// Generate a fresh authority keypair for pool-gvk deployments.
-    pub fn generate() -> Result<Self> {
-        use crate::{types::Curve, zk::encryption::generate_random_blinding};
+/// Curve of authority settings saved before they recorded one.
+fn bn254() -> Curve {
+    Curve::Bn254
+}
 
-        let private_key = generate_random_blinding(Curve::Bn254)?;
-        let public_key = EdwardsPoint::from_priv_scalar(&private_key)
+impl GvkAuthoritySetting {
+    /// Generate a fresh authority keypair for pool-gvk deployments over
+    /// `curve`.
+    pub fn generate(curve: Curve) -> Result<Self> {
+        use crate::zk::encryption::generate_random_blinding;
+
+        let private_key = generate_random_blinding(curve)?;
+        let public_key = EdwardsPoint::from_priv_scalar(curve, &private_key)
             .ok_or_else(|| anyhow!("invalid GVK authority private key"))?;
         Ok(Self {
+            curve,
             private_key,
             public_key,
         })
@@ -206,7 +216,7 @@ impl GvkAuthoritySetting {
 
     /// Re-derive the public point and check it matches the stored copy.
     pub fn validate_consistency(&self) -> Result<()> {
-        let derived = EdwardsPoint::from_priv_scalar(&self.private_key)
+        let derived = EdwardsPoint::from_priv_scalar(self.curve, &self.private_key)
             .ok_or_else(|| anyhow!("invalid GVK authority private key"))?;
         if derived != self.public_key {
             return Err(anyhow!(
@@ -240,15 +250,20 @@ pub fn parse_gvk_circuit_stem(stem: &str) -> Result<(PolicyFlags, GvkMode)> {
     Ok((parsed.policy_flags, parsed.gvk_mode))
 }
 
-/// Ensure `d_priv` derives the GVK authority public key declared for `pool`
-pub fn validate_gvk_authority_key(d_priv: &Field, pool: &PoolConfigEntry) -> Result<()> {
+/// Ensure `d_priv` derives, over `curve`, the GVK authority public key
+/// declared for `pool`.
+pub fn validate_gvk_authority_key(
+    curve: Curve,
+    d_priv: &Field,
+    pool: &PoolConfigEntry,
+) -> Result<()> {
     let configured = pool.gvk_authority_pub_key.as_ref().ok_or_else(|| {
         anyhow!(
             "pool {} has no gvkAuthorityPubKey in deployment config",
             pool.pool_contract_id
         )
     })?;
-    let derived = EdwardsPoint::from_priv_scalar(d_priv)
+    let derived = EdwardsPoint::from_priv_scalar(curve, d_priv)
         .ok_or_else(|| anyhow!("invalid GVK authority private key"))?;
     if &derived != configured {
         return Err(anyhow!(
@@ -445,8 +460,8 @@ mod tests {
         use crate::zk::encryption::generate_random_blinding;
 
         let d_priv = generate_random_blinding(Curve::Bn254)?;
-        let pub_key = EdwardsPoint::from_priv_scalar(&d_priv).expect("derive pubkey");
-        validate_gvk_authority_key(&d_priv, &pool_entry(Some(pub_key)))?;
+        let pub_key = EdwardsPoint::from_priv_scalar(Curve::Bn254, &d_priv).expect("derive pubkey");
+        validate_gvk_authority_key(Curve::Bn254, &d_priv, &pool_entry(Some(pub_key)))?;
         Ok(())
     }
 
@@ -455,8 +470,9 @@ mod tests {
         use crate::zk::encryption::generate_random_blinding;
 
         let d_priv = generate_random_blinding(Curve::Bn254)?;
-        let err = validate_gvk_authority_key(&d_priv, &pool_entry(Some(point(7, 11))))
-            .expect_err("wrong key for configured pubkey");
+        let err =
+            validate_gvk_authority_key(Curve::Bn254, &d_priv, &pool_entry(Some(point(7, 11))))
+                .expect_err("wrong key for configured pubkey");
         assert!(
             format!("{err:#}").contains("does not match gvkAuthorityPubKey"),
             "{err:#}"
@@ -466,7 +482,7 @@ mod tests {
 
     #[test]
     fn validate_gvk_authority_key_requires_configured_pubkey() {
-        let err = validate_gvk_authority_key(&field(1), &pool_entry(None))
+        let err = validate_gvk_authority_key(Curve::Bn254, &field(1), &pool_entry(None))
             .expect_err("missing configured pubkey");
         assert!(
             format!("{err:#}").contains("no gvkAuthorityPubKey"),
@@ -506,7 +522,7 @@ mod on_chain_mode_tests {
 
     #[test]
     fn gvk_authority_setting_generate_round_trips() -> Result<()> {
-        let setting = GvkAuthoritySetting::generate()?;
+        let setting = GvkAuthoritySetting::generate(Curve::Bn254)?;
         setting.validate_consistency()?;
         let json = serde_json::to_string(&setting)?;
         let parsed: GvkAuthoritySetting = serde_json::from_str(&json)?;
@@ -515,9 +531,24 @@ mod on_chain_mode_tests {
             "round-trip through JSON changed the authority setting"
         );
         assert_eq!(
-            EdwardsPoint::from_priv_scalar(&parsed.private_key),
+            EdwardsPoint::from_priv_scalar(parsed.curve, &parsed.private_key),
             Some(parsed.public_key)
         );
+        Ok(())
+    }
+
+    /// Settings saved before the curve was recorded hold BN254 keys.
+    #[test]
+    fn gvk_authority_setting_without_a_curve_is_bn254() -> Result<()> {
+        let setting = GvkAuthoritySetting::generate(Curve::Bn254)?;
+        let mut json = serde_json::to_value(&setting)?;
+        json.as_object_mut()
+            .expect("object")
+            .remove("curve")
+            .expect("curve is serialized");
+        let parsed: GvkAuthoritySetting = serde_json::from_value(json)?;
+        assert_eq!(parsed.curve, Curve::Bn254);
+        assert!(parsed == setting);
         Ok(())
     }
 }

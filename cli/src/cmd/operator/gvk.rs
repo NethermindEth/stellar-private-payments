@@ -56,6 +56,13 @@ fn audit(
     json: bool,
 ) -> Result<()> {
     let key = read_key_file(key_file)?;
+    anyhow::ensure!(
+        key.curve == config.deployment.curve,
+        "GVK key file {} holds a {} key; the deployment is on {}",
+        key_file.display(),
+        key.curve,
+        config.deployment.curve
+    );
     let network = config.resolve_network()?;
     let client = readonly_client(config, &network)?;
     let mut audit = client
@@ -127,7 +134,7 @@ fn note_text(note: Option<&GvkAuditedNote>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stellar_private_payments::types::EdwardsPoint;
+    use stellar_private_payments::types::{Curve, EdwardsPoint};
 
     struct KeyFile(PathBuf);
 
@@ -156,7 +163,7 @@ mod tests {
 
     #[test]
     fn a_generated_key_file_is_read_back() {
-        let setting = GvkAuthoritySetting::generate().expect("generate key");
+        let setting = GvkAuthoritySetting::generate(Curve::Bn254).expect("generate key");
         let file = KeyFile::write(&setting);
         let read = read_key_file(&file.0).expect("read key file");
         assert!(read == setting);
@@ -164,8 +171,8 @@ mod tests {
 
     #[test]
     fn a_key_file_whose_public_key_does_not_match_is_refused() {
-        let mut setting = GvkAuthoritySetting::generate().expect("generate key");
-        let other = GvkAuthoritySetting::generate().expect("generate key");
+        let mut setting = GvkAuthoritySetting::generate(Curve::Bn254).expect("generate key");
+        let other = GvkAuthoritySetting::generate(Curve::Bn254).expect("generate key");
         setting.public_key = EdwardsPoint::clone(&other.public_key);
         let file = KeyFile::write(&setting);
         assert!(read_key_file(&file.0).is_err());

@@ -5,7 +5,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashSet, VecDeque};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::{gvk::GvkEvent, types::Field, zk::gvk::GvkAuditedNote};
+use crate::{
+    gvk::GvkEvent,
+    types::{Curve, Field},
+    zk::gvk::GvkAuditedNote,
+};
 
 /// Stellar RPC event ids start with a 19-character TOID (SEP-0035 operation id)
 pub(crate) const TOID_LEN: usize = 19;
@@ -58,6 +62,7 @@ struct TxGroup {
 /// drops, and both wipe it.
 pub struct GvkAudit {
     storage: crate::StorageHandle,
+    curve: Curve,
     pool_contract_id: String,
     d_priv: Zeroizing<Field>,
     after: Option<(u32, String)>,
@@ -67,13 +72,17 @@ pub struct GvkAudit {
 }
 
 impl GvkAudit {
+    /// Audits `pool_contract_id`, a pool over `curve`, with the authority
+    /// private key `d_priv`.
     pub fn new(
         storage: crate::StorageHandle,
+        curve: Curve,
         pool_contract_id: impl Into<String>,
         d_priv: Field,
     ) -> Self {
         Self {
             storage,
+            curve,
             pool_contract_id: pool_contract_id.into(),
             d_priv: Zeroizing::new(d_priv),
             after: None,
@@ -151,18 +160,21 @@ impl GvkAudit {
 
     async fn audit_group(&mut self, group: TxGroup) -> Result<GvkTxAudit> {
         let d_priv: &Field = &self.d_priv;
+        let curve = self.curve;
 
         let mut outputs = Vec::with_capacity(group.outputs.len());
         for (commitment, ciphertext) in group.outputs {
-            let note = ciphertext.decrypt_audited_for_commitment(d_priv, &commitment);
+            let note = ciphertext.decrypt_audited_for_commitment(curve, d_priv, &commitment);
             outputs.push(GvkOutputSlot { commitment, note });
         }
 
         let mut input_slots = Vec::with_capacity(group.nullifiers.len());
         let mut candidate_commitments = Vec::new();
         for (nullifier, ciphertext) in group.nullifiers {
-            let recovered = ciphertext.as_ref().and_then(|ct| ct.decrypt(d_priv).ok());
-            let computed = recovered.as_ref().and_then(|n| n.commitment_field());
+            let recovered = ciphertext
+                .as_ref()
+                .and_then(|ct| ct.decrypt(curve, d_priv).ok());
+            let computed = recovered.as_ref().and_then(|n| n.commitment_field(curve));
             if let Some(computed) = computed {
                 candidate_commitments.push(computed);
             }
@@ -240,11 +252,12 @@ fn tx_group_key(row: &GvkEvent) -> Result<(u32, String)> {
 
 /// Decrypt and verify the output note carried by a `NewCommitmentEvent`.
 pub fn audit_commitment_event(
+    curve: Curve,
     admin_private_key: &Field,
     event: &crate::types::NewCommitmentEvent,
 ) -> Option<GvkAuditedNote> {
     let ciphertext = event.gvk_ciphertext.as_ref()?;
-    ciphertext.decrypt_audited_for_commitment(admin_private_key, &event.commitment)
+    ciphertext.decrypt_audited_for_commitment(curve, admin_private_key, &event.commitment)
 }
 
 #[cfg(test)]
@@ -327,15 +340,15 @@ mod tests {
     #[test]
     fn audit_commitment_event_roundtrip() -> anyhow::Result<()> {
         let d_priv = field(0xA11CE);
-        let admin = EdwardsPoint::from_priv_scalar(&d_priv).expect("valid admin key");
-        let nonce = generate_gvk_nonce()?;
+        let admin = EdwardsPoint::from_priv_scalar(Curve::Bn254, &d_priv).expect("valid admin key");
+        let nonce = generate_gvk_nonce(Curve::Bn254)?;
         let note = GvkNote::new(
             field(0xBEEF),
             5_000_000u128.into(),
             field(0x1234),
             field(99),
         );
-        let ct = note.encrypt(&admin, &nonce, 2)?;
+        let ct = note.encrypt(Curve::Bn254, &admin, &nonce, 2)?;
         let commitment = commitment_for(&note)?;
 
         let event = NewCommitmentEvent {
@@ -346,7 +359,8 @@ mod tests {
             gvk_ciphertext: Some(ct),
         };
 
-        let audited = audit_commitment_event(&d_priv, &event).expect("audit output note");
+        let audited =
+            audit_commitment_event(Curve::Bn254, &d_priv, &event).expect("audit output note");
         assert_eq!(audited.note.pk, note.pk);
         assert_eq!(audited.note.amount()?, 5_000_000u128.into());
         assert_eq!(audited.note.blinding, note.blinding);
@@ -357,9 +371,9 @@ mod tests {
     #[test]
     fn audit_commitment_event_rejects_tampered_ciphertext() -> anyhow::Result<()> {
         let d_priv = field(0xA11CE);
-        let admin = EdwardsPoint::from_priv_scalar(&d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(Curve::Bn254, &d_priv).expect("valid admin key");
         let note = GvkNote::new(field(1), 1u128.into(), field(2), field(3));
-        let mut ct = note.encrypt(&admin, &field(4), 0)?;
+        let mut ct = note.encrypt(Curve::Bn254, &admin, &field(4), 0)?;
         ct.c1 = field(0xFFFF);
 
         let event = NewCommitmentEvent {
@@ -370,7 +384,7 @@ mod tests {
             gvk_ciphertext: Some(ct),
         };
 
-        assert!(audit_commitment_event(&d_priv, &event).is_none());
+        assert!(audit_commitment_event(Curve::Bn254, &d_priv, &event).is_none());
         Ok(())
     }
 
@@ -389,14 +403,14 @@ mod tests {
     async fn cursor_audits_output_note() -> anyhow::Result<()> {
         let (path, storage) = open_audit_db("output")?;
         let d_priv = field(0xA11CE);
-        let admin = EdwardsPoint::from_priv_scalar(&d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(Curve::Bn254, &d_priv).expect("valid admin key");
         let note = GvkNote::new(
             field(0xBEEF),
             NoteAmount::from(5_000_000u128),
             field(0x1234),
             field(99),
         );
-        let ct = note.encrypt(&admin, &generate_gvk_nonce()?, 0)?;
+        let ct = note.encrypt(Curve::Bn254, &admin, &generate_gvk_nonce(Curve::Bn254)?, 0)?;
         let commitment = commitment_for(&note)?;
         let event_id = tx_event_id("0000000000000000001", 0);
 
@@ -415,7 +429,12 @@ mod tests {
             }])
         })?;
 
-        let mut audit = GvkAudit::new(crate::StorageHandle::from(storage), "CPOOL", d_priv);
+        let mut audit = GvkAudit::new(
+            crate::StorageHandle::from(storage),
+            Curve::Bn254,
+            "CPOOL",
+            d_priv,
+        );
         let tx = audit.next_tx().await?.expect("one tx");
         assert_eq!(tx.outputs.len(), 1);
         let output = tx.outputs[0].note.as_ref().expect("recovered output note");
@@ -438,7 +457,7 @@ mod tests {
     async fn cursor_audits_traceable_input() -> anyhow::Result<()> {
         let (path, storage) = open_audit_db("traceable")?;
         let d_priv = field(0x510);
-        let admin = EdwardsPoint::from_priv_scalar(&d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(Curve::Bn254, &d_priv).expect("valid admin key");
 
         let spent = GvkNote::new(
             field(0xABC),
@@ -447,11 +466,11 @@ mod tests {
             field(5),
         );
         let spent_commitment = commitment_for(&spent)?;
-        let spent_ct = spent.encrypt(&admin, &field(9), 0)?;
+        let spent_ct = spent.encrypt(Curve::Bn254, &admin, &field(9), 0)?;
 
         let output = GvkNote::new(field(1), NoteAmount::from(10u128), field(2), field(3));
         let output_commitment = commitment_for(&output)?;
-        let output_ct = output.encrypt(&admin, &field(8), 0)?;
+        let output_ct = output.encrypt(Curve::Bn254, &admin, &field(8), 0)?;
 
         let prior_id = tx_event_id("0000000000000000000", 0);
         let toid = "0000000000000000002";
@@ -491,7 +510,12 @@ mod tests {
             }])
         })?;
 
-        let mut audit = GvkAudit::new(crate::StorageHandle::from(storage), "CPOOL", d_priv);
+        let mut audit = GvkAudit::new(
+            crate::StorageHandle::from(storage),
+            Curve::Bn254,
+            "CPOOL",
+            d_priv,
+        );
         let tx = audit.next_tx().await?.expect("transact tx");
         assert_eq!(tx.outputs.len(), 1);
         assert_eq!(tx.inputs.len(), 1);

@@ -921,10 +921,10 @@ where
         let mut in_salts = [Field::ZERO; N_INPUTS];
         let mut out_salts = [Field::ZERO; N_OUTPUTS];
         for salt in &mut in_salts {
-            *salt = generate_gvk_salt()?;
+            *salt = generate_gvk_salt(C::ID)?;
         }
         for salt in &mut out_salts {
-            *salt = generate_gvk_salt()?;
+            *salt = generate_gvk_salt(C::ID)?;
         }
         circuit.set_array(
             "inSalt",
@@ -970,7 +970,7 @@ where
     } else {
         let admin = admin_view_key.as_ref().expect("validated above");
         let nonce = Field::try_from_be_bytes(ext_data_hash_be)?;
-        let (outputs, inputs) = build_transact_gvk_ciphertexts(
+        let (outputs, inputs) = build_transact_gvk_ciphertexts::<C>(
             gvk_mode,
             admin,
             &nonce,
@@ -1020,7 +1020,7 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_transact_gvk_ciphertexts(
+fn build_transact_gvk_ciphertexts<C: ProvingCurve>(
     gvk_mode: GvkMode,
     admin: &EdwardsPoint,
     nonce: &Field,
@@ -1042,7 +1042,7 @@ fn build_transact_gvk_ciphertexts(
             blinding: out.blinding,
             salt: out_salts[k],
         };
-        outputs.push(note.encrypt(admin, nonce, N_INPUTS.saturating_add(k))?);
+        outputs.push(note.encrypt_over::<C>(admin, nonce, N_INPUTS.saturating_add(k))?);
     }
 
     let mut inputs = Vec::with_capacity(N_INPUTS);
@@ -1054,7 +1054,7 @@ fn build_transact_gvk_ciphertexts(
                 blinding: inp.blinding,
                 salt: in_salts[k],
             };
-            inputs.push(note.encrypt(admin, nonce, k)?);
+            inputs.push(note.encrypt_over::<C>(admin, nonce, k)?);
         }
     }
 
@@ -1929,8 +1929,11 @@ mod tests {
     }
 
     fn test_admin_key() -> EdwardsPoint {
-        EdwardsPoint::from_priv_scalar(&Field::try_from_le_bytes([0x11; 32]).expect("admin scalar"))
-            .expect("valid admin key")
+        EdwardsPoint::from_priv_scalar(
+            Curve::Bn254,
+            &Field::try_from_le_bytes([0x11; 32]).expect("admin scalar"),
+        )
+        .expect("valid admin key")
     }
 
     fn fixed_ext_data_hash(_ext: &ExtData, _pool: &str, _token: &str) -> Result<[u8; 32]> {
