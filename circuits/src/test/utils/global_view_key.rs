@@ -12,11 +12,11 @@
 #![allow(clippy::arithmetic_side_effects)]
 
 use ark_bn254::Fr as Scalar;
-use zk_primitives::{Bn254, ProvingCurve, edwards};
+use zk_primitives::{Bn254, EmbeddedPoint, ProvingCurve};
 
 use super::general::poseidon2_hash3;
 
-pub type Point = edwards::Point<<Bn254 as ProvingCurve>::Embedded>;
+pub type Point = EmbeddedPoint<Bn254>;
 
 fn mul(p: Point, k: Scalar) -> Point {
     p.checked_mul(k)

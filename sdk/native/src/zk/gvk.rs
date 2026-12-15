@@ -23,10 +23,7 @@ use crate::{
 use anyhow::{Result, anyhow, bail};
 use ark_ff::Zero;
 use serde::{Deserialize, Serialize};
-use zk_primitives::{ProvingCurve, edwards, with_curve};
-
-/// A point of `C`'s embedded curve.
-type Point<C> = edwards::Point<<C as ProvingCurve>::Embedded>;
+use zk_primitives::{EmbeddedPoint, ProvingCurve, with_curve};
 
 /// Domain separation for the `r` derivation chain.
 const DOM_R: u64 = 0x05;
@@ -96,7 +93,7 @@ impl GvkNote {
             .map(C::Fr::from)
             .map_err(|_| anyhow!("note encryption index {idx} exceeds u64"))?;
         let r = self.derive_r::<C>(d, nonce, idx)?;
-        let big_r = Point::<C>::generator()
+        let big_r = EmbeddedPoint::<C>::generator()
             .checked_mul(r)
             .ok_or_else(|| anyhow!("failed to derive ephemeral public key"))?;
         let shared = shared_secret::<C>(r, d)
@@ -113,7 +110,12 @@ impl GvkNote {
         })
     }
 
-    fn derive_r<C: ProvingCurve>(&self, d: Point<C>, nonce: C::Fr, idx: C::Fr) -> Result<C::Fr> {
+    fn derive_r<C: ProvingCurve>(
+        &self,
+        d: EmbeddedPoint<C>,
+        nonce: C::Fr,
+        idx: C::Fr,
+    ) -> Result<C::Fr> {
         let dom = Some(C::Fr::from(DOM_R));
         let pk = field_to_scalar::<C::Fr>(&self.pk)?;
         let amount = field_to_scalar::<C::Fr>(&self.amount)?;
@@ -334,19 +336,19 @@ impl EdwardsPoint {
     /// Returns `scalar` times the generator of `curve`'s embedded curve.
     pub fn from_priv_scalar(curve: Curve, scalar: &Field) -> Option<Self> {
         with_curve!(curve, C => {
-            let p = Point::<C>::generator().checked_mul(field_to_scalar(scalar).ok()?)?;
+            let p = EmbeddedPoint::<C>::generator().checked_mul(field_to_scalar(scalar).ok()?)?;
             Some(Self::from_point::<C>(p))
         })
     }
 
-    fn to_point<C: ProvingCurve>(&self) -> Result<Point<C>> {
-        Ok(Point::<C>::new(
+    fn to_point<C: ProvingCurve>(&self) -> Result<EmbeddedPoint<C>> {
+        Ok(EmbeddedPoint::<C>::new(
             field_to_scalar(&self.x)?,
             field_to_scalar(&self.y)?,
         ))
     }
 
-    fn from_point<C: ProvingCurve>(p: Point<C>) -> Self {
+    fn from_point<C: ProvingCurve>(p: EmbeddedPoint<C>) -> Self {
         Self {
             x: scalar_to_field(&p.x),
             y: scalar_to_field(&p.y),
@@ -375,7 +377,9 @@ pub fn validate_deployable_global_view_public_key(
     Ok(())
 }
 
-fn global_view_public_key_point<C: ProvingCurve>(admin_pub_key: &EdwardsPoint) -> Result<Point<C>> {
+fn global_view_public_key_point<C: ProvingCurve>(
+    admin_pub_key: &EdwardsPoint,
+) -> Result<EmbeddedPoint<C>> {
     let point = admin_pub_key.to_point::<C>()?;
     if !point.is_on_curve() {
         bail!("admin public key is not on the curve");
@@ -402,11 +406,11 @@ pub fn generate_gvk_nonce(curve: Curve) -> Result<Field> {
 /// Returns `k·(h·P)` for the cofactor `h`, which equals `h·(k·P)` on the
 /// curve; clearing the cofactor of the public `P` first keeps the
 /// variable-time inversions off the secret `k`.
-fn shared_secret<C: ProvingCurve>(k: C::Fr, p: Point<C>) -> Option<Point<C>> {
+fn shared_secret<C: ProvingCurve>(k: C::Fr, p: EmbeddedPoint<C>) -> Option<EmbeddedPoint<C>> {
     p.mul_by_cofactor()?.checked_mul(k)
 }
 
-fn keystream<C: ProvingCurve>(s: Point<C>) -> [C::Fr; 3] {
+fn keystream<C: ProvingCurve>(s: EmbeddedPoint<C>) -> [C::Fr; 3] {
     let perm = C::poseidon2_t4(&[s.x, s.y, C::Fr::zero(), C::Fr::from(DOM_KDF)]);
     [perm[0], perm[1], perm[2]]
 }
@@ -421,13 +425,14 @@ mod tests {
     const CURVE: Curve = Curve::Bn254;
     type Scalar = <Bn254 as ProvingCurve>::Fr;
 
-    fn coords(p: &EdwardsPoint) -> (Scalar, Scalar) {
-        let p = p.to_point::<Bn254>().expect("in range");
-        (p.x, p.y)
+    fn from_coords(x: Scalar, y: Scalar) -> EdwardsPoint {
+        EdwardsPoint::from_point::<Bn254>(EmbeddedPoint::<Bn254>::new(x, y))
     }
 
-    fn from_coords(x: Scalar, y: Scalar) -> EdwardsPoint {
-        EdwardsPoint::from_point::<Bn254>(Point::<Bn254>::new(x, y))
+    /// `P + (0, -1)`, which is `(-x, -y)`.
+    fn torsion_shifted(p: &EdwardsPoint) -> EdwardsPoint {
+        let p = p.to_point::<Bn254>().expect("in range");
+        from_coords(-p.x, -p.y)
     }
 
     fn field(value: u64) -> Field {
@@ -507,9 +512,7 @@ mod tests {
         let admin = EdwardsPoint::from_priv_scalar(CURVE, &d_priv).expect("valid admin key");
         let note = sample_note();
         let mut ct = note.encrypt(CURVE, &admin, &field(42), 0)?;
-        // `R + (0, -1)` is `(-x, -y)`.
-        let (x, y) = coords(&ct.r);
-        ct.r = from_coords(-x, -y);
+        ct.r = torsion_shifted(&ct.r);
         let recovered = ct.decrypt(CURVE, &d_priv)?;
         assert_eq!(recovered.pk, note.pk);
         assert_eq!(recovered.amount, note.amount);
@@ -690,11 +693,6 @@ mod tests {
     }
 
     /// `D + (0, -1)` is `(-x, -y)`.
-    fn torsion_shifted(admin: &EdwardsPoint) -> EdwardsPoint {
-        let (x, y) = coords(admin);
-        from_coords(-x, -y)
-    }
-
     /// The circuit clears the torsion (`S = r·8·D`), so the admin still
     /// decrypts with `d`. Only deployment refuses the key.
     #[test]

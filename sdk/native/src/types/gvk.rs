@@ -226,6 +226,17 @@ impl GvkAuthoritySetting {
         Ok(())
     }
 
+    /// Fails unless the key is on `curve`'s embedded curve.
+    pub fn ensure_curve(&self, curve: Curve) -> Result<()> {
+        if self.curve != curve {
+            return Err(anyhow!(
+                "GVK authority key is on {}, the deployment is on {curve}",
+                self.curve
+            ));
+        }
+        Ok(())
+    }
+
     pub fn matches_config(&self, configured: &EdwardsPoint) -> bool {
         self.public_key == *configured
     }

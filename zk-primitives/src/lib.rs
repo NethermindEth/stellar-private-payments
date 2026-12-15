@@ -19,7 +19,7 @@ pub mod soroban;
 pub mod witness;
 
 pub use curve::{Curve, UnknownCurve};
-pub use proving::{Bn254, ProvingCurve};
+pub use proving::{Bn254, EmbeddedPoint, ProvingCurve};
 
 /// Evaluates `$body` with `$C` naming the [`ProvingCurve`] type of the runtime
 /// [`Curve`] `$curve`.

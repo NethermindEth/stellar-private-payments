@@ -508,7 +508,7 @@ mod tests {
     }
 
     #[test]
-    fn baby_jub_jub_point_decodes_x_and_y() {
+    fn edwards_point_decodes_x_and_y() {
         let x = Field(U256::from(7u64));
         let y = Field(U256::from(11u64));
         let scval = baby_jub_jub_point_scval(field_to_scval_u256(x), field_to_scval_u256(y));
@@ -520,7 +520,7 @@ mod tests {
     }
 
     #[test]
-    fn baby_jub_jub_point_rejects_missing_field() {
+    fn edwards_point_rejects_missing_field() {
         let sym = |s: &str| xdr::ScVal::Symbol(xdr::ScSymbol(s.try_into().expect("symbol")));
         let entries = xdr::ScMap(
             vec![xdr::ScMapEntry {
@@ -537,7 +537,7 @@ mod tests {
     }
 
     #[test]
-    fn baby_jub_jub_point_rejects_non_map_scval() {
+    fn edwards_point_rejects_non_map_scval() {
         let err =
             scval_to_edwards_point(&xdr::ScVal::Void).expect_err("non-map ScVal must be rejected");
         assert!(matches!(err, Error::UnexpectedScVal(_)));

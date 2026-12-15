@@ -56,13 +56,8 @@ fn audit(
     json: bool,
 ) -> Result<()> {
     let key = read_key_file(key_file)?;
-    anyhow::ensure!(
-        key.curve == config.deployment.curve,
-        "GVK key file {} holds a {} key; the deployment is on {}",
-        key_file.display(),
-        key.curve,
-        config.deployment.curve
-    );
+    key.ensure_curve(config.deployment.curve)
+        .with_context(|| format!("GVK key file {}", key_file.display()))?;
     let network = config.resolve_network()?;
     let client = readonly_client(config, &network)?;
     let mut audit = client

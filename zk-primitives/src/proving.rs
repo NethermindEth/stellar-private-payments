@@ -1,6 +1,6 @@
 use crate::{
     Curve,
-    edwards::{BabyJubJub, EdwardsParams},
+    edwards::{self, BabyJubJub, EdwardsParams},
 };
 use ark_ec::{
     pairing::Pairing,
@@ -12,6 +12,9 @@ use core::fmt::Debug;
 mod sealed {
     pub trait Sealed {}
 }
+
+/// A point of `C`'s embedded twisted Edwards curve.
+pub type EmbeddedPoint<C> = edwards::Point<<C as ProvingCurve>::Embedded>;
 
 /// A [`Curve`] as types, for code generic over the proving curve.
 ///

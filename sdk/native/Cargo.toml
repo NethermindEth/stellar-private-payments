@@ -94,7 +94,6 @@ sha2 = { workspace = true, features = ["zeroize"] }
 sha3 = { version = "0.12", default-features = false }
 stellar-strkey = "0.0.18"
 stellar-xdr = { workspace = true }
-subtle = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
 tracing = { workspace = true, features = ["attributes"] }

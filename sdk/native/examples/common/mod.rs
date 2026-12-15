@@ -501,12 +501,9 @@ pub fn load_or_create_gvk_authority(
         setting
             .validate_consistency()
             .map_err(|e| format!("invalid stored GVK authority key: {e}"))?;
-        if setting.curve != curve {
-            return Err(format!(
-                "stored GVK authority key is for {}, the deployment is on {curve}; set SPP_GVK_REGENERATE=1",
-                setting.curve
-            ));
-        }
+        setting
+            .ensure_curve(curve)
+            .map_err(|e| format!("{e}; set SPP_GVK_REGENERATE=1"))?;
         return Ok(setting);
     }
 
