@@ -206,9 +206,7 @@ passing a `.tar` to `init`, `contribute` and `finalize`, and a directory to
 `target/circuits-artifacts/`, or from the directory given with `--circuit`.
 
 Each round is a single `round_NNNN.tar` holding `<circuit>.zkey` for every
-circuit and a `ceremony.json` manifest. Name the output `round_NNNN.tar.zst`
-instead to write it compressed with zstd. Inputs are read either way, whatever
-their name, and the manifest and its hash do not depend on the compression.
+circuit and a `ceremony.json` manifest:
 
 ```json
 {
