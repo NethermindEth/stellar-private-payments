@@ -18,7 +18,7 @@ use contract_types::{Curve, Groth16Proof};
 use pool_core::{
     ASPMembershipClient, ASPNonMembershipClient, CircomGroth16VerifierClient, N_INPUT_NULLIFIERS,
     amounts,
-    clients::runs_wasm,
+    clients::{asp_membership_on, asp_non_membership_on, runs_wasm, verifier_on},
     events::{
         AspMembershipUpdated, AspNonMembershipUpdated, DepositPauseChanged, DepositPauseRepeated,
         FeesClaimed,
@@ -99,6 +99,8 @@ pub enum Error {
     InvalidPayee = 24,
     /// The proof's nullifier count differs from the circuit's input count
     WrongNullifierCount = 25,
+    /// The verifier or an association set is over another curve
+    CurveMismatch = 26,
 }
 
 impl From<MerkleError> for Error {
@@ -170,6 +172,8 @@ pub(crate) enum DataKey {
     PolicyFlags,
     /// Privacy key derivation domain. Immutable.
     KdfDomain,
+    /// Curve of the pool's proofs and hashes
+    Curve,
     /// Admin's Global View Key public point `D`, fixed at construction.
     ///
     /// No setter. An admin transfer moves only the admin address, so a former
@@ -265,6 +269,8 @@ impl PoolGvkContract {
     ///
     /// Returns [`Error::InvalidPolicyFlags`] for an unsupported bit,
     /// [`Error::TreeCodeMismatch`] if a tree runs other code,
+    /// [`Error::CurveMismatch`] if the verifier or a tree is over another
+    /// curve than `curve`,
     /// [`Error::WrongExtAmount`] for a negative fee or minimum, or for a fee
     /// and minimum that together exceed the maximum,
     /// [`Error::InvalidGvkMode`] for an unsupported mode,
@@ -274,6 +280,7 @@ impl PoolGvkContract {
         env: Env,
         admin: Address,
         token: Address,
+        curve: Curve,
         verifier: Address,
         asp_membership: Address,
         asp_non_membership: Address,
@@ -296,6 +303,12 @@ impl PoolGvkContract {
         {
             return Err(Error::TreeCodeMismatch);
         }
+        if !verifier_on(&env, &verifier, curve)
+            || !asp_membership_on(&env, &asp_membership, curve)
+            || !asp_non_membership_on(&env, &asp_non_membership, curve)
+        {
+            return Err(Error::CurveMismatch);
+        }
         if fee < 0 || minimum_deposit_amount < 0 {
             return Err(Error::WrongExtAmount);
         }
@@ -309,10 +322,11 @@ impl PoolGvkContract {
         if !gvk::is_valid(gvk_mode) {
             return Err(Error::InvalidGvkMode);
         }
-        Self::validate_admin_view_key(&env, &admin_view_key)?;
+        Self::validate_admin_view_key(&env, curve, &admin_view_key)?;
         env.storage().persistent().set(&DataKey::Admin, &admin);
         let instance = env.storage().instance();
         instance.set(&DataKey::Token, &token);
+        instance.set(&DataKey::Curve, &curve);
         instance.set(&DataKey::Verifier, &verifier);
         instance.set(&DataKey::ASPMembership, &asp_membership);
         instance.set(&DataKey::ASPNonMembership, &asp_non_membership);
@@ -331,7 +345,7 @@ impl PoolGvkContract {
         instance.set(&DataKey::DepositsPaused, &false);
         totals::init(&env);
 
-        MerkleTreeWithHistory::init(&env, Self::get_curve(&env), levels)?;
+        MerkleTreeWithHistory::init(&env, curve, levels)?;
 
         Ok(())
     }
@@ -343,8 +357,12 @@ impl PoolGvkContract {
     ///
     /// Requires canonical coordinates, a point on the curve, and `8·D` not the
     /// identity: the same conditions the circuit enforces on every proof.
-    fn validate_admin_view_key(env: &Env, key: &BabyJubJubPoint) -> Result<(), Error> {
-        let modulus = scalar_modulus(env, Self::get_curve(env));
+    fn validate_admin_view_key(
+        env: &Env,
+        curve: Curve,
+        key: &BabyJubJubPoint,
+    ) -> Result<(), Error> {
+        let modulus = scalar_modulus(env, curve);
         if key.x >= modulus || key.y >= modulus {
             return Err(Error::InvalidAdminViewKey);
         }
@@ -387,9 +405,16 @@ impl PoolGvkContract {
         Self::load_policy_flags(env)
     }
 
-    /// The curve of this pool's proofs and hashes.
-    fn get_curve(_env: &Env) -> Curve {
-        Curve::Bn254
+    /// Returns the curve of the pool's proofs and hashes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NotInitialized`] if the constructor has not run.
+    pub fn get_curve(env: &Env) -> Result<Curve, Error> {
+        env.storage()
+            .instance()
+            .get(&DataKey::Curve)
+            .ok_or(Error::NotInitialized)
     }
 
     fn load_policy_flags(env: &Env) -> Result<u32, Error> {
@@ -627,8 +652,9 @@ impl PoolGvkContract {
     /// # Errors
     ///
     /// Returns [`Error::TreeCodeMismatch`] if the tree does not run the Wasm
-    /// fixed at construction, and [`Error::NotInitialized`] if the admin,
-    /// the hash, or the current tree is not stored.
+    /// fixed at construction, [`Error::CurveMismatch`] if it is over another
+    /// curve than the pool, and [`Error::NotInitialized`] if the admin, the
+    /// hash, the curve, or the current tree is not stored.
     ///
     /// # Panics
     ///
@@ -638,6 +664,9 @@ impl PoolGvkContract {
         let (wasm_hash, _) = Self::get_asp_wasm_hashes(env)?;
         if !runs_wasm(&new_asp_membership, &wasm_hash) {
             return Err(Error::TreeCodeMismatch);
+        }
+        if !asp_membership_on(env, &new_asp_membership, Self::get_curve(env)?) {
+            return Err(Error::CurveMismatch);
         }
         let old_tree = Self::get_asp_membership(env)?;
         env.storage()
@@ -659,8 +688,9 @@ impl PoolGvkContract {
     /// # Errors
     ///
     /// Returns [`Error::TreeCodeMismatch`] if the tree does not run the Wasm
-    /// fixed at construction, and [`Error::NotInitialized`] if the admin,
-    /// the hash, or the current tree is not stored.
+    /// fixed at construction, [`Error::CurveMismatch`] if it is over another
+    /// curve than the pool, and [`Error::NotInitialized`] if the admin, the
+    /// hash, the curve, or the current tree is not stored.
     ///
     /// # Panics
     ///
@@ -673,6 +703,9 @@ impl PoolGvkContract {
         let (_, wasm_hash) = Self::get_asp_wasm_hashes(env)?;
         if !runs_wasm(&new_asp_non_membership, &wasm_hash) {
             return Err(Error::TreeCodeMismatch);
+        }
+        if !asp_non_membership_on(env, &new_asp_non_membership, Self::get_curve(env)?) {
+            return Err(Error::CurveMismatch);
         }
         let old_tree = Self::get_asp_non_membership(env)?;
         env.storage()
@@ -786,7 +819,7 @@ impl PoolGvkContract {
     /// `public_amount = ext_amount` in the scalar field, wrapping negative
     /// values to `r - |ext_amount|`.
     fn calculate_public_amount(env: &Env, ext_amount: I256) -> Result<U256, Error> {
-        amounts::calculate_public_amount(env, Self::get_curve(env), ext_amount)
+        amounts::calculate_public_amount(env, Self::get_curve(env)?, ext_amount)
             .ok_or(Error::WrongExtAmount)
     }
 
@@ -894,7 +927,7 @@ impl PoolGvkContract {
             env,
             proof,
             policy_flags,
-            &scalar_modulus(env, Self::get_curve(env)),
+            &scalar_modulus(env, Self::get_curve(env)?),
         )?;
 
         let ext_data_hash = U256::from_be_bytes(env, proof.ext_data_hash.as_ref());
@@ -1061,7 +1094,7 @@ impl PoolGvkContract {
         // `ExtData` on the same pool share a nonce. The per-note salt keeps the
         // ephemeral scalar distinct.
         let token = Self::get_token(env)?;
-        let ext_hash = hash_ext_data(env, Self::get_curve(env), &ext_data, &token);
+        let ext_hash = hash_ext_data(env, Self::get_curve(env)?, &ext_data, &token);
         if ext_hash != proof.ext_data_hash {
             return Err(Error::WrongExtHash);
         }
@@ -1130,7 +1163,7 @@ impl PoolGvkContract {
         // 9. Insert new commitments into Merkle tree
         let (idx_0, idx_1) = MerkleTreeWithHistory::insert_two_leaves(
             env,
-            Self::get_curve(env),
+            Self::get_curve(env)?,
             proof.output_commitment0.clone(),
             proof.output_commitment1.clone(),
         )?;

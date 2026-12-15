@@ -19,8 +19,8 @@ use circuits::test::utils::{
 use num_bigint::{BigInt, BigUint};
 use pool::{ExtData, PoolContract, PoolContractClient, Proof, hash_ext_data};
 use soroban_sdk::{
-    Address, Bytes, BytesN, ConstructorArgs, ContractExecutable, Env, Executable, I256, U256,
-    Vec as SorobanVec, testutils::Address as _,
+    Address, Bytes, BytesN, ConstructorArgs, ContractExecutable, Env, Executable, I256, IntoVal,
+    U256, Vec as SorobanVec, testutils::Address as _,
 };
 use stellar_private_payments::{
     types::{PolicyFlags, SMT_DEPTH},
@@ -251,29 +251,41 @@ pub fn deploy_contracts_with_fee(env: &Env, fee: i128, minimum: i128) -> Deploye
         ASPMembership,
         (
             admin.clone(),
+            contract_types::Curve::Bn254,
             u32::try_from(ASP_MEMBERSHIP_LEVELS).expect("ASP_MEMBERSHIP_LEVELS fits in u32"),
         ),
     );
 
-    let asp_non_membership = env.register(ASPNonMembership, (admin.clone(),));
+    let asp_non_membership = env.register(
+        ASPNonMembership,
+        (admin.clone(), contract_types::Curve::Bn254),
+    );
 
     let max_deposit = U256::from_u32(env, MAX_DEPOSIT);
     let pool = env.register(
         PoolContract,
-        (
-            admin,
-            token_address.clone(),
-            verifier_address.clone(),
-            asp_membership.clone(),
-            asp_non_membership.clone(),
-            wasm_hash(&asp_membership),
-            wasm_hash(&asp_non_membership),
-            fee,
-            minimum,
-            max_deposit,
-            u32::try_from(LEVELS).expect("Failed to convert LEVELS to u32"),
-            (PolicyFlags::ALLOWLIST | PolicyFlags::BLOCKLIST).bits(),
-            soroban_sdk::String::from_str(env, "tests"),
+        SorobanVec::<soroban_sdk::Val>::from_array(
+            env,
+            [
+                admin.into_val(env),
+                token_address.into_val(env),
+                contract_types::Curve::Bn254.into_val(env),
+                verifier_address.into_val(env),
+                asp_membership.into_val(env),
+                asp_non_membership.into_val(env),
+                wasm_hash(&asp_membership).into_val(env),
+                wasm_hash(&asp_non_membership).into_val(env),
+                fee.into_val(env),
+                minimum.into_val(env),
+                max_deposit.into_val(env),
+                u32::try_from(LEVELS)
+                    .expect("Failed to convert LEVELS to u32")
+                    .into_val(env),
+                (PolicyFlags::ALLOWLIST | PolicyFlags::BLOCKLIST)
+                    .bits()
+                    .into_val(env),
+                soroban_sdk::String::from_str(env, "tests").into_val(env),
+            ],
         ),
     );
 

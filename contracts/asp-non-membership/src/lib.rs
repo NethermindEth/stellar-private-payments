@@ -39,14 +39,16 @@ use soroban_utils::{
 
 /// Storage keys for contract data
 ///
-/// [`DataKey::Root`] is an instance key. [`DataKey::Admin`],
-/// [`DataKey::PendingAdmin`], and [`DataKey::Node`] are persistent keys.
-/// `PendingAdmin` is present only while an admin transfer is pending.
+/// [`DataKey::Curve`] and [`DataKey::Root`] are instance keys.
+/// [`DataKey::Admin`], [`DataKey::PendingAdmin`], and [`DataKey::Node`] are
+/// persistent keys. `PendingAdmin` is present only while an admin transfer is
+/// pending.
 #[contracttype]
 #[derive(Clone, Debug)]
 enum DataKey {
     Admin,
     PendingAdmin,
+    Curve,
     Root,
     Node(U256), // Node hash -> U256 (value)
 }
@@ -123,13 +125,15 @@ impl ASPNonMembership {
     ///
     /// * `env` - The Soroban environment
     /// * `admin` - Address that will have permission to modify the tree
+    /// * `curve` - Curve the tree hashes over
     ///
     /// # Returns
     ///
     /// Returns `Ok(())` on success
-    pub fn __constructor(env: Env, admin: Address) -> Result<(), Error> {
+    pub fn __constructor(env: Env, admin: Address, curve: Curve) -> Result<(), Error> {
         env.storage().persistent().set(&DataKey::Admin, &admin);
         let instance = env.storage().instance();
+        instance.set(&DataKey::Curve, &curve);
         // Initialize with empty root (zero)
         let zero = U256::from_u32(&env, 0u32);
         instance.set(&DataKey::Root, &zero);
@@ -219,15 +223,16 @@ impl ASPNonMembership {
     /// # Arguments
     ///
     /// * `env` - The Soroban environment
+    /// * `curve` - The tree's curve
     /// * `key` - Leaf key as U256
     /// * `value` - Leaf value as U256
     ///
     /// # Returns
     ///
     /// Returns the leaf hash as a U256 value
-    fn hash_leaf(env: &Env, key: U256, value: U256) -> U256 {
+    fn hash_leaf(env: &Env, curve: Curve, key: U256, value: U256) -> U256 {
         let one = U256::from_u32(env, 1u32);
-        poseidon2_hash2(env, Self::get_curve(env), key, value, Some(one))
+        poseidon2_hash2(env, curve, key, value, Some(one))
     }
 
     /// Hash an internal node using Poseidon2 compression
@@ -239,26 +244,37 @@ impl ASPNonMembership {
     /// # Arguments
     ///
     /// * `env` - The Soroban environment
+    /// * `curve` - The tree's curve
     /// * `left` - Left child hash as U256
     /// * `right` - Right child hash as U256
     ///
     /// # Returns
     ///
     /// Returns the internal node hash as a U256 value
-    fn hash_internal(env: &Env, left: U256, right: U256) -> U256 {
-        poseidon2_compress(env, Self::get_curve(env), left, right)
+    fn hash_internal(env: &Env, curve: Curve, left: U256, right: U256) -> U256 {
+        poseidon2_compress(env, curve, left, right)
     }
 
-    /// The curve of this tree's hashes.
-    fn get_curve(_env: &Env) -> Curve {
-        Curve::Bn254
+    /// Returns the curve the tree hashes over.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NotInitialized`] if the constructor has not run.
+    pub fn get_curve(env: &Env) -> Result<Curve, Error> {
+        env.storage()
+            .instance()
+            .get(&DataKey::Curve)
+            .ok_or(Error::NotInitialized)
     }
 
-    fn check_key(env: &Env, key: &U256) -> Result<(), Error> {
-        if *key >= scalar_modulus(env, Self::get_curve(env)) {
+    /// Returns the tree's curve, or [`Error::KeyOutOfRange`] if `key` is not
+    /// below its scalar modulus.
+    fn check_key(env: &Env, key: &U256) -> Result<Curve, Error> {
+        let curve = Self::get_curve(env)?;
+        if *key >= scalar_modulus(env, curve) {
             return Err(Error::KeyOutOfRange);
         }
-        Ok(())
+        Ok(curve)
     }
 
     /// Split a key into 256 bits from LSB to MSB
@@ -495,7 +511,7 @@ impl ASPNonMembership {
     /// Inserts one key-value pair without checking authorization.
     #[allow(clippy::cast_possible_truncation)]
     fn insert(env: &Env, key: U256, value: U256) -> Result<(), Error> {
-        Self::check_key(env, &key)?;
+        let curve = Self::check_key(env, &key)?;
         let store = env.storage().persistent();
         let instance = env.storage().instance();
         let root: U256 = instance
@@ -534,6 +550,7 @@ impl ASPNonMembership {
             }
             rt_old = Self::hash_leaf(
                 env,
+                curve,
                 find_result.not_found_key.clone(),
                 find_result.not_found_value.clone(),
             );
@@ -546,7 +563,7 @@ impl ASPNonMembership {
         }
 
         // Insert the new leaf
-        let mut rt = Self::hash_leaf(env, key.clone(), value.clone());
+        let mut rt = Self::hash_leaf(env, curve, key.clone(), value.clone());
         let leaf_node = vec![env, U256::from_u32(env, 1u32), key.clone(), value.clone()];
         store.set(&DataKey::Node(rt.clone()), &leaf_node);
 
@@ -578,9 +595,9 @@ impl ASPNonMembership {
                 };
                 let bit = key_bits.get(i as u32).ok_or(Error::KeyNotFound)?;
                 rt_old = if bit {
-                    Self::hash_internal(env, old_sibling.clone(), rt_old.clone())
+                    Self::hash_internal(env, curve, old_sibling.clone(), rt_old.clone())
                 } else {
-                    Self::hash_internal(env, rt_old.clone(), old_sibling.clone())
+                    Self::hash_internal(env, curve, rt_old.clone(), old_sibling.clone())
                 };
                 store.remove(&DataKey::Node(rt_old.clone()));
             }
@@ -593,7 +610,7 @@ impl ASPNonMembership {
                 (rt.clone(), sibling.clone())
             };
 
-            rt = Self::hash_internal(env, left_hash.clone(), right_hash.clone());
+            rt = Self::hash_internal(env, curve, left_hash.clone(), right_hash.clone());
 
             // Store internal node
             let internal_node = vec![env, left_hash, right_hash];
@@ -654,7 +671,7 @@ impl ASPNonMembership {
     pub fn delete_leaf(env: Env, key: U256) -> Result<(), Error> {
         let store = env.storage().persistent();
         soroban_utils::get_admin(&env, &DataKey::Admin)?.require_auth();
-        Self::check_key(&env, &key)?;
+        let curve = Self::check_key(&env, &key)?;
         let instance = env.storage().instance();
         let root: U256 = instance.get(&DataKey::Root).ok_or(Error::NotInitialized)?;
 
@@ -672,7 +689,7 @@ impl ASPNonMembership {
         let one = U256::from_u32(&env, 1u32);
 
         // Track nodes to delete (old path if any)
-        let mut rt_old = Self::hash_leaf(&env, key.clone(), find_result.found_value.clone());
+        let mut rt_old = Self::hash_leaf(&env, curve, key.clone(), find_result.found_value.clone());
         store.remove(&DataKey::Node(rt_old.clone()));
 
         let mut rt_new: U256;
@@ -720,9 +737,9 @@ impl ASPNonMembership {
             // Delete old internal node along the old path
             let bit = key_bits.get(level).ok_or(Error::KeyNotFound)?;
             rt_old = if bit {
-                Self::hash_internal(&env, sibling.clone(), rt_old)
+                Self::hash_internal(&env, curve, sibling.clone(), rt_old)
             } else {
-                Self::hash_internal(&env, rt_old, sibling.clone())
+                Self::hash_internal(&env, curve, rt_old, sibling.clone())
             };
             store.remove(&DataKey::Node(rt_old.clone()));
 
@@ -740,7 +757,7 @@ impl ASPNonMembership {
                 };
 
                 // Create and store new internal node
-                rt_new = Self::hash_internal(&env, left_hash.clone(), right_hash.clone());
+                rt_new = Self::hash_internal(&env, curve, left_hash.clone(), right_hash.clone());
                 let internal_node = vec![&env, left_hash, right_hash];
                 store.set(&DataKey::Node(rt_new.clone()), &internal_node);
             }
@@ -794,7 +811,7 @@ impl ASPNonMembership {
         not_found_key: U256,
         not_found_value: U256,
     ) -> Result<bool, Error> {
-        Self::check_key(&env, &key)?;
+        let curve = Self::check_key(&env, &key)?;
         let store = env.storage().persistent();
         let root: U256 = env
             .storage()
@@ -839,7 +856,7 @@ impl ASPNonMembership {
         let mut computed_root = if find_result.is_old0 {
             U256::from_u32(&env, 0u32)
         } else {
-            Self::hash_leaf(&env, not_found_key, not_found_value)
+            Self::hash_leaf(&env, curve, not_found_key, not_found_value)
         };
 
         let siblings_len = siblings.len();
@@ -849,9 +866,9 @@ impl ASPNonMembership {
             let bit = key_bits.get(level).ok_or(Error::InvalidProof)?;
 
             computed_root = if bit {
-                Self::hash_internal(&env, sibling.clone(), computed_root)
+                Self::hash_internal(&env, curve, sibling.clone(), computed_root)
             } else {
-                Self::hash_internal(&env, computed_root, sibling.clone())
+                Self::hash_internal(&env, curve, computed_root, sibling.clone())
             };
         }
 

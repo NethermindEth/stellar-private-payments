@@ -243,6 +243,14 @@ gvk_mode_constructor_arg() {
   esac
 }
 
+# The contracts' `Curve` variant for $CURVE.
+curve_constructor_arg() {
+  case "$CURVE" in
+    bn254) echo Bn254 ;;
+    *) die "internal error: unknown curve '$CURVE'" ;;
+  esac
+}
+
 policy_flags_constructor_arg() {
   case "$1" in
     "") echo 0 ;;
@@ -948,14 +956,16 @@ verify_deployed_gvk() {
 
 step "deploy asp-membership"
 if [[ "$SKIP_INIT" != "true" ]]; then
-  ASP_MEMBERSHIP_ID="$(deploy_contract asp-membership "$ASP_MEMBERSHIP_WASM" --admin "$ADMIN_ADDR" --levels "$ASP_LEVELS")"
+  ASP_MEMBERSHIP_ID="$(deploy_contract asp-membership "$ASP_MEMBERSHIP_WASM" --admin "$ADMIN_ADDR" \
+    --curve "$(curve_constructor_arg)" --levels "$ASP_LEVELS")"
 else
   ASP_MEMBERSHIP_ID="$(deploy_contract asp-membership "$ASP_MEMBERSHIP_WASM")"
 fi
 
 step "deploy asp-non-membership"
 if [[ "$SKIP_INIT" != "true" ]]; then
-  ASP_NON_MEMBERSHIP_ID="$(deploy_contract asp-non-membership "$ASP_NON_MEMBERSHIP_WASM" --admin "$ADMIN_ADDR")"
+  ASP_NON_MEMBERSHIP_ID="$(deploy_contract asp-non-membership "$ASP_NON_MEMBERSHIP_WASM" --admin "$ADMIN_ADDR" \
+    --curve "$(curve_constructor_arg)")"
 else
   ASP_NON_MEMBERSHIP_ID="$(deploy_contract asp-non-membership "$ASP_NON_MEMBERSHIP_WASM")"
 fi
@@ -1001,7 +1011,7 @@ fi
 step "deploy public-key-registry"
 if [[ "$SKIP_INIT" != "true" ]]; then
   PUBLIC_KEY_REGISTRY_ID="$(deploy_contract public-key-registry "$PUBLIC_KEY_REGISTRY_WASM" \
-    --kdf-domain "$KDF_DOMAIN" --verifier "$REGISTRY_VERIFIER_ID")"
+    --curve "$(curve_constructor_arg)" --kdf-domain "$KDF_DOMAIN" --verifier "$REGISTRY_VERIFIER_ID")"
 else
   PUBLIC_KEY_REGISTRY_ID="$(deploy_contract public-key-registry "$PUBLIC_KEY_REGISTRY_WASM")"
 fi
@@ -1029,7 +1039,8 @@ while [[ "$_pool_i" -lt "$_pool_len" ]]; do
     [[ -n "$verifier_id" ]] || die "internal error: missing verifier id for key '$verifier_key'"
     if [[ "$gvk_mode" == "off" ]]; then
       pool_id="$(deploy_contract pool "$POOL_WASM" \
-        --admin "$ADMIN_ADDR" --token "$token_id" --verifier "$verifier_id" \
+        --admin "$ADMIN_ADDR" --token "$token_id" --curve "$(curve_constructor_arg)" \
+        --verifier "$verifier_id" \
         --asp-membership "$ASP_MEMBERSHIP_ID" --asp-non-membership "$ASP_NON_MEMBERSHIP_ID" \
         --asp-membership-wasm-hash "$ASP_MEMBERSHIP_WASM_HASH" \
         --asp-non-membership-wasm-hash "$ASP_NON_MEMBERSHIP_WASM_HASH" \
@@ -1039,7 +1050,8 @@ while [[ "$_pool_i" -lt "$_pool_len" ]]; do
         --kdf-domain "$KDF_DOMAIN")"
     else
       pool_id="$(deploy_contract pool-gvk "$POOL_GVK_WASM" \
-        --admin "$ADMIN_ADDR" --token "$token_id" --verifier "$verifier_id" \
+        --admin "$ADMIN_ADDR" --token "$token_id" --curve "$(curve_constructor_arg)" \
+        --verifier "$verifier_id" \
         --asp-membership "$ASP_MEMBERSHIP_ID" --asp-non-membership "$ASP_NON_MEMBERSHIP_ID" \
         --asp-membership-wasm-hash "$ASP_MEMBERSHIP_WASM_HASH" \
         --asp-non-membership-wasm-hash "$ASP_NON_MEMBERSHIP_WASM_HASH" \

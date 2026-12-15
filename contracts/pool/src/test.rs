@@ -115,12 +115,14 @@ fn setup_test_contracts(env: &Env) -> TestSetup {
     let admin = Address::generate(env);
 
     // Register ASP Membership contract
-    let asp_membership_address =
-        env.register(ASPMembership, (admin.clone(), ASP_MEMBERSHIP_LEVELS));
+    let asp_membership_address = env.register(
+        ASPMembership,
+        (admin.clone(), Curve::Bn254, ASP_MEMBERSHIP_LEVELS),
+    );
     let asp_membership_client = ASPMembershipClient::new(env, &asp_membership_address);
 
     // Register ASP Non-Membership contract
-    let asp_non_membership_address = env.register(ASPNonMembership, (admin.clone(),));
+    let asp_non_membership_address = env.register(ASPNonMembership, (admin.clone(), Curve::Bn254));
     let asp_non_membership_client = ASPNonMembershipClient::new(env, &asp_non_membership_address);
 
     // Register CircomGroth16Verifier contract
@@ -207,20 +209,24 @@ fn register_pool_with(
 ) -> Address {
     env.register(
         PoolContract,
-        (
-            setup.admin.clone(),
-            setup.token.clone(),
-            setup.verifier.clone(),
-            setup.asp_membership_address.clone(),
-            setup.asp_non_membership_address.clone(),
-            wasm_hash(&setup.asp_membership_address),
-            wasm_hash(&setup.asp_non_membership_address),
-            fee,
-            minimum_deposit_amount,
-            maximum_deposit_amount,
-            levels,
-            policy_flags,
-            String::from_str(env, KDF_DOMAIN),
+        Vec::<Val>::from_array(
+            env,
+            [
+                setup.admin.into_val(env),
+                setup.token.into_val(env),
+                Curve::Bn254.into_val(env),
+                setup.verifier.into_val(env),
+                setup.asp_membership_address.into_val(env),
+                setup.asp_non_membership_address.into_val(env),
+                wasm_hash(&setup.asp_membership_address).into_val(env),
+                wasm_hash(&setup.asp_non_membership_address).into_val(env),
+                fee.into_val(env),
+                minimum_deposit_amount.into_val(env),
+                maximum_deposit_amount.into_val(env),
+                levels.into_val(env),
+                policy_flags.into_val(env),
+                String::from_str(env, KDF_DOMAIN).into_val(env),
+            ],
         ),
     )
 }
@@ -434,6 +440,7 @@ fn pool_constructor_sets_state() {
     assert_eq!(stored_admin, setup.admin);
     assert_eq!(stored_max, max);
     assert_eq!(root_index, 0);
+    assert_eq!(pool.get_curve(), Curve::Bn254);
     let _root = pool.get_root();
 }
 
@@ -511,30 +518,35 @@ fn the_filled_subtrees_are_one_entry() {
 /// insertions rewrite the tree's entry and create no other, so the persistent
 /// keys a transaction touches do not depend on how many leaves the tree holds.
 ///
-/// The listing covers every contract in the environment, so the pool is
-/// registered alone, with placeholder addresses for the contracts it names.
+/// The listing covers every contract in the environment, so the contracts the
+/// pool names store nothing persistent.
 #[test]
 fn the_tree_is_one_persistent_entry() {
     let env = test_env();
-    // `MockToken` stores nothing persistent and, with its own hash passed for
-    // both trees, passes the code check as either.
-    let tree = env.register(MockToken, ());
+    // `FailingTree`, with its own hash passed for both trees, passes the code
+    // and curve checks as either.
+    let tree = env.register(FailingTree, ());
+    let verifier = env.register(AcceptingVerifier, ());
     let pool_id = env.register(
         PoolContract,
-        (
-            Address::generate(&env),
-            Address::generate(&env),
-            Address::generate(&env),
-            tree.clone(),
-            tree.clone(),
-            wasm_hash(&tree),
-            wasm_hash(&tree),
-            0i128,
-            0i128,
-            U256::from_u32(&env, 1000),
-            8u32,
-            policy::ALLOWLIST_BIT | policy::BLOCKLIST_BIT,
-            String::from_str(&env, KDF_DOMAIN),
+        Vec::<Val>::from_array(
+            &env,
+            [
+                Address::generate(&env).into_val(&env),
+                Address::generate(&env).into_val(&env),
+                Curve::Bn254.into_val(&env),
+                verifier.into_val(&env),
+                tree.into_val(&env),
+                tree.into_val(&env),
+                wasm_hash(&tree).into_val(&env),
+                wasm_hash(&tree).into_val(&env),
+                0i128.into_val(&env),
+                0i128.into_val(&env),
+                U256::from_u32(&env, 1000).into_val(&env),
+                8u32.into_val(&env),
+                (policy::ALLOWLIST_BIT | policy::BLOCKLIST_BIT).into_val(&env),
+                String::from_str(&env, KDF_DOMAIN).into_val(&env),
+            ],
         ),
     );
     let keys_after_init = persistent_keys(&env, &pool_id);
@@ -754,7 +766,7 @@ fn update_asp_membership_rewrites_the_instance_key() {
     let new_asp_membership = deploy_same_code(
         &env,
         &setup.asp_membership_address,
-        (setup.admin.clone(), ASP_MEMBERSHIP_LEVELS),
+        (setup.admin.clone(), Curve::Bn254, ASP_MEMBERSHIP_LEVELS),
     );
     pool.update_asp_membership(&new_asp_membership);
 
@@ -784,7 +796,7 @@ fn update_asp_non_membership_rewrites_the_instance_key() {
     let new_asp_non_membership = deploy_same_code(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(),),
+        (setup.admin.clone(), Curve::Bn254),
     );
     pool.update_asp_non_membership(&new_asp_non_membership);
 
@@ -808,20 +820,24 @@ fn constructor_refuses_an_allowlist_of_another_code() {
     let setup = setup_test_contracts(&env);
     env.register(
         PoolContract,
-        (
-            setup.admin,
-            setup.token,
-            setup.verifier,
-            setup.asp_membership_address,
-            setup.asp_non_membership_address.clone(),
-            mk_bytesn32(&env, 7),
-            wasm_hash(&setup.asp_non_membership_address),
-            0i128,
-            0i128,
-            U256::from_u32(&env, 1000),
-            3u32,
-            0u32,
-            String::from_str(&env, KDF_DOMAIN),
+        Vec::<Val>::from_array(
+            &env,
+            [
+                setup.admin.into_val(&env),
+                setup.token.into_val(&env),
+                Curve::Bn254.into_val(&env),
+                setup.verifier.into_val(&env),
+                setup.asp_membership_address.into_val(&env),
+                setup.asp_non_membership_address.into_val(&env),
+                mk_bytesn32(&env, 7).into_val(&env),
+                wasm_hash(&setup.asp_non_membership_address).into_val(&env),
+                0i128.into_val(&env),
+                0i128.into_val(&env),
+                U256::from_u32(&env, 1000).into_val(&env),
+                3u32.into_val(&env),
+                0u32.into_val(&env),
+                String::from_str(&env, KDF_DOMAIN).into_val(&env),
+            ],
         ),
     );
 }
@@ -837,22 +853,66 @@ fn constructor_refuses_a_blocklist_of_another_code() {
     let setup = setup_test_contracts(&env);
     env.register(
         PoolContract,
-        (
-            setup.admin,
-            setup.token,
-            setup.verifier,
-            setup.asp_membership_address.clone(),
-            setup.asp_non_membership_address,
-            wasm_hash(&setup.asp_membership_address),
-            mk_bytesn32(&env, 7),
-            0i128,
-            0i128,
-            U256::from_u32(&env, 1000),
-            3u32,
-            0u32,
-            String::from_str(&env, KDF_DOMAIN),
+        Vec::<Val>::from_array(
+            &env,
+            [
+                setup.admin.into_val(&env),
+                setup.token.into_val(&env),
+                Curve::Bn254.into_val(&env),
+                setup.verifier.into_val(&env),
+                setup.asp_membership_address.into_val(&env),
+                setup.asp_non_membership_address.into_val(&env),
+                wasm_hash(&setup.asp_membership_address).into_val(&env),
+                mk_bytesn32(&env, 7).into_val(&env),
+                0i128.into_val(&env),
+                0i128.into_val(&env),
+                U256::from_u32(&env, 1000).into_val(&env),
+                3u32.into_val(&env),
+                0u32.into_val(&env),
+                String::from_str(&env, KDF_DOMAIN).into_val(&env),
+            ],
         ),
     );
+}
+
+/// This test is skipped under Miri because the panic formatting path triggers
+/// undefined behavior in the `ethnum` crate's unsafe formatting code.
+/// See: https://github.com/nlordell/ethnum-rs/issues/34
+#[test]
+#[cfg_attr(miri, ignore)]
+#[should_panic(expected = "Error(Contract, #26)")]
+fn constructor_refuses_a_verifier_without_a_curve() {
+    let env = test_env();
+    let mut setup = setup_test_contracts(&env);
+    setup.verifier = env.register(MockToken, ());
+    register_pool(&env, &setup, U256::from_u32(&env, 1000), 3, 0);
+}
+
+/// This test is skipped under Miri because the panic formatting path triggers
+/// undefined behavior in the `ethnum` crate's unsafe formatting code.
+/// See: https://github.com/nlordell/ethnum-rs/issues/34
+#[test]
+#[cfg_attr(miri, ignore)]
+#[should_panic(expected = "Error(Contract, #26)")]
+fn constructor_refuses_an_allowlist_without_a_curve() {
+    let env = test_env();
+    let mut setup = setup_test_contracts(&env);
+    // Passed with its own hash, `MockToken` passes the code check.
+    setup.asp_membership_address = env.register(MockToken, ());
+    register_pool(&env, &setup, U256::from_u32(&env, 1000), 3, 0);
+}
+
+/// This test is skipped under Miri because the panic formatting path triggers
+/// undefined behavior in the `ethnum` crate's unsafe formatting code.
+/// See: https://github.com/nlordell/ethnum-rs/issues/34
+#[test]
+#[cfg_attr(miri, ignore)]
+#[should_panic(expected = "Error(Contract, #26)")]
+fn constructor_refuses_a_blocklist_without_a_curve() {
+    let env = test_env();
+    let mut setup = setup_test_contracts(&env);
+    setup.asp_non_membership_address = env.register(MockToken, ());
+    register_pool(&env, &setup, U256::from_u32(&env, 1000), 3, 0);
 }
 
 /// This test is skipped under Miri because the panic formatting path triggers
@@ -999,7 +1059,7 @@ fn update_asp_membership_publishes_the_old_and_new_tree() {
     let new_tree = deploy_same_code(
         &env,
         &setup.asp_membership_address,
-        (setup.admin.clone(), ASP_MEMBERSHIP_LEVELS),
+        (setup.admin.clone(), Curve::Bn254, ASP_MEMBERSHIP_LEVELS),
     );
 
     pool.update_asp_membership(&new_tree);
@@ -1025,7 +1085,7 @@ fn update_asp_non_membership_publishes_the_old_and_new_tree() {
     let new_tree = deploy_same_code(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(),),
+        (setup.admin.clone(), Curve::Bn254),
     );
 
     pool.update_asp_non_membership(&new_tree);
@@ -1057,12 +1117,12 @@ fn update_asp_membership_checks_only_the_membership_hash() {
     let allowlist = deploy_same_code(
         &env,
         &setup.asp_membership_address,
-        (setup.admin.clone(), ASP_MEMBERSHIP_LEVELS),
+        (setup.admin.clone(), Curve::Bn254, ASP_MEMBERSHIP_LEVELS),
     );
     let blocklist = deploy_same_code(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(),),
+        (setup.admin.clone(), Curve::Bn254),
     );
 
     assert_eq!(pool.try_update_asp_membership(&allowlist), Ok(Ok(())));
@@ -1089,12 +1149,12 @@ fn update_asp_non_membership_checks_only_the_non_membership_hash() {
     let allowlist = deploy_same_code(
         &env,
         &setup.asp_membership_address,
-        (setup.admin.clone(), ASP_MEMBERSHIP_LEVELS),
+        (setup.admin.clone(), Curve::Bn254, ASP_MEMBERSHIP_LEVELS),
     );
     let blocklist = deploy_same_code(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(),),
+        (setup.admin.clone(), Curve::Bn254),
     );
 
     assert_eq!(pool.try_update_asp_non_membership(&blocklist), Ok(Ok(())));
@@ -1820,7 +1880,7 @@ fn the_pool_refuses_an_allowlist_whose_code_changed() {
     let (allowlist, owner) = deploy_by_reference(
         &env,
         &setup.asp_membership_address,
-        (setup.admin.clone(), ASP_MEMBERSHIP_LEVELS),
+        (setup.admin.clone(), Curve::Bn254, ASP_MEMBERSHIP_LEVELS),
     );
     pool.update_asp_membership(&allowlist);
     let (proof, ext) = mk_proof_stopping_after_the_asp_checks(&env, &setup, &pool, 0xBB);
@@ -1868,7 +1928,7 @@ fn the_pool_refuses_a_blocklist_whose_code_changed() {
     let (blocklist, owner) = deploy_by_reference(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(),),
+        (setup.admin.clone(), Curve::Bn254),
     );
     pool.update_asp_non_membership(&blocklist);
     let (proof, ext) = mk_proof_stopping_after_the_asp_checks(&env, &setup, &pool, 0xBC);
@@ -1916,7 +1976,7 @@ fn transact_ignores_the_code_of_a_tree_the_policy_skips() {
     let (blocklist, owner) = deploy_by_reference(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(),),
+        (setup.admin.clone(), Curve::Bn254),
     );
     pool.update_asp_non_membership(&blocklist);
     ReferenceOwnerClient::new(&env, &owner).point(&wasm_hash(&setup.verifier));
@@ -1949,7 +2009,7 @@ fn a_swap_and_restore_forges_a_root_the_pool_accepts() {
     let (blocklist, owner) = deploy_by_reference(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(),),
+        (setup.admin.clone(), Curve::Bn254),
     );
     pool.update_asp_non_membership(&blocklist);
     let forged = U256::from_u32(&env, 0xF0);
@@ -3171,12 +3231,16 @@ enum TreeError {
     NotInitialized = 4,
 }
 
-/// An association set whose root reads all fail with code 4.
+/// An association set on BN254 whose root reads all fail with code 4.
 #[contract]
 struct FailingTree;
 
 #[contractimpl]
 impl FailingTree {
+    pub fn get_curve() -> Curve {
+        Curve::Bn254
+    }
+
     pub fn get_root() -> Result<U256, TreeError> {
         Err(TreeError::NotInitialized)
     }
@@ -4495,14 +4559,14 @@ fn the_event_chain_covers_every_event_the_pool_publishes() {
     let membership = deploy_same_code(
         &env,
         &setup.asp_membership_address,
-        (setup.admin.clone(), ASP_MEMBERSHIP_LEVELS),
+        (setup.admin.clone(), Curve::Bn254, ASP_MEMBERSHIP_LEVELS),
     );
     pool.update_asp_membership(&membership);
     chain = follow_chain(&env, &pool, &chain, 1);
     let non_membership = deploy_same_code(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(),),
+        (setup.admin.clone(), Curve::Bn254),
     );
     pool.update_asp_non_membership(&non_membership);
     chain = follow_chain(&env, &pool, &chain, 1);

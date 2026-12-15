@@ -115,13 +115,16 @@ safe: see [Re-point a pool](../governance.md#re-point-a-pool). To run a tree for
 operator's pool:
 
 1. For an allowlist, record the output of `stellar ledger latest --network testnet` as the tree's
-   deployment ledger. Read the tree code the pool accepts and deploy your tree from it:
+   deployment ledger. Read the tree code and the curve the pool accepts and deploy your tree from
+   them:
 
    ```bash
    stellar contract invoke --id POOL --source-account DEPLOYER --network testnet --send=no \
      -- get_asp_wasm_hashes
+   stellar contract invoke --id POOL --source-account DEPLOYER --network testnet --send=no \
+     -- get_curve
    stellar contract deploy --wasm-hash HASH --source-account DEPLOYER --network testnet \
-     -- --admin ASP_ADMIN --levels 10
+     -- --admin ASP_ADMIN --curve CURVE --levels 10
    ```
 
    Replace the following:
@@ -130,8 +133,9 @@ operator's pool:
    - `DEPLOYER`: a funded Stellar CLI identity that pays for the deployment.
    - `HASH`: the first hash printed for an allowlist, or the second for a blocklist.
    - `ASP_ADMIN`: the address of the account that will administer your tree.
+   - `CURVE`: the curve `get_curve` prints, such as `Bn254`.
 
-   A blocklist takes only `--admin`, so drop `--levels 10` for one.
+   A blocklist takes only `--admin` and `--curve`, so drop `--levels 10` for one.
 2. Enter your tree's address in the admin page's Overview tab, and load the entries on the
    Allowlist or Blocklist tab, signing as `ASP_ADMIN`. With the CLI, pass `--tree TREE` to
    `spp allowlist add` or `spp blocklist add`, with `TREE` your tree's address. Both ask before

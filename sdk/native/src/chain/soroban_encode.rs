@@ -223,7 +223,7 @@ mod tests {
     use contract_types::Groth16Proof;
     use pool::{ExtData as PoolExtData, Proof, hash_ext_data};
     use pool_gvk::{Proof as PoolGvkProof, gvk::GvkCiphertext};
-    use public_key_registry::{Account, KeyOwnershipProof, PublicKeyRegistry};
+    use public_key_registry::{Account, KeyOwnershipProof};
     use soroban_sdk::{Address, Bytes, BytesN, Env, I256, U256 as SorobanU256, Vec, xdr::ToXdr};
 
     const TEST_ACCOUNT: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
@@ -242,14 +242,11 @@ mod tests {
         bytes.to_alloc_vec().try_into().expect("32 bytes")
     }
 
-    /// Registers a trivial contract just to obtain a registered contract
+    /// Registers a Stellar asset contract just to obtain a registered contract
     /// `Address` to stand in for a pool or token.
     fn register_dummy_contract(env: &Env) -> Address {
-        let verifier = <Address as soroban_sdk::testutils::Address>::generate(env);
-        env.register(
-            PublicKeyRegistry,
-            (soroban_sdk::String::from_str(env, "tests"), verifier),
-        )
+        let admin = <Address as soroban_sdk::testutils::Address>::generate(env);
+        env.register_stellar_asset_contract_v2(admin).address()
     }
 
     /// Converts a Soroban `Address` to the strkey string form

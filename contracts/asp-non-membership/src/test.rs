@@ -28,19 +28,20 @@ fn test_env() -> Env {
 fn test_init() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin.clone(),));
+    let contract_id = env.register(ASPNonMembership, (admin.clone(), Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     // Verify root is zero (empty tree)
     let root = client.get_root();
     assert_eq!(root, U256::from_u32(&env, 0u32));
+    assert_eq!(client.get_curve(), Curve::Bn254);
 }
 
 #[test]
 fn test_insert_leaf() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     env.mock_all_auths();
 
@@ -58,7 +59,7 @@ fn test_insert_leaf() {
 fn test_insert_multiple_keys() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     // Mock all auths for testing purposes
     env.mock_all_auths();
@@ -86,10 +87,12 @@ fn three_entries(env: &Env) -> [(U256, U256); 3] {
 fn test_insert_leaves_matches_inserting_one_at_a_time() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let batched =
-        ASPNonMembershipClient::new(&env, &env.register(ASPNonMembership, (admin.clone(),)));
+    let batched = ASPNonMembershipClient::new(
+        &env,
+        &env.register(ASPNonMembership, (admin.clone(), Curve::Bn254)),
+    );
     let one_at_a_time =
-        ASPNonMembershipClient::new(&env, &env.register(ASPNonMembership, (admin,)));
+        ASPNonMembershipClient::new(&env, &env.register(ASPNonMembership, (admin, Curve::Bn254)));
     env.mock_all_auths();
     let entries = three_entries(&env);
 
@@ -111,10 +114,10 @@ fn test_insert_leaves_publishes_one_leaf_inserted_per_key() {
     use soroban_sdk::{events::Event, testutils::Events};
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin.clone(),));
+    let contract_id = env.register(ASPNonMembership, (admin.clone(), Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     let one_at_a_time =
-        ASPNonMembershipClient::new(&env, &env.register(ASPNonMembership, (admin,)));
+        ASPNonMembershipClient::new(&env, &env.register(ASPNonMembership, (admin, Curve::Bn254)));
     env.mock_all_auths();
     let entries = three_entries(&env);
     let expected = entries.clone().map(|(key, value)| {
@@ -141,7 +144,7 @@ fn test_insert_leaves_publishes_one_leaf_inserted_per_key() {
 fn test_insert_leaves_requires_admin() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     let outsider = Address::generate(&env);
     let entries = Vec::from_array(&env, three_entries(&env));
@@ -162,7 +165,7 @@ fn test_insert_leaves_requires_admin() {
 fn test_insert_leaves_refuses_the_whole_batch_when_a_key_exists() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     env.mock_all_auths();
     let entries = three_entries(&env);
@@ -183,7 +186,7 @@ fn test_insert_leaves_accepts_an_empty_list() {
     use soroban_sdk::testutils::Events;
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     env.mock_all_auths();
     client.insert_leaf(&U256::from_u32(&env, 1), &U256::from_u32(&env, 10));
@@ -198,7 +201,7 @@ fn test_insert_leaves_accepts_an_empty_list() {
 fn test_insert_leaves_refuses_a_key_repeated_in_the_batch() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     env.mock_all_auths();
     let key = U256::from_u32(&env, 1);
@@ -221,7 +224,7 @@ fn test_insert_leaves_refuses_a_key_repeated_in_the_batch() {
 fn test_duplicate_insert_fails() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     // Mock auth for the contract
     env.mock_all_auths();
@@ -245,7 +248,7 @@ fn test_duplicate_insert_fails() {
 fn insert_leaf_refuses_a_key_at_the_field_modulus() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     env.mock_all_auths();
     let r = scalar_modulus(&env, Curve::Bn254);
@@ -271,7 +274,7 @@ fn insert_leaf_refuses_a_key_at_the_field_modulus() {
 fn every_entry_point_refuses_a_key_aliasing_a_listed_key() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     env.mock_all_auths();
     let key = U256::from_u32(&env, 5u32);
@@ -307,7 +310,7 @@ fn every_entry_point_refuses_a_key_aliasing_a_listed_key() {
 fn test_root_consistency_with_circuits_insert_1_42() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     env.mock_all_auths();
 
@@ -335,7 +338,7 @@ fn test_root_consistency_with_circuits_insert_1_42() {
 fn test_root_consistency_with_circuits_insert_2_324() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     env.mock_all_auths();
@@ -371,7 +374,7 @@ fn test_root_consistency_with_circuits_insert_2_324() {
 fn test_find_key_public_method() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin.clone(),));
+    let contract_id = env.register(ASPNonMembership, (admin.clone(), Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     env.mock_all_auths();
@@ -456,7 +459,7 @@ fn test_find_key_public_method() {
 fn test_delete_single_leaf() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin.clone(),));
+    let contract_id = env.register(ASPNonMembership, (admin.clone(), Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     env.mock_all_auths();
@@ -494,7 +497,7 @@ fn test_delete_single_leaf() {
 fn test_delete_from_two_keys() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin.clone(),));
+    let contract_id = env.register(ASPNonMembership, (admin.clone(), Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     env.mock_all_auths();
@@ -540,7 +543,7 @@ fn test_delete_from_two_keys() {
 fn test_delete_from_multiple_keys() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin.clone(),));
+    let contract_id = env.register(ASPNonMembership, (admin.clone(), Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     env.mock_all_auths();
@@ -618,7 +621,7 @@ fn assert_no_stale_nodes(env: &Env, contract_id: &Address) {
 fn test_delete_with_leaf_sibling_removes_old_path() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     env.mock_all_auths();
 
@@ -632,9 +635,10 @@ fn test_delete_with_leaf_sibling_removes_old_path() {
     client.delete_leaf(&key3);
 
     env.as_contract(&contract_id, || {
-        let leaf1 = ASPNonMembership::hash_leaf(&env, key1.clone(), value.clone());
-        let leaf3 = ASPNonMembership::hash_leaf(&env, key3.clone(), value.clone());
-        let parent = ASPNonMembership::hash_internal(&env, leaf1.clone(), leaf3.clone());
+        let leaf1 = ASPNonMembership::hash_leaf(&env, Curve::Bn254, key1.clone(), value.clone());
+        let leaf3 = ASPNonMembership::hash_leaf(&env, Curve::Bn254, key3.clone(), value.clone());
+        let parent =
+            ASPNonMembership::hash_internal(&env, Curve::Bn254, leaf1.clone(), leaf3.clone());
         let store = env.storage().persistent();
 
         assert_eq!(env.storage().instance().get(&DataKey::Root), Some(leaf1));
@@ -649,7 +653,7 @@ fn test_delete_with_leaf_sibling_removes_old_path() {
 fn test_delete_all_keys_leaves_no_nodes() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     env.mock_all_auths();
 
@@ -673,7 +677,10 @@ fn test_delete_all_keys_leaves_no_nodes() {
         // The root must match a tree built from the remaining keys alone.
         let fresh_env = test_env();
         fresh_env.mock_all_auths();
-        let fresh_id = fresh_env.register(ASPNonMembership, (Address::generate(&fresh_env),));
+        let fresh_id = fresh_env.register(
+            ASPNonMembership,
+            (Address::generate(&fresh_env), Curve::Bn254),
+        );
         let fresh = ASPNonMembershipClient::new(&fresh_env, &fresh_id);
         for (r, gone) in keys.iter().zip(deleted) {
             if !gone {
@@ -705,7 +712,7 @@ fn test_delete_all_keys_leaves_no_nodes() {
 fn test_delete_nonexistent_key_fails() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin.clone(),));
+    let contract_id = env.register(ASPNonMembership, (admin.clone(), Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     env.mock_all_auths();
@@ -729,7 +736,7 @@ fn test_delete_nonexistent_key_fails() {
 fn test_delete_from_empty_tree_fails() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin.clone(),));
+    let contract_id = env.register(ASPNonMembership, (admin.clone(), Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     env.mock_all_auths();
@@ -746,7 +753,7 @@ fn test_delete_from_empty_tree_fails() {
 fn test_verify_non_membership_empty_tree() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     // In an empty tree, any key should have valid non-membership proof
@@ -773,7 +780,7 @@ fn test_verify_non_membership_empty_tree() {
 fn test_verify_non_membership_single_leaf_collision() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     env.mock_all_auths();
@@ -821,7 +828,7 @@ fn test_verify_non_membership_single_leaf_collision() {
 fn verify_non_membership_accepts_a_key_beside_a_zero_valued_leaf() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     env.mock_all_auths();
     let zero = U256::from_u32(&env, 0u32);
@@ -846,7 +853,7 @@ fn verify_non_membership_accepts_a_key_beside_a_zero_valued_leaf() {
 fn test_verify_non_membership_key_exists_returns_false() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     env.mock_all_auths();
@@ -879,7 +886,7 @@ fn test_verify_non_membership_key_exists_returns_false() {
 fn test_verify_non_membership_multiple_leaves_collision() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     env.mock_all_auths();
@@ -920,7 +927,7 @@ fn test_verify_non_membership_multiple_leaves_collision() {
 fn test_verify_non_membership_wrong_siblings_fails() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     env.mock_all_auths();
@@ -959,7 +966,7 @@ fn test_verify_non_membership_wrong_siblings_fails() {
 fn test_verify_non_membership_wrong_not_found_key_fails() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     env.mock_all_auths();
@@ -994,7 +1001,7 @@ fn test_verify_non_membership_wrong_not_found_key_fails() {
 fn test_verify_non_membership_wrong_not_found_value_fails() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     env.mock_all_auths();
@@ -1029,7 +1036,7 @@ fn test_verify_non_membership_wrong_not_found_value_fails() {
 fn test_verify_non_membership_wrong_siblings_length_fails() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     env.mock_all_auths();
@@ -1060,7 +1067,7 @@ fn test_verify_non_membership_wrong_siblings_length_fails() {
 fn test_verify_non_membership_after_deletion() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     env.mock_all_auths();
@@ -1100,7 +1107,7 @@ fn test_verify_non_membership_after_deletion() {
 fn test_verify_non_membership_after_all_deleted() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     env.mock_all_auths();
@@ -1136,7 +1143,7 @@ fn test_verify_non_membership_after_all_deleted() {
 fn test_verify_non_membership_comprehensive_scenario() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     env.mock_all_auths();
@@ -1240,7 +1247,7 @@ fn test_leaf_inserted_and_deleted_event_exact_shapes() {
     use soroban_sdk::{events::Event, testutils::Events};
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     let key = U256::from_u32(&env, 1u32);
     let value = U256::from_u32(&env, 42u32);
@@ -1277,7 +1284,7 @@ fn test_update_admin_errors_when_admin_unset() {
     let env = test_env();
     let admin = Address::generate(&env);
     let new_admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     env.as_contract(&contract_id, || {
@@ -1295,7 +1302,7 @@ fn test_update_admin() {
     let env = test_env();
     let admin = Address::generate(&env);
     let new_admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     env.mock_all_auths();
@@ -1335,7 +1342,7 @@ fn test_update_admin() {
 fn test_update_admin_requires_admin() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     client.update_admin(&Address::generate(&env));
@@ -1350,7 +1357,7 @@ fn test_update_admin_requires_admin() {
 fn test_accept_admin_requires_the_pending_admin() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin.clone(),));
+    let contract_id = env.register(ASPNonMembership, (admin.clone(), Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     env.mock_all_auths();
     client.update_admin(&Address::generate(&env));
@@ -1371,7 +1378,7 @@ fn test_accept_admin_requires_the_pending_admin() {
 fn test_accept_admin_without_a_pending_admin_is_refused() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     env.mock_all_auths();
 
@@ -1382,7 +1389,7 @@ fn test_accept_admin_without_a_pending_admin_is_refused() {
 fn test_cancel_admin_transfer_clears_the_pending_admin() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin.clone(),));
+    let contract_id = env.register(ASPNonMembership, (admin.clone(), Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     let new_admin = Address::generate(&env);
     env.mock_all_auths();
@@ -1405,7 +1412,7 @@ fn test_cancel_admin_transfer_clears_the_pending_admin() {
 fn test_cancel_admin_transfer_requires_the_admin() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     let new_admin = Address::generate(&env);
     env.mock_all_auths();
@@ -1432,7 +1439,7 @@ fn test_cancel_admin_transfer_requires_the_admin() {
 fn test_insert_leaf_requires_admin() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     client.insert_leaf(&U256::from_u32(&env, 1u32), &U256::from_u32(&env, 42u32));
@@ -1447,7 +1454,7 @@ fn test_insert_leaf_requires_admin() {
 fn test_delete_leaf_requires_admin() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     env.mock_all_auths();
@@ -1468,7 +1475,7 @@ fn test_old_admin_cannot_insert_after_update() {
     let env = test_env();
     let admin = Address::generate(&env);
     let new_admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin.clone(),));
+    let contract_id = env.register(ASPNonMembership, (admin.clone(), Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
 
     env.mock_all_auths();
@@ -1494,7 +1501,7 @@ fn test_old_admin_can_insert_before_acceptance() {
     let env = test_env();
     let admin = Address::generate(&env);
     let new_admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin.clone(),));
+    let contract_id = env.register(ASPNonMembership, (admin.clone(), Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     env.mock_all_auths();
     client.update_admin(&new_admin);
@@ -1526,7 +1533,7 @@ fn test_new_admin_cannot_insert_before_acceptance() {
     let env = test_env();
     let admin = Address::generate(&env);
     let new_admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     env.mock_all_auths();
     client.update_admin(&new_admin);
@@ -1549,7 +1556,7 @@ fn test_new_admin_cannot_insert_before_acceptance() {
 fn the_root_lives_in_the_instance() {
     let env = test_env();
     let admin = Address::generate(&env);
-    let contract_id = env.register(ASPNonMembership, (admin,));
+    let contract_id = env.register(ASPNonMembership, (admin, Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &contract_id);
     env.mock_all_auths();
 
@@ -1565,7 +1572,7 @@ fn the_root_lives_in_the_instance() {
 #[test]
 fn test_get_root_renews_the_instance() {
     let env = test_env();
-    let contract_id = env.register(ASPNonMembership, (Address::generate(&env),));
+    let contract_id = env.register(ASPNonMembership, (Address::generate(&env), Curve::Bn254));
     let before = env.deployer().get_contract_instance_ttl(&contract_id);
 
     ASPNonMembershipClient::new(&env, &contract_id).get_root();

@@ -222,24 +222,38 @@ impl PoolFixture {
         // The pairing check this verifier skips is the one host cost a real
         // verifier adds; the real-proof row measures that separately.
         let verifier = env.register(AcceptingVerifier, ());
-        let asp_membership = env.register(ASPMembership, (admin.clone(), MEMBERSHIP_LEVELS));
-        let asp_non_membership = env.register(ASPNonMembership, (admin.clone(),));
-        let pool = env.register(
-            PoolContract,
+        let asp_membership = env.register(
+            ASPMembership,
             (
                 admin.clone(),
-                token.clone(),
-                verifier.clone(),
-                asp_membership.clone(),
-                asp_non_membership.clone(),
-                wasm_hash(&asp_membership),
-                wasm_hash(&asp_non_membership),
-                0i128,
-                0i128,
-                U256::from_u32(&env, 1_000_000),
-                POOL_LEVELS,
-                policy_flags,
-                soroban_sdk::String::from_str(&env, "tests"),
+                contract_types::Curve::Bn254,
+                MEMBERSHIP_LEVELS,
+            ),
+        );
+        let asp_non_membership = env.register(
+            ASPNonMembership,
+            (admin.clone(), contract_types::Curve::Bn254),
+        );
+        let pool = env.register(
+            PoolContract,
+            Vec::<Val>::from_array(
+                &env,
+                [
+                    admin.into_val(&env),
+                    token.into_val(&env),
+                    contract_types::Curve::Bn254.into_val(&env),
+                    verifier.into_val(&env),
+                    asp_membership.into_val(&env),
+                    asp_non_membership.into_val(&env),
+                    wasm_hash(&asp_membership).into_val(&env),
+                    wasm_hash(&asp_non_membership).into_val(&env),
+                    0i128.into_val(&env),
+                    0i128.into_val(&env),
+                    U256::from_u32(&env, 1_000_000).into_val(&env),
+                    POOL_LEVELS.into_val(&env),
+                    policy_flags.into_val(&env),
+                    soroban_sdk::String::from_str(&env, "tests").into_val(&env),
+                ],
             ),
         );
         let mint = StellarAssetClient::new(&env, &token);
@@ -323,6 +337,7 @@ fn gvk_transact_row() -> Row {
         env,
         base.admin.into_val(env),
         base.token.into_val(env),
+        contract_types::Curve::Bn254.into_val(env),
         base.verifier.into_val(env),
         base.asp_membership.into_val(env),
         base.asp_non_membership.into_val(env),
@@ -372,7 +387,10 @@ fn gvk_transact_row() -> Row {
 fn membership_insert_row() -> Row {
     let env = mainnet_env();
     let admin = Address::generate(&env);
-    let id = env.register(ASPMembership, (admin, MEMBERSHIP_LEVELS));
+    let id = env.register(
+        ASPMembership,
+        (admin, contract_types::Curve::Bn254, MEMBERSHIP_LEVELS),
+    );
     ASPMembershipClient::new(&env, &id).insert_leaf(&U256::from_u32(&env, 7));
     measure(&env, "asp-membership insert_leaf, first leaf")
 }
@@ -382,7 +400,7 @@ fn membership_insert_row() -> Row {
 fn non_membership_rows() -> [Row; 3] {
     let env = mainnet_env();
     let admin = Address::generate(&env);
-    let id = env.register(ASPNonMembership, (admin,));
+    let id = env.register(ASPNonMembership, (admin, contract_types::Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &id);
     for key in 1..=8u32 {
         client.insert_leaf(&U256::from_u32(&env, key), &U256::from_u32(&env, 1));
@@ -406,7 +424,11 @@ fn registry_row() -> Row {
     let verifier = env.register(AcceptingVerifier, ());
     let id = env.register(
         PublicKeyRegistry,
-        (soroban_sdk::String::from_str(&env, "tests"), verifier),
+        (
+            contract_types::Curve::Bn254,
+            soroban_sdk::String::from_str(&env, "tests"),
+            verifier,
+        ),
     );
     let owner_key = SigningKey::from_bytes(&[1u8; 32]);
     let owner_payload = AddressPayload::AccountIdPublicKeyEd25519(BytesN::from_array(
@@ -463,19 +485,19 @@ macro_rules! expected {
 }
 
 const EXPECTED: &[Pinned] = expected! {
-    "pool transact, deposit, blocklist, fresh tree" => 14, 7, 6032, 3, 787_967_620;
-    "pool transact, transfer, blocklist, fresh tree" => 11, 5, 5584, 3, 787_967_620;
-    "pool transact, withdrawal, blocklist, fresh tree" => 14, 7, 6032, 3, 787_967_620;
-    "pool transact, transfer, root one transaction old" => 11, 5, 5584, 2, 530_841_344;
-    "pool transact, transfer, allowlist and blocklist, fresh tree" => 14, 5, 5584, 3, 787_967_620;
-    "pool transact, transfer, membership root one insert old" => 14, 5, 5584, 3, 787_967_620;
+    "pool transact, deposit, blocklist, fresh tree" => 14, 7, 6088, 3, 787_967_620;
+    "pool transact, transfer, blocklist, fresh tree" => 11, 5, 5640, 3, 787_967_620;
+    "pool transact, withdrawal, blocklist, fresh tree" => 14, 7, 6088, 3, 787_967_620;
+    "pool transact, transfer, root one transaction old" => 11, 5, 5640, 2, 530_841_344;
+    "pool transact, transfer, allowlist and blocklist, fresh tree" => 14, 5, 5640, 3, 787_967_620;
+    "pool transact, transfer, membership root one insert old" => 14, 5, 5640, 3, 787_967_620;
     "pool get_root" => 2, 0, 0, 0, 0;
-    "pool-gvk transact, transfer, view-only" => 11, 5, 5760, 3, 787_967_620;
-    "asp-membership insert_leaf, first leaf" => 6, 4, 4136, 0, 0;
-    "asp-non-membership insert_leaf, ninth key" => 13, 10, 1276, 5, 2_148_248_564;
-    "asp-non-membership delete_leaf, one of nine" => 11, 8, 640, 2, 829_439_600;
-    "asp-non-membership insert_leaves, three keys into nine" => 28, 23, 2748, 12, 5_200_586_292;
-    "public-key-registry register, first registration" => 6, 3, 628, 2, 680_140_472;
+    "pool-gvk transact, transfer, view-only" => 11, 5, 5816, 3, 787_967_620;
+    "asp-membership insert_leaf, first leaf" => 6, 4, 4192, 0, 0;
+    "asp-non-membership insert_leaf, ninth key" => 13, 10, 1332, 5, 2_148_248_564;
+    "asp-non-membership delete_leaf, one of nine" => 11, 8, 696, 2, 829_439_600;
+    "asp-non-membership insert_leaves, three keys into nine" => 28, 23, 2804, 12, 5_200_586_292;
+    "public-key-registry register, first registration" => 6, 3, 684, 2, 680_140_472;
 };
 
 /// Rows that read entries from disk, and how many. An account authorizer's

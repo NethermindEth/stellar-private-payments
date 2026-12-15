@@ -1,7 +1,7 @@
 #![no_std]
 
 use contract_types::{Curve, Groth16Proof};
-use pool_core::CircomGroth16VerifierClient;
+use pool_core::{CircomGroth16VerifierClient, clients::verifier_on};
 use soroban_sdk::{
     Address, Bytes, BytesN, Env, String, U256, address_payload::AddressPayload, contract,
     contracterror, contractevent, contractimpl, contracttype, vec,
@@ -76,6 +76,8 @@ pub enum Error {
     AlreadyRegistered = 5,
     /// The verifier refused the note key ownership proof
     InvalidProof = 6,
+    /// The verifier is over another curve than the registry
+    CurveMismatch = 7,
 }
 
 #[contracttype]
@@ -84,6 +86,8 @@ enum DataKey {
     Registration(Address),
     /// Privacy key derivation domain. Immutable.
     KdfDomain,
+    /// Curve note keys are scalar-field elements of. Immutable.
+    Curve,
     /// Groth16 verifier for the `keyOwnership` circuit. Immutable.
     Verifier,
 }
@@ -173,10 +177,26 @@ pub struct PublicKeyRegistry;
 
 #[contractimpl]
 impl PublicKeyRegistry {
-    pub fn __constructor(env: Env, kdf_domain: String, verifier: Address) {
+    /// Initializes the registry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::CurveMismatch`] if `verifier` is over another curve
+    /// than `curve`.
+    pub fn __constructor(
+        env: Env,
+        curve: Curve,
+        kdf_domain: String,
+        verifier: Address,
+    ) -> Result<(), Error> {
+        if !verifier_on(&env, &verifier, curve) {
+            return Err(Error::CurveMismatch);
+        }
         let instance = env.storage().instance();
+        instance.set(&DataKey::Curve, &curve);
         instance.set(&DataKey::KdfDomain, &kdf_domain);
         instance.set(&DataKey::Verifier, &verifier);
+        Ok(())
     }
 
     /// Get the deployment's privacy key derivation domain.
@@ -195,9 +215,12 @@ impl PublicKeyRegistry {
             .expect("constructor sets the verifier")
     }
 
-    /// The curve note keys are scalar-field elements of.
-    fn get_curve(_env: &Env) -> Curve {
-        Curve::Bn254
+    /// Get the curve note keys are scalar-field elements of.
+    pub fn get_curve(env: &Env) -> Curve {
+        env.storage()
+            .instance()
+            .get(&DataKey::Curve)
+            .expect("constructor sets the curve")
     }
 
     /// Returns the running hash over every event the registry has published,

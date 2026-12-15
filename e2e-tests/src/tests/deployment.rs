@@ -10,7 +10,8 @@ use asp_non_membership::ASPNonMembership;
 use pool::PoolContract;
 use pool_core::policy;
 use public_key_registry::PublicKeyRegistry;
-use soroban_sdk::{Address, Env, U256, testutils::Address as _};
+use soroban_sdk::{Address, Env, IntoVal, U256, testutils::Address as _};
+use soroban_utils::utils::AcceptingVerifier;
 use stellar_private_payments::types::{
     AssetDescriptor, ContractConfig, Curve, GvkMode, PolicyFlags, PoolConfigEntry,
 };
@@ -55,38 +56,54 @@ pub struct Deployment {
 ///
 /// The association sets are registered for real, because the reader fetches
 /// their entries too, and so is the registry, whose event chain a wallet
-/// checks. The token and the verifier stay placeholder addresses: the pool
-/// only stores their addresses and the reader only reports them.
+/// checks. The verifier accepts every proof; the pool and the registry only
+/// read its curve. The token stays a placeholder address: the pool only stores
+/// it and the reader only reports it.
 pub fn deploy() -> Deployment {
     let env = test_env();
     env.mock_all_auths();
     let admin = Address::generate(&env);
     let token = Address::generate(&env);
-    let verifier = Address::generate(&env);
-    let asp_membership = env.register(ASPMembership, (admin.clone(), MEMBERSHIP_LEVELS));
-    let asp_non_membership = env.register(ASPNonMembership, (admin.clone(),));
-    let pool = env.register(
-        PoolContract,
+    let verifier = env.register(AcceptingVerifier, ());
+    let asp_membership = env.register(
+        ASPMembership,
         (
             admin.clone(),
-            token.clone(),
-            verifier.clone(),
-            asp_membership.clone(),
-            asp_non_membership.clone(),
-            wasm_hash(&asp_membership),
-            wasm_hash(&asp_non_membership),
-            i128::from(FEE),
-            i128::from(MINIMUM_DEPOSIT),
-            U256::from_u32(&env, MAXIMUM_DEPOSIT),
-            LEVELS,
-            policy::ALLOWLIST_BIT | policy::BLOCKLIST_BIT,
-            soroban_sdk::String::from_str(&env, "tests"),
+            contract_types::Curve::Bn254,
+            MEMBERSHIP_LEVELS,
+        ),
+    );
+    let asp_non_membership = env.register(
+        ASPNonMembership,
+        (admin.clone(), contract_types::Curve::Bn254),
+    );
+    let pool = env.register(
+        PoolContract,
+        soroban_sdk::Vec::<soroban_sdk::Val>::from_array(
+            &env,
+            [
+                admin.into_val(&env),
+                token.into_val(&env),
+                contract_types::Curve::Bn254.into_val(&env),
+                verifier.into_val(&env),
+                asp_membership.into_val(&env),
+                asp_non_membership.into_val(&env),
+                wasm_hash(&asp_membership).into_val(&env),
+                wasm_hash(&asp_non_membership).into_val(&env),
+                i128::from(FEE).into_val(&env),
+                i128::from(MINIMUM_DEPOSIT).into_val(&env),
+                U256::from_u32(&env, MAXIMUM_DEPOSIT).into_val(&env),
+                LEVELS.into_val(&env),
+                (policy::ALLOWLIST_BIT | policy::BLOCKLIST_BIT).into_val(&env),
+                soroban_sdk::String::from_str(&env, "tests").into_val(&env),
+            ],
         ),
     );
     // The registry only calls its verifier on registration.
     let registry = env.register(
         PublicKeyRegistry,
         (
+            contract_types::Curve::Bn254,
             soroban_sdk::String::from_str(&env, "tests"),
             verifier.clone(),
         ),

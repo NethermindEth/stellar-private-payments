@@ -606,8 +606,8 @@ async fn deploy_asset_contract(issuer: &TestKeypair, code: &str) -> Result<Strin
         .context("parse contract id from stellar contract asset deploy output")
 }
 
-/// Deploys `target/stellar/<name>.wasm` with the deployer as its admin and
-/// `args` after the admin, and returns the contract id.
+/// Deploys `target/stellar/<name>.wasm` on BN254 with the deployer as its
+/// admin and `args` after the curve, and returns the contract id.
 async fn deploy_tree(deployer_secret: &str, name: &str, args: &[&str]) -> Result<String> {
     let admin =
         TestKeypair::from_seed(ed25519::PrivateKey::from_string(deployer_secret)?.0).address();
@@ -616,7 +616,7 @@ async fn deploy_tree(deployer_secret: &str, name: &str, args: &[&str]) -> Result
         .arg(repo_root().join(format!("target/stellar/{name}.wasm")))
         .args(["--source-account", deployer_secret])
         .args(["--network", STELLAR_CLI_NETWORK])
-        .args(["--", "--admin", &admin])
+        .args(["--", "--admin", &admin, "--curve", "Bn254"])
         .args(args)
         .output()
         .await

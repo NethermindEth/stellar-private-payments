@@ -115,6 +115,7 @@ fn deploy_allowlist(env: &Env, allowlist: &Address) -> Address {
         allowlist,
         (
             Address::generate(env),
+            contract_types::Curve::Bn254,
             u32::try_from(ASP_MEMBERSHIP_LEVELS).expect("ASP_MEMBERSHIP_LEVELS fits in u32"),
         ),
     )

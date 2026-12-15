@@ -110,6 +110,16 @@ fn test_env() -> Env {
 }
 
 #[test]
+fn reports_the_curve_of_its_key() {
+    let env = test_env();
+    let verifier = env.register(CircomGroth16Verifier, ());
+    assert_eq!(
+        CircomGroth16VerifierClient::new(&env, &verifier).get_curve(),
+        Curve::Bn254
+    );
+}
+
+#[test]
 fn verifies_valid_proof() {
     let env = test_env();
     let (vk_bytes, proof, public_inputs, _) = build_test(&env);

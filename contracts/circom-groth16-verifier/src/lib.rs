@@ -18,7 +18,7 @@
 // Use Soroban's allocator for heap allocations
 extern crate alloc;
 
-pub use contract_types::{Groth16Error, Groth16Proof, VerificationKeyBytes};
+pub use contract_types::{Curve, Groth16Error, Groth16Proof, VerificationKeyBytes};
 use soroban_sdk::{
     Bytes, BytesN, Env, U256, Vec, contract, contractimpl,
     crypto::bn254::{Bn254Fr, Bn254G1Affine as G1Affine, Bn254G2Affine as G2Affine},
@@ -80,6 +80,11 @@ pub struct CircomGroth16Verifier;
 
 #[contractimpl]
 impl CircomGroth16Verifier {
+    /// Returns the curve the embedded verification key is over.
+    pub fn get_curve(_env: Env) -> Curve {
+        Curve::Bn254
+    }
+
     /// Verify a Groth16 proof using the compile-time embedded verification key.
     ///
     /// Public inputs are reduced modulo the scalar field order. Callers must

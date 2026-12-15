@@ -1,12 +1,12 @@
 extern crate std;
 
 use super::*;
-use contract_types::Groth16Error;
+use contract_types::{Curve, Groth16Error};
 use ed25519_dalek::{Signer, SigningKey};
 use sha2::{Digest, Sha256};
 use soroban_sdk::{
     Address, Bytes, BytesN, Env, String, U256, Vec, symbol_short,
-    testutils::{Deployer as _, Events as _, storage::Persistent as _},
+    testutils::{Address as _, Deployer as _, Events as _, storage::Persistent as _},
 };
 use soroban_utils::{MAX_EXTENSION_LEDGERS, constants::scalar_modulus};
 use std::{format, string::String as StdString};
@@ -33,6 +33,10 @@ struct RecordingVerifier;
 
 #[contractimpl]
 impl RecordingVerifier {
+    pub fn get_curve(_env: Env) -> Curve {
+        Curve::Bn254
+    }
+
     pub fn verify(
         env: Env,
         _proof: Groth16Proof,
@@ -51,6 +55,10 @@ struct RejectingVerifier;
 
 #[contractimpl]
 impl RejectingVerifier {
+    pub fn get_curve(_env: Env) -> Curve {
+        Curve::Bn254
+    }
+
     pub fn verify(
         _env: Env,
         _proof: Groth16Proof,
@@ -76,7 +84,11 @@ impl Setup {
     fn with_verifier(env: Env, verifier: Address) -> Self {
         let registry = env.register(
             PublicKeyRegistry,
-            (String::from_str(&env, KDF_DOMAIN), verifier.clone()),
+            (
+                Curve::Bn254,
+                String::from_str(&env, KDF_DOMAIN),
+                verifier.clone(),
+            ),
         );
         env.mock_all_auths();
         Self {
@@ -307,7 +319,7 @@ fn register_requires_owner_auth() {
     let verifier = env.register(RecordingVerifier, ());
     let registry = env.register(
         PublicKeyRegistry,
-        (String::from_str(&env, KDF_DOMAIN), verifier),
+        (Curve::Bn254, String::from_str(&env, KDF_DOMAIN), verifier),
     );
     let registrant = Registrant::new(0x11);
     let account = registrant.account(&env);
@@ -437,7 +449,11 @@ fn signatures_for_another_registry_are_refused() {
     let env = &setup.env;
     let other_registry = env.register(
         PublicKeyRegistry,
-        (String::from_str(env, KDF_DOMAIN), setup.verifier.clone()),
+        (
+            Curve::Bn254,
+            String::from_str(env, KDF_DOMAIN),
+            setup.verifier.clone(),
+        ),
     );
     let registrant = Registrant::new(0x11);
     let account = registrant.account(env);
@@ -518,6 +534,24 @@ fn getters_return_constructor_values() {
         String::from_str(&setup.env, KDF_DOMAIN)
     );
     assert_eq!(setup.client().get_verifier(), setup.verifier);
+    assert_eq!(setup.client().get_curve(), Curve::Bn254);
+}
+
+/// This test is skipped under Miri because the panic formatting path triggers
+/// undefined behavior in the `ethnum` crate's unsafe formatting code.
+/// See: https://github.com/nlordell/ethnum-rs/issues/34
+#[test]
+#[cfg_attr(miri, ignore)]
+#[should_panic(expected = "Error(Contract, #7)")]
+fn constructor_refuses_a_verifier_without_a_curve() {
+    let env = test_env();
+    let verifier = env
+        .register_stellar_asset_contract_v2(Address::generate(&env))
+        .address();
+    env.register(
+        PublicKeyRegistry,
+        (Curve::Bn254, String::from_str(&env, KDF_DOMAIN), verifier),
+    );
 }
 
 #[test]
