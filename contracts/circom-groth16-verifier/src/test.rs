@@ -56,10 +56,28 @@ fn groth16_proof_from_ark(env: &Env, proof: &Proof<Bn254>) -> Groth16Proof {
     }
 }
 
-fn build_test(env: &Env) -> (VerificationKeyBytes, Groth16Proof, Vec<U256>, [ArkFr; 11]) {
+/// A circuit with no public inputs: one witness constrained to itself.
+#[derive(Clone)]
+struct NoInputCircuit;
+
+impl<F: Field> ConstraintSynthesizer<F> for NoInputCircuit {
+    fn generate_constraints(self, cs: ConstraintSystemRef<F>) -> Result<(), SynthesisError> {
+        let witness = cs.new_witness_variable(|| Ok(F::one()))?;
+        cs.enforce_r1cs_constraint(
+            || witness.into(),
+            || Variable::One.into(),
+            || witness.into(),
+        )?;
+        Ok(())
+    }
+}
+
+/// Generates a key for `circuit` and proves it.
+fn prove<C: ConstraintSynthesizer<ArkFr> + Clone>(
+    env: &Env,
+    circuit: C,
+) -> (VerificationKeyBytes, Groth16Proof) {
     let mut rng = seeded_rng();
-    let inputs = [ArkFr::from(33u64); 11];
-    let circuit = ElevenInputCircuit { inputs };
     let params = Groth16::<Bn254, CircomReduction>::generate_random_parameters_with_reduction(
         circuit.clone(),
         &mut rng,
@@ -70,11 +88,6 @@ fn build_test(env: &Env) -> (VerificationKeyBytes, Groth16Proof, Vec<U256>, [Ark
     )
     .expect("proof failed");
 
-    let mut public_inputs: Vec<U256> = Vec::new(env);
-    for value in inputs {
-        public_inputs.push_back(u256_from_ark(env, value));
-    }
-
     let vk_bytes_ext = vk_bytes_from_ark(env, &params.vk);
     let vk_bytes = VerificationKeyBytes {
         alpha: vk_bytes_ext.alpha,
@@ -83,13 +96,19 @@ fn build_test(env: &Env) -> (VerificationKeyBytes, Groth16Proof, Vec<U256>, [Ark
         delta: vk_bytes_ext.delta,
         ic: vk_bytes_ext.ic,
     };
+    (vk_bytes, groth16_proof_from_ark(env, &proof))
+}
 
-    (
-        vk_bytes,
-        groth16_proof_from_ark(env, &proof),
-        public_inputs,
-        inputs,
-    )
+fn build_test(env: &Env) -> (VerificationKeyBytes, Groth16Proof, Vec<U256>, [ArkFr; 11]) {
+    let inputs = [ArkFr::from(33u64); 11];
+    let (vk_bytes, proof) = prove(env, ElevenInputCircuit { inputs });
+
+    let mut public_inputs: Vec<U256> = Vec::new(env);
+    for value in inputs {
+        public_inputs.push_back(u256_from_ark(env, value));
+    }
+
+    (vk_bytes, proof, public_inputs, inputs)
 }
 
 /// Create a test environment that disables snapshot writing under Miri.
@@ -126,6 +145,17 @@ fn verifies_valid_proof() {
     let vk = verification_key_from_bytes(&env, &vk_bytes);
 
     let result = CircomGroth16Verifier::verify_with_vk(&env, &vk, proof, public_inputs);
+
+    assert_eq!(result, Ok(true));
+}
+
+#[test]
+fn verifies_a_key_without_public_inputs() {
+    let env = test_env();
+    let (vk_bytes, proof) = prove(&env, NoInputCircuit);
+    let vk = verification_key_from_bytes(&env, &vk_bytes);
+
+    let result = CircomGroth16Verifier::verify_with_vk(&env, &vk, proof, Vec::new(&env));
 
     assert_eq!(result, Ok(true));
 }
