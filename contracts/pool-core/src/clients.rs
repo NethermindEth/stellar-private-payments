@@ -4,9 +4,7 @@
 //! these are safe to share (see the crate docs for what is not).
 
 use contract_types::{Groth16Error, Groth16Proof};
-use soroban_sdk::{
-    Address, BytesN, Env, Executable, U256, Vec, contractclient, crypto::bn254::Bn254Fr,
-};
+use soroban_sdk::{Address, BytesN, Env, Executable, U256, Vec, contractclient};
 
 /// Reports whether `contract` runs the Wasm whose hash is `wasm_hash`.
 ///
@@ -35,6 +33,6 @@ pub trait CircomGroth16VerifierInterface {
     fn verify(
         env: Env,
         proof: Groth16Proof,
-        public_inputs: Vec<Bn254Fr>,
+        public_inputs: Vec<U256>,
     ) -> Result<bool, Groth16Error>;
 }

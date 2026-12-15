@@ -29,8 +29,8 @@ use pool_core::{
 };
 use soroban_sdk::{
     Address, Bytes, BytesN, ConstructorArgs, ContractExecutable, ContractExecutableRef, Env,
-    Executable, I256, IntoVal, InvokeError, String, Symbol, U256, Val, Vec, contract,
-    contracterror, contractimpl, contracttype,
+    Executable, I256, IntoVal, String, Symbol, U256, Val, Vec, contract, contracterror,
+    contractimpl, contracttype,
     crypto::bn254::{Bn254G1Affine as G1Affine, Bn254G2Affine as G2Affine},
     testutils::{
         Address as _, Deployer as _, Events, MockAuth, MockAuthInvoke, storage::Persistent as _,
@@ -1271,9 +1271,9 @@ fn mk_mock_groth16_proof(env: &Env) -> Groth16Proof {
     };
 
     Groth16Proof {
-        a: G1Affine::from_array(env, &g1_bytes),
-        b: G2Affine::from_array(env, &g2_bytes),
-        c: G1Affine::from_array(env, &g1_bytes),
+        a: Bytes::from_array(env, &g1_bytes),
+        b: Bytes::from_array(env, &g2_bytes),
+        c: Bytes::from_array(env, &g1_bytes),
     }
 }
 
@@ -2731,7 +2731,7 @@ impl TestVerifier {
     pub fn verify(
         env: Env,
         proof: Groth16Proof,
-        public_inputs: Vec<soroban_sdk::crypto::bn254::Bn254Fr>,
+        public_inputs: Vec<U256>,
     ) -> Result<bool, contract_types::Groth16Error> {
         use contract_types::Groth16Error;
 
@@ -2755,9 +2755,11 @@ impl TestVerifier {
         }
         let mut vk_x = ic.get(0).ok_or(Groth16Error::MalformedPublicInputs)?;
         for i in 0..public_inputs.len() {
-            let s = public_inputs
-                .get(i)
-                .ok_or(Groth16Error::MalformedPublicInputs)?;
+            let s = soroban_sdk::crypto::bn254::Bn254Fr::from_u256(
+                public_inputs
+                    .get(i)
+                    .ok_or(Groth16Error::MalformedPublicInputs)?,
+            );
             let ic_idx = i
                 .checked_add(1)
                 .ok_or(Groth16Error::MalformedPublicInputs)?;
@@ -2766,10 +2768,14 @@ impl TestVerifier {
             vk_x = bn.g1_add(&vk_x, &prod);
         }
 
+        let malformed = |_| Groth16Error::MalformedProof;
+        let a = G1Affine::from_bytes((&proof.a).try_into().map_err(malformed)?);
+        let b = G2Affine::from_bytes((&proof.b).try_into().map_err(malformed)?);
+        let c = G1Affine::from_bytes((&proof.c).try_into().map_err(malformed)?);
         #[allow(clippy::arithmetic_side_effects)]
-        let neg_a = -proof.a;
-        let g1_points = soroban_sdk::vec![&env, neg_a, alpha, vk_x, proof.c];
-        let g2_points = soroban_sdk::vec![&env, proof.b, beta, gamma, delta];
+        let neg_a = -a;
+        let g1_points = soroban_sdk::vec![&env, neg_a, alpha, vk_x, c];
+        let g2_points = soroban_sdk::vec![&env, b, beta, gamma, delta];
         if bn.pairing_check(g1_points, g2_points) {
             Ok(true)
         } else {
@@ -2808,18 +2814,9 @@ fn seeded_rng() -> StdRng {
 
 fn groth16_proof_from_ark(env: &Env, proof: &ArkProof<Bn254>) -> Groth16Proof {
     Groth16Proof {
-        a: G1Affine::from_bytes(BytesN::from_array(
-            env,
-            &soroban_utils::g1_bytes_from_ark(proof.a),
-        )),
-        b: G2Affine::from_bytes(BytesN::from_array(
-            env,
-            &soroban_utils::g2_bytes_from_ark(proof.b),
-        )),
-        c: G1Affine::from_bytes(BytesN::from_array(
-            env,
-            &soroban_utils::g1_bytes_from_ark(proof.c),
-        )),
+        a: Bytes::from_array(env, &soroban_utils::g1_bytes_from_ark(proof.a)),
+        b: Bytes::from_array(env, &soroban_utils::g2_bytes_from_ark(proof.b)),
+        c: Bytes::from_array(env, &soroban_utils::g1_bytes_from_ark(proof.c)),
     }
 }
 
@@ -3578,75 +3575,20 @@ fn transact_reports_verifier_rejection_as_invalid_proof() {
     );
 }
 
-/// `Groth16Proof` with its points as `Bytes`, so a test can send any length.
-#[contracttype]
-struct RawGroth16Proof {
-    a: Bytes,
-    b: Bytes,
-    c: Bytes,
-}
-
-/// `Proof` carrying a [`RawGroth16Proof`].
-#[contracttype]
-struct RawProof {
-    proof: RawGroth16Proof,
-    root: U256,
-    input_nullifiers: Vec<U256>,
-    output_commitment0: U256,
-    output_commitment1: U256,
-    public_amount: U256,
-    ext_data_hash: BytesN<32>,
-    asp_membership_root: U256,
-    asp_non_membership_root: U256,
-    output_gvk_ciphertexts: Vec<GvkCiphertext>,
-    input_gvk_ciphertexts: Vec<GvkCiphertext>,
-}
-
-/// Empty points do not decode as `Groth16Proof`, so the call aborts before
-/// `transact` runs. The control differs only in the point lengths.
+/// Points of the wrong length are the verifier's `MalformedProof`, which the
+/// pool reports as its own `InvalidProof`.
 #[test]
-fn transact_refuses_a_proof_with_empty_points_before_the_pool_runs() {
-    let nullifier = 0xE7;
-    let (env, pool, proof, ext, sender) = build_gvk_transact(VIEW_ONLY, nullifier, 0, 1000);
-    let mut raw = RawProof {
-        proof: RawGroth16Proof {
-            a: Bytes::new(&env),
-            b: Bytes::new(&env),
-            c: Bytes::new(&env),
-        },
-        root: proof.root,
-        input_nullifiers: proof.input_nullifiers,
-        output_commitment0: proof.output_commitment0,
-        output_commitment1: proof.output_commitment1,
-        public_amount: proof.public_amount,
-        ext_data_hash: proof.ext_data_hash,
-        asp_membership_root: proof.asp_membership_root,
-        asp_non_membership_root: proof.asp_non_membership_root,
-        output_gvk_ciphertexts: proof.output_gvk_ciphertexts,
-        input_gvk_ciphertexts: proof.input_gvk_ciphertexts,
-    };
-    let transact = |raw: &RawProof| {
-        env.try_invoke_contract::<(), Error>(
-            &pool.address,
-            &Symbol::new(&env, "transact"),
-            soroban_sdk::vec![
-                &env,
-                raw.into_val(&env),
-                ext.into_val(&env),
-                sender.into_val(&env)
-            ],
-        )
+fn transact_refuses_a_proof_with_empty_points() {
+    let (env, pool, mut proof, ext, sender) = build_gvk_transact(VIEW_ONLY, 0xE7, 0, 1000);
+    proof.proof = Groth16Proof {
+        a: Bytes::new(&env),
+        b: Bytes::new(&env),
+        c: Bytes::new(&env),
     };
 
-    let err = transact(&raw).expect_err("empty points must not decode");
-    assert_eq!(err, Err(InvokeError::Abort));
-
-    raw.proof = RawGroth16Proof {
-        a: Bytes::from_array(&env, &[0u8; 64]),
-        b: Bytes::from_array(&env, &[0u8; 128]),
-        c: Bytes::from_array(&env, &[0u8; 64]),
-    };
-    let err = transact(&raw).expect_err("zeroed points must fail verification");
+    let err = pool
+        .try_transact(&proof, &ext, &sender)
+        .expect_err("empty points must be refused");
     assert_eq!(err, Ok(Error::InvalidProof));
 }
 

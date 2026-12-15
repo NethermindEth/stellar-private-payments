@@ -16,9 +16,8 @@ use pool_core::{
 };
 use soroban_sdk::{
     Address, Bytes, BytesN, ConstructorArgs, ContractExecutable, ContractExecutableRef, Env,
-    Executable, I256, IntoVal, InvokeError, String, Symbol, U256, Val, Vec, contract,
-    contracterror, contractimpl, contracttype,
-    crypto::bn254::{Bn254G1Affine as G1Affine, Bn254G2Affine as G2Affine},
+    Executable, I256, IntoVal, String, Symbol, U256, Val, Vec, contract, contracterror,
+    contractimpl, contracttype,
     testutils::{Address as _, Ledger as _, MockAuth, MockAuthInvoke, storage::Persistent as _},
     token::{Client as TokenClient, StellarAssetClient},
     xdr::ToXdr,
@@ -93,9 +92,9 @@ fn mk_mock_groth16_proof(env: &Env) -> Groth16Proof {
     };
 
     Groth16Proof {
-        a: G1Affine::from_array(env, &g1_bytes),
-        b: G2Affine::from_array(env, &g2_bytes),
-        c: G1Affine::from_array(env, &g1_bytes),
+        a: Bytes::from_array(env, &g1_bytes),
+        b: Bytes::from_array(env, &g2_bytes),
+        c: Bytes::from_array(env, &g1_bytes),
     }
 }
 
@@ -2825,9 +2824,9 @@ fn transact_rejects_zeroed_proof() {
         0xE1,
     );
     proof.proof = Groth16Proof {
-        a: G1Affine::from_array(&env, &[0u8; 64]),
-        b: G2Affine::from_array(&env, &[0u8; 128]),
-        c: G1Affine::from_array(&env, &[0u8; 64]),
+        a: Bytes::from_array(&env, &[0u8; 64]),
+        b: Bytes::from_array(&env, &[0u8; 128]),
+        c: Bytes::from_array(&env, &[0u8; 64]),
     };
 
     let err = pool
@@ -2840,32 +2839,10 @@ fn transact_rejects_zeroed_proof() {
     );
 }
 
-/// `Groth16Proof` with its points as `Bytes`, so a test can send any length.
-#[contracttype]
-struct RawGroth16Proof {
-    a: Bytes,
-    b: Bytes,
-    c: Bytes,
-}
-
-/// `Proof` carrying a [`RawGroth16Proof`].
-#[contracttype]
-struct RawProof {
-    proof: RawGroth16Proof,
-    root: U256,
-    input_nullifiers: Vec<U256>,
-    output_commitment0: U256,
-    output_commitment1: U256,
-    public_amount: U256,
-    ext_data_hash: BytesN<32>,
-    asp_membership_root: U256,
-    asp_non_membership_root: U256,
-}
-
-/// Empty points do not decode as `Groth16Proof`, so the call aborts before
-/// `transact` runs. The control differs only in the point lengths.
+/// Points of the wrong length are the verifier's `MalformedProof`, which the
+/// pool reports as its own `InvalidProof`.
 #[test]
-fn transact_refuses_a_proof_with_empty_points_before_the_pool_runs() {
+fn transact_refuses_a_proof_with_empty_points() {
     let env = test_env();
     let setup = setup_test_contracts(&env);
     let pool_id = register_pool(&env, &setup, U256::from_u32(&env, 1000), 3, 0);
@@ -2873,53 +2850,23 @@ fn transact_refuses_a_proof_with_empty_points_before_the_pool_runs() {
     let (member_root, non_member_root) = asp_roots(&setup);
     env.mock_all_auths();
 
-    let nullifier = 0xE7;
-    let (proof, ext) = mk_transact_proof(
+    let (mut proof, ext) = mk_transact_proof(
         &env,
         &pool,
         &setup.token,
         member_root,
         non_member_root,
-        nullifier,
+        0xE7,
     );
-    let mut raw = RawProof {
-        proof: RawGroth16Proof {
-            a: Bytes::new(&env),
-            b: Bytes::new(&env),
-            c: Bytes::new(&env),
-        },
-        root: proof.root,
-        input_nullifiers: proof.input_nullifiers,
-        output_commitment0: proof.output_commitment0,
-        output_commitment1: proof.output_commitment1,
-        public_amount: proof.public_amount,
-        ext_data_hash: proof.ext_data_hash,
-        asp_membership_root: proof.asp_membership_root,
-        asp_non_membership_root: proof.asp_non_membership_root,
-    };
-    let sender = Address::generate(&env);
-    let transact = |raw: &RawProof| {
-        env.try_invoke_contract::<(), Error>(
-            &pool_id,
-            &Symbol::new(&env, "transact"),
-            soroban_sdk::vec![
-                &env,
-                raw.into_val(&env),
-                ext.into_val(&env),
-                sender.into_val(&env)
-            ],
-        )
+    proof.proof = Groth16Proof {
+        a: Bytes::new(&env),
+        b: Bytes::new(&env),
+        c: Bytes::new(&env),
     };
 
-    let err = transact(&raw).expect_err("empty points must not decode");
-    assert_eq!(err, Err(InvokeError::Abort));
-
-    raw.proof = RawGroth16Proof {
-        a: Bytes::from_array(&env, &[0u8; 64]),
-        b: Bytes::from_array(&env, &[0u8; 128]),
-        c: Bytes::from_array(&env, &[0u8; 64]),
-    };
-    let err = transact(&raw).expect_err("zeroed points must fail verification");
+    let err = pool
+        .try_transact(&proof, &ext, &Address::generate(&env))
+        .expect_err("empty points must be refused");
     assert_eq!(err, Ok(Error::InvalidProof));
 }
 

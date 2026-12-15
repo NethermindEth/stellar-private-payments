@@ -20,7 +20,7 @@ extern crate alloc;
 
 pub use contract_types::{Groth16Error, Groth16Proof, VerificationKeyBytes};
 use soroban_sdk::{
-    BytesN, Env, Vec, contract, contractimpl,
+    Bytes, BytesN, Env, U256, Vec, contract, contractimpl,
     crypto::bn254::{Bn254Fr, Bn254G1Affine as G1Affine, Bn254G2Affine as G2Affine},
     vec,
 };
@@ -82,12 +82,16 @@ pub struct CircomGroth16Verifier;
 impl CircomGroth16Verifier {
     /// Verify a Groth16 proof using the compile-time embedded verification key.
     ///
+    /// Public inputs are reduced modulo the scalar field order. Callers must
+    /// refuse non-canonical values themselves. A proof point of the wrong
+    /// length is [`Groth16Error::MalformedProof`].
+    ///
     /// No persistent storage is read or written; the key is part of the
     /// contract WASM itself.
     pub fn verify(
         env: Env,
         proof: Groth16Proof,
-        public_inputs: Vec<Bn254Fr>,
+        public_inputs: Vec<U256>,
     ) -> Result<bool, Groth16Error> {
         let vk = embedded_vk(&env);
         Self::verify_with_vk(&env, &vk, proof, public_inputs)
@@ -97,9 +101,12 @@ impl CircomGroth16Verifier {
         env: &Env,
         vk: &VerificationKey,
         proof: Groth16Proof,
-        pub_inputs: Vec<Bn254Fr>,
+        pub_inputs: Vec<U256>,
     ) -> Result<bool, Groth16Error> {
         let bn = env.crypto().bn254();
+        let a = G1Affine::from_bytes(point_bytes(&proof.a)?);
+        let b = G2Affine::from_bytes(point_bytes(&proof.b)?);
+        let c = G1Affine::from_bytes(point_bytes(&proof.c)?);
 
         if pub_inputs.len().checked_add(1) != Some(vk.ic.len()) {
             return Err(Groth16Error::MalformedPublicInputs);
@@ -108,9 +115,11 @@ impl CircomGroth16Verifier {
         let mut vk_x = vk.ic.get(0).ok_or(Groth16Error::MalformedPublicInputs)?;
 
         for i in 0..pub_inputs.len() {
-            let s = pub_inputs
-                .get(i)
-                .ok_or(Groth16Error::MalformedPublicInputs)?;
+            let s = Bn254Fr::from_u256(
+                pub_inputs
+                    .get(i)
+                    .ok_or(Groth16Error::MalformedPublicInputs)?,
+            );
             let ic_idx = i
                 .checked_add(1)
                 .ok_or(Groth16Error::MalformedPublicInputs)?;
@@ -125,22 +134,20 @@ impl CircomGroth16Verifier {
         // Compute the pairing check:
         // e(-A, B) * e(alpha, beta) * e(vk_x, gamma) * e(C, delta) == 1
         #[allow(clippy::arithmetic_side_effects)]
-        let neg_a = -proof.a;
+        let neg_a = -a;
 
-        let g1_points = vec![env, neg_a, vk.alpha.clone(), vk_x, proof.c];
-        let g2_points = vec![
-            env,
-            proof.b,
-            vk.beta.clone(),
-            vk.gamma.clone(),
-            vk.delta.clone(),
-        ];
+        let g1_points = vec![env, neg_a, vk.alpha.clone(), vk_x, c];
+        let g2_points = vec![env, b, vk.beta.clone(), vk.gamma.clone(), vk.delta.clone()];
         if bn.pairing_check(g1_points, g2_points) {
             Ok(true)
         } else {
             Err(Groth16Error::InvalidProof)
         }
     }
+}
+
+fn point_bytes<const N: usize>(bytes: &Bytes) -> Result<BytesN<N>, Groth16Error> {
+    BytesN::try_from(bytes).map_err(|_| Groth16Error::MalformedProof)
 }
 
 #[cfg(test)]

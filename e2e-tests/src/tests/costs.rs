@@ -65,7 +65,6 @@ use soroban_env_host::{InvocationResources, fees::FeeConfiguration};
 use soroban_sdk::{
     Address, Bytes, BytesN, Env, I256, IntoVal, U256, Val, Vec,
     address_payload::AddressPayload,
-    crypto::bn254::{Bn254G1Affine as G1Affine, Bn254G2Affine as G2Affine},
     testutils::{Address as _, Deployer as _, Ledger as _, storage::Persistent as _},
     token::StellarAssetClient,
 };
@@ -175,9 +174,9 @@ fn placeholder_groth16_proof(env: &Env) -> Groth16Proof {
     g2[95] = 1;
     g2[127] = 1;
     Groth16Proof {
-        a: G1Affine::from_array(env, &g1),
-        b: G2Affine::from_array(env, &g2),
-        c: G1Affine::from_array(env, &g1),
+        a: Bytes::from_array(env, &g1),
+        b: Bytes::from_array(env, &g2),
+        c: Bytes::from_array(env, &g1),
     }
 }
 

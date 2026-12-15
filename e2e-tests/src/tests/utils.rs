@@ -20,9 +20,7 @@ use num_bigint::{BigInt, BigUint};
 use pool::{ExtData, PoolContract, PoolContractClient, Proof, hash_ext_data};
 use soroban_sdk::{
     Address, Bytes, BytesN, ConstructorArgs, ContractExecutable, Env, Executable, I256, U256,
-    Vec as SorobanVec,
-    crypto::bn254::{Bn254G1Affine as G1Affine, Bn254G2Affine as G2Affine},
-    testutils::Address as _,
+    Vec as SorobanVec, testutils::Address as _,
 };
 use stellar_private_payments::{
     types::{PolicyFlags, SMT_DEPTH},
@@ -1045,8 +1043,8 @@ pub fn wrap_groth16_proof(env: &Env, result: ProofResult) -> Groth16Proof {
     let c_bytes: [u8; 64] = bytes[192..].try_into().expect("proof C is 64 bytes");
 
     Groth16Proof {
-        a: G1Affine::from_array(env, &a_bytes),
-        b: G2Affine::from_array(env, &b_bytes),
-        c: G1Affine::from_array(env, &c_bytes),
+        a: Bytes::from_array(env, &a_bytes),
+        b: Bytes::from_array(env, &b_bytes),
+        c: Bytes::from_array(env, &c_bytes),
     }
 }

@@ -4,7 +4,7 @@ use contract_types::Groth16Proof;
 use pool_core::CircomGroth16VerifierClient;
 use soroban_sdk::{
     Address, Bytes, BytesN, Env, String, U256, address_payload::AddressPayload, contract,
-    contracterror, contractevent, contractimpl, contracttype, crypto::bn254::Bn254Fr, vec,
+    contracterror, contractevent, contractimpl, contracttype, vec,
 };
 use soroban_utils::{EventChain, constants::bn256_modulus, event_chain, publish_event};
 
@@ -256,8 +256,8 @@ impl PublicKeyRegistry {
         Self::verify_note_key_proof(
             &env,
             &proof.note_key_proof,
-            Bn254Fr::from_u256(note_key_value),
-            Bn254Fr::from_bytes(digest),
+            note_key_value,
+            U256::from_be_bytes(&env, digest.as_ref()),
         )?;
 
         env.storage().persistent().set(&key, &next);
@@ -277,8 +277,8 @@ impl PublicKeyRegistry {
     fn verify_note_key_proof(
         env: &Env,
         proof: &Groth16Proof,
-        note_key: Bn254Fr,
-        registration_hash: Bn254Fr,
+        note_key: U256,
+        registration_hash: U256,
     ) -> Result<(), Error> {
         let verifier = Self::get_verifier(env.clone());
         soroban_utils::extend_contract(env, &verifier);

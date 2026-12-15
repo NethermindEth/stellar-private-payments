@@ -224,11 +224,7 @@ mod tests {
     use pool::{ExtData as PoolExtData, Proof, hash_ext_data};
     use pool_gvk::{Proof as PoolGvkProof, gvk::GvkCiphertext};
     use public_key_registry::{Account, KeyOwnershipProof, PublicKeyRegistry};
-    use soroban_sdk::{
-        Address, Bytes, BytesN, Env, I256, U256 as SorobanU256, Vec,
-        crypto::bn254::{Bn254G1Affine as G1Affine, Bn254G2Affine as G2Affine},
-        xdr::ToXdr,
-    };
+    use soroban_sdk::{Address, Bytes, BytesN, Env, I256, U256 as SorobanU256, Vec, xdr::ToXdr};
 
     const TEST_ACCOUNT: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
     use crate::types::{Curve, EdwardsPoint, ExtAmount, GlobalViewKeyCiphertext, U256};
@@ -281,17 +277,17 @@ mod tests {
             bytes
         };
         Groth16Proof {
-            a: G1Affine::from_array(env, &g1_bytes),
-            b: G2Affine::from_array(env, &g2_bytes),
-            c: G1Affine::from_array(env, &g1_bytes),
+            a: Bytes::from_array(env, &g1_bytes),
+            b: Bytes::from_array(env, &g2_bytes),
+            c: Bytes::from_array(env, &g1_bytes),
         }
     }
 
     fn proof_uncompressed_from_contract(proof: &Groth16Proof) -> std::vec::Vec<u8> {
         let mut out = std::vec::Vec::with_capacity(256);
-        out.extend_from_slice(&proof.a.to_bytes().to_array());
-        out.extend_from_slice(&proof.b.to_bytes().to_array());
-        out.extend_from_slice(&proof.c.to_bytes().to_array());
+        out.extend(proof.a.iter());
+        out.extend(proof.b.iter());
+        out.extend(proof.c.iter());
         out
     }
 

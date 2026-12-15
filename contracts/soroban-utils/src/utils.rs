@@ -5,7 +5,7 @@ use contract_types::VerificationKeyBytes;
 use contract_types::{Groth16Error, Groth16Proof};
 use soroban_sdk::{Address, BytesN, Env, IntoVal, Val, Vec, contractevent};
 #[cfg(any(test, feature = "testutils"))]
-use soroban_sdk::{contract, contractimpl, crypto::bn254::Bn254Fr};
+use soroban_sdk::{U256, contract, contractimpl};
 
 use crate::ttl::LIFETIME_LEDGERS;
 
@@ -223,7 +223,7 @@ impl AcceptingVerifier {
     pub fn verify(
         _env: Env,
         _proof: Groth16Proof,
-        _public_inputs: Vec<Bn254Fr>,
+        _public_inputs: Vec<U256>,
     ) -> Result<bool, Groth16Error> {
         Ok(true)
     }

@@ -28,7 +28,7 @@ use pool_core::{
 };
 use soroban_sdk::{
     Address, Bytes, BytesN, Env, I256, String, U256, Vec, contract, contracterror, contractevent,
-    contractimpl, contracttype, crypto::bn254::Bn254Fr, token::TokenClient,
+    contractimpl, contracttype, token::TokenClient,
 };
 use soroban_utils::{AdminError, EventChain, constants::bn256_modulus, event_chain, publish_event};
 
@@ -400,41 +400,23 @@ impl PoolContract {
         // Public inputs must match the policy circuit:
         // [root, public_amount, ext_data_hash, input_nullifiers,
         // output_commitments, membership_roots?, non_membership_roots]
-        let mut public_inputs: Vec<Bn254Fr> = Vec::new(env);
-        public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(
-            env,
-            &proof.root,
-        )));
-        public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(
-            env,
-            &proof.public_amount,
-        )));
-        public_inputs.push_back(Bn254Fr::from_bytes(proof.ext_data_hash.clone()));
+        let mut public_inputs: Vec<U256> = Vec::new(env);
+        public_inputs.push_back(proof.root.clone());
+        public_inputs.push_back(proof.public_amount.clone());
+        public_inputs.push_back(U256::from_be_bytes(env, proof.ext_data_hash.as_ref()));
         for nullifier in proof.input_nullifiers.iter() {
-            public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(env, &nullifier)));
+            public_inputs.push_back(nullifier);
         }
-        public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(
-            env,
-            &proof.output_commitment0,
-        )));
-        public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(
-            env,
-            &proof.output_commitment1,
-        )));
+        public_inputs.push_back(proof.output_commitment0.clone());
+        public_inputs.push_back(proof.output_commitment1.clone());
         if policy::requires_membership_proofs(policy_flags) {
             for _ in 0..proof.input_nullifiers.len() {
-                public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(
-                    env,
-                    &proof.asp_membership_root,
-                )));
+                public_inputs.push_back(proof.asp_membership_root.clone());
             }
         }
         if policy::requires_non_membership_proofs(policy_flags) {
             for _ in 0..proof.input_nullifiers.len() {
-                public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(
-                    env,
-                    &proof.asp_non_membership_root,
-                )));
+                public_inputs.push_back(proof.asp_non_membership_root.clone());
             }
         }
 

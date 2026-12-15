@@ -53,8 +53,8 @@ pub fn is_canonical_bn256_public_input(value: &U256, modulus: &U256) -> bool {
 /// Whether every public input shared by `pool` and `pool-gvk` is below the
 /// BN254 scalar-field modulus.
 ///
-/// The verifier converts these values with `Bn254Fr::from_bytes`, which
-/// expects field elements, so they must be checked first. The ASP membership
+/// The verifier reduces these values modulo the field order, so they must be
+/// checked first. The ASP membership
 /// and non-membership roots are checked only when `policy_flags` requires the
 /// matching proof. `ext_data_hash` and contract-specific inputs are left to
 /// the caller.

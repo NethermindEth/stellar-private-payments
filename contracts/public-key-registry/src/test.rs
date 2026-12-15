@@ -5,9 +5,7 @@ use contract_types::Groth16Error;
 use ed25519_dalek::{Signer, SigningKey};
 use sha2::{Digest, Sha256};
 use soroban_sdk::{
-    Address, Bytes, BytesN, Env, String, Vec,
-    crypto::bn254::{Bn254G1Affine, Bn254G2Affine},
-    symbol_short,
+    Address, Bytes, BytesN, Env, String, U256, Vec, symbol_short,
     testutils::{Deployer as _, Events as _, storage::Persistent as _},
 };
 use soroban_utils::{MAX_EXTENSION_LEDGERS, constants::BN256_MOD_BYTES};
@@ -38,7 +36,7 @@ impl RecordingVerifier {
     pub fn verify(
         env: Env,
         _proof: Groth16Proof,
-        public_inputs: Vec<Bn254Fr>,
+        public_inputs: Vec<U256>,
     ) -> Result<bool, Groth16Error> {
         env.storage()
             .instance()
@@ -56,7 +54,7 @@ impl RejectingVerifier {
     pub fn verify(
         _env: Env,
         _proof: Groth16Proof,
-        _public_inputs: Vec<Bn254Fr>,
+        _public_inputs: Vec<U256>,
     ) -> Result<bool, Groth16Error> {
         Err(Groth16Error::MalformedPublicInputs)
     }
@@ -101,7 +99,7 @@ impl Setup {
         })
     }
 
-    fn verified_inputs(&self) -> Option<Vec<Bn254Fr>> {
+    fn verified_inputs(&self) -> Option<Vec<U256>> {
         self.env.as_contract(&self.verifier, || {
             self.env.storage().instance().get(&symbol_short!("inputs"))
         })
@@ -151,9 +149,9 @@ impl Registrant {
 
 fn placeholder_proof(env: &Env) -> Groth16Proof {
     Groth16Proof {
-        a: Bn254G1Affine::from_array(env, &[0u8; 64]),
-        b: Bn254G2Affine::from_array(env, &[0u8; 128]),
-        c: Bn254G1Affine::from_array(env, &[0u8; 64]),
+        a: Bytes::from_array(env, &[0u8; 64]),
+        b: Bytes::from_array(env, &[0u8; 128]),
+        c: Bytes::from_array(env, &[0u8; 64]),
     }
 }
 
@@ -228,8 +226,8 @@ fn register_passes_note_key_and_registration_hash_to_the_verifier() {
     let expected = Vec::from_array(
         env,
         [
-            Bn254Fr::from_bytes(BytesN::from_array(env, &le(registrant.note_key))),
-            Bn254Fr::from_bytes(BytesN::from_array(env, &digest)),
+            U256::from_be_bytes(env, &Bytes::from_array(env, &le(registrant.note_key))),
+            U256::from_be_bytes(env, &Bytes::from_array(env, &digest)),
         ],
     );
     assert_eq!(setup.verified_inputs(), Some(expected));
