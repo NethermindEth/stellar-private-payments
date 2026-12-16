@@ -142,6 +142,7 @@ pub fn run(opts: CompileOptions) -> Result<()> {
     );
     let circuits_dir = opts.circuits;
     let src_dir = circuits_dir.join("src");
+    let curve_library = curve_library(&src_dir, opts.curve);
     let publish_dir = opts.out;
     fs::create_dir_all(&publish_dir)
         .with_context(|| format!("Could not create {}", publish_dir.display()))?;
@@ -199,7 +200,7 @@ pub fn run(opts: CompileOptions) -> Result<()> {
             parse_circom_version("compiler")
                 .expect("Could not parse Circom compiler version")
                 .as_str(),
-            vec![],
+            vec![curve_library.clone()],
             &prime,
             flag_no_init,
         )
@@ -213,7 +214,7 @@ pub fn run(opts: CompileOptions) -> Result<()> {
         // We now extract all included files from the parsed circuit and check
         // if rebuild is needed This prevents situations where a circuit
         // is not updated, but its dependencies are
-        let dependencies = extract_circom_dependencies(&circom_file, &circuits_dir)?;
+        let dependencies = extract_circom_dependencies(&circom_file, &curve_library)?;
 
         // Get circuit name for key generation check
         let circuit_name = circom_file
@@ -375,24 +376,24 @@ pub fn run(opts: CompileOptions) -> Result<()> {
     Ok(())
 }
 
+/// Include directory with the curve-specific templates. Shared circuits
+/// include them as `curve/<file>.circom`, which circom resolves against this
+/// directory after the including file's own.
+pub(crate) fn curve_library(src_dir: &Path, curve: Curve) -> PathBuf {
+    src_dir.join("curves").join(curve.name())
+}
+
 /// Recursively extract all .circom file dependencies by parsing all include
 /// statements
 ///
 /// # Arguments
 ///
 /// * `main_file` - Circom file from where include dependencies will be parsed.
-/// * `base_dir` - Base directory to look for other Circom dependencies
-fn extract_circom_dependencies(main_file: &Path, base_dir: &Path) -> Result<Vec<PathBuf>> {
+/// * `curve_library` - The curve's include directory, see [`curve_library`]
+fn extract_circom_dependencies(main_file: &Path, curve_library: &Path) -> Result<Vec<PathBuf>> {
     let mut dependencies = Vec::new();
     let mut visited = std::collections::HashSet::new();
     let mut to_process = vec![main_file.to_path_buf()];
-
-    // Precompute search directories for non-relative includes
-    let search_dirs = vec![
-        base_dir.to_path_buf(),
-        base_dir.join("src"),
-        base_dir.join("node_modules"),
-    ];
 
     // Regex for Circom includes
     let include_pattern = Regex::new(r#"(?m)^\s*include\s+["']([^"']+)["']"#)?;
@@ -413,7 +414,7 @@ fn extract_circom_dependencies(main_file: &Path, base_dir: &Path) -> Result<Vec<
             let resolved_path = resolve_include_path(
                 include_path,
                 current_file.parent().expect("No parent directory found"),
-                &search_dirs,
+                &[curve_library.to_path_buf()],
             )?;
 
             if let Some(path) = resolved_path {

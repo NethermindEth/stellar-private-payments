@@ -3,7 +3,7 @@ pragma circom 2.2.2;
 // Adapted and modified by Nethermind
 
 include "../circomlib/circuits/gates.circom";
-include "../circomlib/circuits/bitify.circom";
+include "curve/bitify.circom";
 include "../circomlib/circuits/comparators.circom";
 include "../circomlib/circuits/switcher.circom";
 include "../circomlib/circuits/smt/smtlevins.circom";
@@ -37,8 +37,8 @@ template SMTVerifier(nLevels) {
     hash1New.key <== key;
     hash1New.value <== value;
 
-    component n2bOld = Num2Bits_strict();
-    component n2bNew = Num2Bits_strict();
+    component n2bOld = Num2BitsStrict();
+    component n2bNew = Num2BitsStrict();
 
     n2bOld.in <== oldKey;
     n2bNew.in <== key;

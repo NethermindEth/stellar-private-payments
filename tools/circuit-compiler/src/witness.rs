@@ -103,7 +103,10 @@ pub(crate) fn generate_witness_graphs(
                 "WITNESS_CPP",
                 circuits_dir.join("src").join(format!("{stem}.circom")),
             )
-            .env("CIRCOM_LIBRARY_PATH", circuits_dir.join("src"))
+            .env(
+                "CIRCOM_LIBRARY_PATH",
+                crate::curve_library(&circuits_dir.join("src"), curve),
+            )
             .env("CIRCOM_PRIME", curve.circom_prime())
             .current_dir(&workspace_dir)
             .status()
