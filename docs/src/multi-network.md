@@ -73,7 +73,8 @@ sorted contract IDs. Existing v1 data is not migrated: the bootnode re-indexes.
 ## SDK consumers
 
 The Rust SDK accepts a `ContractConfig` and a caller-supplied `CircuitLockfile`.
-Parse your trusted `circuits.json` with `circuit_lock(&json)`, then pass that lock
+Parse your trusted `circuits.json` with `circuit_lock(&json, curve)`, which keeps
+the section of the deployment's curve, then pass that lock
 to `CircuitStore::open(artifacts_dir, lock)`. Separate stores can use different
 bundles in the same process. `ensure()` retains its optional download behavior;
 local `artifacts()` reads and verifies files without downloading.

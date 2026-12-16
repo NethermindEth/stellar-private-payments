@@ -143,9 +143,10 @@ mod tests {
 
     #[test]
     fn runtime_locks_accept_their_own_artifacts_and_reject_other_bundles() -> Result<()> {
-        let original = stellar_private_payments::circuit_lock(include_str!(
-            "../../deployments/testnet/circuits.json"
-        ))?;
+        let original = stellar_private_payments::circuit_lock(
+            include_str!("../../deployments/testnet/circuits.json"),
+            stellar_private_payments::types::Curve::Bn254,
+        )?;
         let stem = "selectiveDisclosure_1";
         let mut first = original.clone();
         let mut second = original;
@@ -219,9 +220,10 @@ mod tests {
         std::fs::create_dir_all(&output)?;
         assert_eq!(config.circuits_dir_path(), output);
         assert_eq!(config.circuit_keys_dir_path(), keys);
-        let mut lock = stellar_private_payments::circuit_lock(include_str!(
-            "../../deployments/testnet/circuits.json"
-        ))?;
+        let mut lock = stellar_private_payments::circuit_lock(
+            include_str!("../../deployments/testnet/circuits.json"),
+            config.deployment.curve,
+        )?;
         let hash = "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb";
         for entry in lock.circuits.values_mut() {
             entry.r1cs = hash.into();

@@ -251,9 +251,10 @@ async fn allowlist_repoint() -> Result<()> {
         contract_id: allowlist,
         deployment_ledger,
     });
-    let lock = stellar_private_payments::circuit_lock(&std::fs::read_to_string(
-        repo_root().join("deployments/testnet/circuits.json"),
-    )?)?;
+    let lock = stellar_private_payments::circuit_lock(
+        &std::fs::read_to_string(repo_root().join("deployments/testnet/circuits.json"))?,
+        named.curve,
+    )?;
     let artifacts = CircuitStore::open(
         repo_root()
             .join("target/circuits-artifacts")

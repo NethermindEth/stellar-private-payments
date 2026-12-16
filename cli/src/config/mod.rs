@@ -207,6 +207,7 @@ impl CliConfig {
         let path = self.deployment_dir().join("circuits.json");
         stellar_private_payments::circuit_lock(
             &std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?,
+            self.deployment.curve,
         )
         .map_err(Into::into)
     }

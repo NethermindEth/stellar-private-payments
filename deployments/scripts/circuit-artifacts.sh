@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
-# Hash, verify, or pack production circuit artifacts (r1cs, graph, proving key).
+# Hash, verify, or pack one curve's production circuit artifacts (r1cs, graph, proving key).
+# The lock holds one section of circuits per curve; lock rewrites CURVE's and keeps the others.
 # Usage: $0 lock [VERSION] | verify | pack DIR
 # VERSION=major.minor  SETUP=local|ceremony  CURVE=bn254
 set -eu
@@ -82,17 +83,21 @@ json_version() {
   jq -r '.version // empty' "$LOCK"
 }
 
-json_field() {
-  obj="$1"
-  key="$2"
+meta_field() {
   [ -f "$LOCK" ] || return 0
-  jq -r --arg obj "$obj" --arg key "$key" '.[$obj][$key] // empty' "$LOCK"
+  jq -r --arg key "$1" '.meta[$key] // empty' "$LOCK"
+}
+
+stem_field() {
+  [ -f "$LOCK" ] || return 0
+  jq -r --arg curve "$CURVE" --arg stem "$1" --arg key "$2" \
+    '.curves[$curve][$stem][$key] // empty' "$LOCK"
 }
 
 check_meta() {
   key="$1"
   want="$2"
-  got="$(json_field meta "$key")"
+  got="$(meta_field "$key")"
   if [ -z "$got" ]; then
     echo "missing meta.$key in $LOCK" >&2
     return 1
@@ -124,7 +129,7 @@ stem_setup() {
     normalize_setup "$SETUP"
     return 0
   fi
-  existing="$(json_field "$1" setup)"
+  existing="$(stem_field "$1" setup)"
   if [ -n "$existing" ]; then
     normalize_setup "$existing"
     return 0
@@ -167,36 +172,27 @@ write_lock() {
   [ -n "$witness" ] || { echo "could not read the circom-witness-rs version from $WITNESS_MANIFEST" >&2; exit 1; }
   commit="$(git -C "$ROOT" rev-parse HEAD)"
   is_git_commit "$commit" || { echo "could not read git commit at $ROOT" >&2; exit 1; }
-  circuits=""
-  for stem in $STEMS; do
-    circuits="${circuits}$(printf ',
-  "%s": {
-    "setup": "%s",
-    "r1cs": "%s",
-    "graph.bin": "%s",
-    "proving_key.bin": "%s"
-  }' \
-      "$stem" \
-      "$(stem_setup "$stem")" \
-      "$(sha256_file "$(file_for "$stem" r1cs)")" \
-      "$(sha256_file "$(file_for "$stem" graph.bin)")" \
-      "$(sha256_file "$(file_for "$stem" proving_key.bin)")")"
-  done
-  {
-    printf '{\n'
-    printf '  "version": "%s",\n' "$version"
-    printf '  "meta": {\n'
-    printf '    "repository": "%s",\n' "$GITHUB_REPO"
-    printf '    "commit": "%s",\n' "$commit"
-    printf '    "circom": "%s",\n' "$(trim_file "$ROOT/circuits/circom.lock")"
-    printf '    "circomlib": "%s",\n' "$(trim_file "$ROOT/circuits/circomlib.lock")"
-    printf '    "circom-witness-rs": "%s"\n' "$witness"
-    printf '  }'
-    printf '%s' "$circuits"
-    printf '\n}\n'
-  } >"$LOCK"
+  section="$(for stem in $STEMS; do
+    jq -n --arg stem "$stem" --arg setup "$(stem_setup "$stem")" \
+      --arg r1cs "$(sha256_file "$(file_for "$stem" r1cs)")" \
+      --arg graph "$(sha256_file "$(file_for "$stem" graph.bin)")" \
+      --arg pk "$(sha256_file "$(file_for "$stem" proving_key.bin)")" \
+      '{($stem): {setup: $setup, r1cs: $r1cs, "graph.bin": $graph, "proving_key.bin": $pk}}'
+  done | jq -s 'reduce .[] as $s ({}; . + $s)')"
+  curves="{}"
+  [ ! -f "$LOCK" ] || curves="$(jq '.curves // {}' "$LOCK")"
+  tmp="$LOCK.tmp"
+  jq -n --arg version "$version" --arg repository "$GITHUB_REPO" --arg commit "$commit" \
+    --arg circom "$(trim_file "$ROOT/circuits/circom.lock")" \
+    --arg circomlib "$(trim_file "$ROOT/circuits/circomlib.lock")" --arg witness "$witness" \
+    --arg curve "$CURVE" --argjson curves "$curves" --argjson section "$section" \
+    '{version: $version,
+      meta: {repository: $repository, commit: $commit, circom: $circom, circomlib: $circomlib,
+        "circom-witness-rs": $witness},
+      curves: ($curves + {($curve): $section})}' >"$tmp"
+  mv "$tmp" "$LOCK"
   if [ "${SPP_NETWORK:-testnet}" = testnet ]; then cp "$LOCK" "$CRATE_LOCK"; fi
-  echo "wrote $LOCK and $CRATE_LOCK (version $version)"
+  echo "wrote $CURVE circuits to $LOCK and $CRATE_LOCK (version $version)"
 }
 
 verify_lock() {
@@ -213,18 +209,18 @@ verify_lock() {
   check_meta circom "$(trim_file "$ROOT/circuits/circom.lock")" || failed=1
   check_meta circomlib "$(trim_file "$ROOT/circuits/circomlib.lock")" || failed=1
   check_meta circom-witness-rs "$(witness_version)" || failed=1
-  commit="$(json_field meta commit)"
+  commit="$(meta_field commit)"
   if ! is_git_commit "$commit"; then
     echo "missing or invalid meta.commit in $LOCK" >&2
     failed=1
   fi
   for stem in $STEMS; do
-    if ! normalize_setup "$(json_field "$stem" setup)" >/dev/null; then
+    if ! normalize_setup "$(stem_field "$stem" setup)" >/dev/null; then
       echo "missing or invalid $stem setup in $LOCK" >&2
       failed=1
     fi
     for kind in $KINDS; do
-      want="$(json_field "$stem" "$kind")"
+      want="$(stem_field "$stem" "$kind")"
       if [ -z "$want" ]; then
         echo "missing $stem $kind in $LOCK" >&2
         failed=1
@@ -244,7 +240,7 @@ verify_lock() {
     done
   done
   [ "$failed" = 0 ] || exit 1
-  echo "ok $LOCK (version $version)"
+  echo "ok $CURVE circuits in $LOCK (version $version)"
 }
 
 pack_dir() {

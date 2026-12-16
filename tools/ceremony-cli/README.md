@@ -80,7 +80,7 @@ ceremony-cli init \
 
 The CLI auto-discovers the compiled `.r1cs` from the build output. You can override with `--circuit <path>` if needed.
 
-Every command checks the `.r1cs` sha256 against the hash recorded for its file stem in `deployments/testnet/circuits.json`, and refuses to run on a mismatch. Pass `--circuits-lock <path>` to use another lock, for example when running outside the repository.
+Every command checks the `.r1cs` sha256 against the hash recorded for its file stem in the `bn254` section of `deployments/testnet/circuits.json`, and refuses to run on a mismatch. Pass `--circuits-lock <path>` to use another lock, for example when running outside the repository.
 
 This executes:
 
@@ -199,7 +199,7 @@ The CLI already keeps entropy internal, redacted, and zeroized after use.
 
 ## Batch mode
 
-Batch mode runs each step for every circuit in the circuit lock
+Batch mode runs each step for every BN254 circuit in the circuit lock
 (`deployments/testnet/circuits.json`, or `--circuits-lock`). It is selected by
 passing a `.tar` to `init`, `contribute` and `finalize`, and a directory to
 `export-deployment`. The `.r1cs` files are read from

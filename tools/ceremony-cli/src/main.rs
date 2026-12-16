@@ -136,7 +136,7 @@ impl SetupArgs {
                 .context("pass --circuits-lock explicitly")?
                 .join(DEFAULT_CIRCUITS_LOCK),
         };
-        CircuitLock::load(&path)
+        CircuitLock::load(&path, CEREMONY_CURVE)
     }
 }
 
@@ -893,12 +893,14 @@ fn workspace_root() -> Result<PathBuf> {
     }
 }
 
-/// Where `make circuits` writes the BN254 circuits, the curve of the phase-1
-/// ceremony this tool verifies.
+/// The curve of the phase-1 ceremony this tool verifies.
+const CEREMONY_CURVE: Curve = Curve::Bn254;
+
+/// Where `make circuits` writes the circuits of [`CEREMONY_CURVE`].
 fn artifacts_dir() -> Result<PathBuf> {
     Ok(workspace_root()?
         .join("target/circuits-artifacts")
-        .join(Curve::Bn254.name()))
+        .join(CEREMONY_CURVE.name()))
 }
 
 /// Searches `target/circuits-artifacts/bn254/` for a compiled `.r1cs` file.
@@ -1168,7 +1170,10 @@ mod tests {
         fs::write(&circuit, "circuit")?;
         fs::write(&ptau, "ptau")?;
         let hash = sha256_hex(b"circuit");
-        fs::write(&lock, format!(r#"{{"demo": {{"r1cs": "{hash}"}}}}"#))?;
+        fs::write(
+            &lock,
+            format!(r#"{{"curves": {{"bn254": {{"demo": {{"r1cs": "{hash}"}}}}}}}}"#),
+        )?;
         let setup = SetupArgs {
             circuits: Some(circuit),
             ptau,

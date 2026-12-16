@@ -238,9 +238,10 @@ async fn build_session(
     let pool_entries: Vec<PoolConfigEntry> = config.enabled_pools().cloned().collect();
     let storage = storage.into();
 
-    let lock = stellar_private_payments::circuit_lock(&std::fs::read_to_string(
-        network::repo_root().join("deployments/testnet/circuits.json"),
-    )?)?;
+    let lock = stellar_private_payments::circuit_lock(
+        &std::fs::read_to_string(network::repo_root().join("deployments/testnet/circuits.json"))?,
+        config.curve,
+    )?;
     let store = CircuitStore::open(
         network::repo_root()
             .join("target/circuits-artifacts")

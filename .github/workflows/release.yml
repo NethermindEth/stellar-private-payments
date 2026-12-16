@@ -352,7 +352,7 @@ jobs:
           CIRCUITS="target/circuits-artifacts/bn254"
           KEYS="deployments/testnet/circuit_keys/bn254"
           cp deployments/testnet/circuits.json "$STAGING/circuits.json"
-          for stem in $(jq -r 'keys[] | select(. != "meta" and . != "version")' deployments/testnet/circuits.json); do
+          for stem in $(jq -r '.curves.bn254 | keys[]' deployments/testnet/circuits.json); do
             cp "$CIRCUITS/${stem}.r1cs" "$STAGING/circuits/"
             cp "$KEYS/${stem}.graph.bin" "$STAGING/circuits/"
             cp "$KEYS/${stem}_proving_key.bin" "$STAGING/circuits/"

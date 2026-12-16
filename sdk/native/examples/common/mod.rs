@@ -209,7 +209,7 @@ pub fn select_pool(config: &ContractConfig) -> Result<&PoolConfigEntry, String> 
 /// Circuit artifacts in in-repo `target/circuits-artifacts/<curve>` (same dir
 /// as `make circuits`). Downloads the hashed GitHub release there when needed.
 fn circuit_store(curve: Curve) -> Result<CircuitStore, String> {
-    let lock = stellar_private_payments::circuit_lock(include_str!("../../circuits.json"))
+    let lock = stellar_private_payments::circuit_lock(include_str!("../../circuits.json"), curve)
         .map_err(|e| e.to_string())?;
     let store = CircuitStore::open(
         manifest_dir()
