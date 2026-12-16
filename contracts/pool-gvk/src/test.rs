@@ -41,7 +41,7 @@ use soroban_utils::{
     constants::scalar_modulus,
     utils::{AcceptingVerifier, MockToken},
 };
-use zk_primitives::edwards::{BabyJubJub, EdwardsParams, Jubjub};
+use zk_primitives::edwards::{BabyJubJub, EdwardsParams, Jubjub, Point};
 
 /// Number of levels for the ASP Membership Merkle tree in tests
 const ASP_MEMBERSHIP_LEVELS: u32 = 8;
@@ -376,21 +376,12 @@ fn order_four_x<P: EdwardsParams>() -> P::Base {
         .expect("a is a nonzero square")
 }
 
-/// An order-8 point: its double has `y = 0`, so `y² = a·x²` and
-/// `a·d·x⁴ - 2a·x² + 1 = 0`.
-#[allow(clippy::arithmetic_side_effects)] // field arithmetic
+/// An order-8 point, with its coordinates negated as asked.
+#[allow(clippy::arithmetic_side_effects)] // field negation
 fn order_eight_point<P: EdwardsParams>(env: &Env, neg_x: bool, neg_y: bool) -> EdwardsPoint {
-    let (a, d) = (P::A, P::D);
-    let disc = (a * a - a * d).sqrt().expect("a² - a·d is a square");
-    let (x, y) = [a + disc, a - disc]
-        .into_iter()
-        .find_map(|num| {
-            let x2 = num * (a * d).inverse()?;
-            Some((x2.sqrt()?, (a * x2).sqrt()?))
-        })
-        .expect("the 8-torsion is rational");
-    let x = if neg_x { -x } else { x };
-    let y = if neg_y { -y } else { y };
+    let p = Point::<P>::order_eight().expect("rational 8-torsion");
+    let x = if neg_x { -p.x } else { p.x };
+    let y = if neg_y { -p.y } else { p.y };
     ark_point(env, x, y)
 }
 

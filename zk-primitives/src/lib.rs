@@ -48,3 +48,30 @@ macro_rules! with_curve {
         }
     };
 }
+
+/// Defines, for each generic test function `$test::<C: ProvingCurve>()`, a
+/// module `$test` with one `#[test]` per [`Curve`] that runs it. The function
+/// may return anything a `#[test]` may.
+///
+/// ```ignore
+/// fn hashes_agree<C: ProvingCurve>() { /* ... */ }
+///
+/// zk_primitives::for_each_curve!(hashes_agree);
+/// // runs as `hashes_agree::bn254` and `hashes_agree::bls12_381`
+/// ```
+#[macro_export]
+macro_rules! for_each_curve {
+    ($($test:ident),+ $(,)?) => {$(
+        mod $test {
+            #[test]
+            fn bn254() -> impl ::std::process::Termination {
+                super::$test::<$crate::Bn254>()
+            }
+
+            #[test]
+            fn bls12_381() -> impl ::std::process::Termination {
+                super::$test::<$crate::Bls12_381>()
+            }
+        }
+    )+};
+}

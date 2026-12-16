@@ -302,7 +302,6 @@ mod tests {
 
     use super::*;
     use crate::zk::circom_reduction::CircomReduction;
-    use ark_bn254::{Bn254, Fr, G1Projective, G2Projective};
     use ark_ff::{AdditiveGroup, BigInteger, Field};
     use ark_groth16::Groth16;
     use ark_relations::{
@@ -312,8 +311,11 @@ mod tests {
     use ark_serialize::CanonicalSerialize;
     use ark_snark::SNARK;
     use ark_std::rand::{Rng, SeedableRng, rngs::StdRng};
+    use zk_primitives::ProvingCurve;
 
-    type CircomGroth16 = Groth16<Bn254, CircomReduction>;
+    type CircomGroth16<C> = Groth16<<C as ProvingCurve>::Engine, CircomReduction>;
+    type G1<C> = <<C as ProvingCurve>::Engine as Pairing>::G1;
+    type G2<C> = <<C as ProvingCurve>::Engine as Pairing>::G2;
 
     /// Pool sizes the tests run under: serial, an odd count, and more threads
     /// than most of the short inputs have elements.
@@ -329,21 +331,21 @@ mod tests {
 
     /// Scalars that reach every branch of `ark-ec`'s MSM, which sorts scalars
     /// into zero, one, 8/16/32/64-bit, their negatives, and full-size ones.
-    fn mixed_scalars(len: usize, rng: &mut StdRng) -> Vec<Fr> {
+    fn mixed_scalars<F: PrimeField>(len: usize, rng: &mut StdRng) -> Vec<F> {
         let small = [
-            Fr::ZERO,
-            Fr::ONE,
-            Fr::from(2u64),
-            Fr::from(u64::from(u8::MAX)),
-            Fr::from(u64::from(u16::MAX)),
-            Fr::from(u64::from(u32::MAX)),
-            Fr::from(u64::MAX),
+            F::ZERO,
+            F::ONE,
+            F::from(2u64),
+            F::from(u64::from(u8::MAX)),
+            F::from(u64::from(u16::MAX)),
+            F::from(u64::from(u32::MAX)),
+            F::from(u64::MAX),
         ];
         (0..len)
             .map(|i| match i % 16 {
                 k @ 0..7 => small[k],
                 k @ 7..13 => -small[k - 6],
-                _ => Fr::rand(rng),
+                _ => F::rand(rng),
             })
             .collect()
     }
@@ -358,16 +360,13 @@ mod tests {
     /// `msm_bigint_in_chunks` and `msm_bigint_chunked` return the group
     /// element stock `msm_bigint` returns, and for short inputs the one a
     /// term-by-term sum returns.
-    fn check_chunked_msm<G>(seed: u64)
-    where
-        G: CurveGroup<ScalarField = Fr>,
-    {
+    fn check_chunked_msm<G: CurveGroup>(seed: u64) {
         let mut rng = StdRng::seed_from_u64(seed);
         // Empty, one element, fewer than the chunk and thread counts, exact
         // multiples of them, and lengths they do not divide.
         for len in [0, 1, 2, 3, 5, 7, 8, 9, 16, 17, 31, 64, 97, 257] {
             let bases = random_bases::<G>(len, &mut rng);
-            let scalars = mixed_scalars(len, &mut rng);
+            let scalars = mixed_scalars::<G::ScalarField>(len, &mut rng);
             let bigints = scalars.iter().map(|s| s.into_bigint()).collect::<Vec<_>>();
 
             let expected = G::msm_bigint(&bases, &bigints);
@@ -390,38 +389,35 @@ mod tests {
         }
     }
 
-    #[test]
-    fn chunked_msm_matches_msm_bigint_g1() {
-        check_chunked_msm::<G1Projective>(1);
+    fn chunked_msm_matches_msm_bigint_g1<C: ProvingCurve>() {
+        check_chunked_msm::<G1<C>>(1);
     }
 
-    #[test]
-    fn chunked_msm_matches_msm_bigint_g2() {
-        check_chunked_msm::<G2Projective>(2);
+    fn chunked_msm_matches_msm_bigint_g2<C: ProvingCurve>() {
+        check_chunked_msm::<G2<C>>(2);
     }
 
     /// With slices of different lengths the chunked MSM uses the common
     /// prefix, like `msm_bigint`.
-    #[test]
-    fn chunked_msm_cuts_to_the_shorter_input() {
+    fn chunked_msm_cuts_to_the_shorter_input<C: ProvingCurve>() {
         let mut rng = StdRng::seed_from_u64(3);
-        let bases = random_bases::<G1Projective>(40, &mut rng);
-        let bigints = mixed_scalars(40, &mut rng)
+        let bases = random_bases::<G1<C>>(40, &mut rng);
+        let bigints = mixed_scalars::<C::Fr>(40, &mut rng)
             .iter()
             .map(|s| s.into_bigint())
             .collect::<Vec<_>>();
 
         for (n_bases, n_scalars) in [(40, 23), (23, 40), (40, 0), (0, 40), (1, 40)] {
             let (bases, bigints) = (&bases[..n_bases], &bigints[..n_scalars]);
-            let expected = G1Projective::msm_bigint(bases, bigints);
+            let expected = G1::<C>::msm_bigint(bases, bigints);
             let common = n_bases.min(n_scalars);
             assert_eq!(
                 expected,
-                G1Projective::msm_bigint(&bases[..common], &bigints[..common])
+                G1::<C>::msm_bigint(&bases[..common], &bigints[..common])
             );
             for max_chunks in [1, 3, 8, 64] {
                 assert_eq!(
-                    msm_bigint_in_chunks::<G1Projective>(bases, bigints, max_chunks),
+                    msm_bigint_in_chunks::<G1::<C>>(bases, bigints, max_chunks),
                     expected,
                     "{n_bases} bases, {n_scalars} scalars, max_chunks {max_chunks}"
                 );
@@ -436,13 +432,13 @@ mod tests {
     /// Constraint `i` is `(w[i] + w[i+1] + 1) * (w[i] - 3 * w[i+2]) = p[i]`;
     /// every `PUBLIC_EVERY`-th product is also exposed as a public input.
     #[derive(Clone)]
-    struct MixedCircuit {
-        w: Vec<Fr>,
+    struct MixedCircuit<F> {
+        w: Vec<F>,
     }
 
     const PUBLIC_EVERY: usize = 61;
 
-    impl MixedCircuit {
+    impl<F: PrimeField> MixedCircuit<F> {
         fn new(constraints: usize, seed: u64) -> Self {
             let mut rng = StdRng::seed_from_u64(seed);
             Self {
@@ -450,11 +446,11 @@ mod tests {
             }
         }
 
-        fn product(&self, i: usize) -> Fr {
-            (self.w[i] + self.w[i + 1] + Fr::ONE) * (self.w[i] - Fr::from(3u64) * self.w[i + 2])
+        fn product(&self, i: usize) -> F {
+            (self.w[i] + self.w[i + 1] + F::ONE) * (self.w[i] - F::from(3u64) * self.w[i + 2])
         }
 
-        fn public_inputs(&self) -> Vec<Fr> {
+        fn public_inputs(&self) -> Vec<F> {
             (0..self.w.len() - 2)
                 .step_by(PUBLIC_EVERY)
                 .map(|i| self.product(i))
@@ -462,8 +458,8 @@ mod tests {
         }
     }
 
-    impl ConstraintSynthesizer<Fr> for MixedCircuit {
-        fn generate_constraints(self, cs: ConstraintSystemRef<Fr>) -> Result<(), SynthesisError> {
+    impl<F: PrimeField> ConstraintSynthesizer<F> for MixedCircuit<F> {
+        fn generate_constraints(self, cs: ConstraintSystemRef<F>) -> Result<(), SynthesisError> {
             let w = self
                 .w
                 .iter()
@@ -473,7 +469,7 @@ mod tests {
                 let p = cs.new_witness_variable(|| Ok(self.product(i)))?;
                 cs.enforce_r1cs_constraint(
                     || lc!() + w[i] + w[i + 1] + Variable::One,
-                    || lc!() + w[i] + (-Fr::from(3u64), w[i + 2]),
+                    || lc!() + w[i] + (-F::from(3u64), w[i + 2]),
                     || lc!() + p,
                 )?;
                 if i % PUBLIC_EVERY == 0 {
@@ -492,12 +488,12 @@ mod tests {
     /// The proof `ark-groth16` creates from matrices and a full assignment,
     /// both taken from a constraint system set up the way
     /// `Groth16::create_proof_with_reduction` sets it up.
-    fn reference_proof_from_matrices(
-        pk: &ProvingKey<Bn254>,
-        circuit: MixedCircuit,
-        r: Fr,
-        s: Fr,
-    ) -> Proof<Bn254> {
+    fn reference_proof_from_matrices<C: ProvingCurve>(
+        pk: &ProvingKey<C::Engine>,
+        circuit: MixedCircuit<C::Fr>,
+        r: C::Fr,
+        s: C::Fr,
+    ) -> Proof<C::Engine> {
         let cs = ConstraintSystem::new_ref();
         cs.set_optimization_goal(OptimizationGoal::Constraints);
         cs.set_mode(SynthesisMode::Prove {
@@ -514,7 +510,7 @@ mod tests {
             cs.witness_assignment().expect("witness"),
         ]
         .concat();
-        CircomGroth16::create_proof_with_reduction_and_matrices(
+        CircomGroth16::<C>::create_proof_with_reduction_and_matrices(
             pk,
             r,
             s,
@@ -526,7 +522,7 @@ mod tests {
         .expect("reference proof from matrices")
     }
 
-    fn proof_bytes(proof: &Proof<Bn254>) -> Vec<u8> {
+    fn proof_bytes<E: Pairing>(proof: &Proof<E>) -> Vec<u8> {
         let mut bytes = Vec::new();
         proof
             .serialize_uncompressed(&mut bytes)
@@ -534,47 +530,54 @@ mod tests {
         bytes
     }
 
-    struct Fixture {
-        circuit: MixedCircuit,
-        pk: ProvingKey<Bn254>,
+    struct Fixture<C: ProvingCurve> {
+        circuit: MixedCircuit<C::Fr>,
+        pk: ProvingKey<C::Engine>,
     }
 
-    fn fixture() -> Fixture {
+    fn fixture<C: ProvingCurve>() -> Fixture<C> {
         // 300 products plus 5 public-input constraints: neither count is a
         // power of two, so the evaluation domain is padded.
         let circuit = MixedCircuit::new(300, 11);
         let mut rng = StdRng::seed_from_u64(12);
-        let pk =
-            CircomGroth16::generate_random_parameters_with_reduction(circuit.clone(), &mut rng)
-                .expect("setup");
+        let pk = CircomGroth16::<C>::generate_random_parameters_with_reduction(
+            circuit.clone(),
+            &mut rng,
+        )
+        .expect("setup");
         Fixture { circuit, pk }
     }
 
     /// Asserts that for this `r` and `s` the chunked assembly returns, under
     /// every pool size, exactly the proof both public `ark-groth16` entry
     /// points return, and that the proof verifies when it should.
-    fn assert_same_proof_as_ark_groth16(fixture: &Fixture, r: Fr, s: Fr, label: &str) {
+    fn assert_same_proof_as_ark_groth16<C: ProvingCurve>(
+        fixture: &Fixture<C>,
+        r: C::Fr,
+        s: C::Fr,
+        label: &str,
+    ) {
         let Fixture { circuit, pk } = fixture;
-        let reference = CircomGroth16::create_proof_with_reduction(circuit.clone(), pk, r, s)
+        let reference = CircomGroth16::<C>::create_proof_with_reduction(circuit.clone(), pk, r, s)
             .expect("reference proof");
         assert_eq!(
-            reference_proof_from_matrices(pk, circuit.clone(), r, s),
+            reference_proof_from_matrices::<C>(pk, circuit.clone(), r, s),
             reference,
             "{label}: the two ark-groth16 entry points agree"
         );
 
-        let pvk = CircomGroth16::process_vk(&pk.vk).expect("process vk");
+        let pvk = CircomGroth16::<C>::process_vk(&pk.vk).expect("process vk");
         let public_inputs = circuit.public_inputs();
         assert!(public_inputs.len() > 1);
         assert!(
-            CircomGroth16::verify_with_processed_vk(&pvk, &public_inputs, &reference)
+            CircomGroth16::<C>::verify_with_processed_vk(&pvk, &public_inputs, &reference)
                 .expect("verify"),
             "{label}: the reference proof verifies"
         );
 
         for threads in POOL_SIZES {
             let proof = in_pool(threads, || {
-                create_proof::<Bn254, CircomReduction, _>(circuit.clone(), pk, r, s)
+                create_proof::<C::Engine, CircomReduction, _>(circuit.clone(), pk, r, s)
             })
             .expect("chunked proof");
             assert_eq!(proof, reference, "{label}, {threads} threads");
@@ -588,46 +591,43 @@ mod tests {
 
     /// The proof is byte for byte the one `ark-groth16` creates for the same
     /// proving key, circuit, `r` and `s`, and it verifies.
-    #[test]
-    fn proof_equals_ark_groth16_for_fixed_randomness() {
-        let fixture = fixture();
+    fn proof_equals_ark_groth16_for_fixed_randomness<C: ProvingCurve>() {
+        let fixture = fixture::<C>();
         let mut rng = StdRng::seed_from_u64(13);
         for i in 0..3 {
-            let (r, s) = (Fr::rand(&mut rng), Fr::rand(&mut rng));
+            let (r, s) = (C::Fr::rand(&mut rng), C::Fr::rand(&mut rng));
             assert_same_proof_as_ark_groth16(&fixture, r, s, &format!("random pair {i}"));
         }
         // Scalars from the small and negated classes of the MSM.
-        assert_same_proof_as_ark_groth16(&fixture, Fr::ONE, -Fr::ONE, "r = 1, s = -1");
+        assert_same_proof_as_ark_groth16(&fixture, C::Fr::ONE, -C::Fr::ONE, "r = 1, s = -1");
     }
 
     /// The reference skips the B-in-G1 MSM when `r` is zero. That branch, and
     /// zero `s`, give the reference proof here too. The proofs still verify;
     /// they are just not zero-knowledge.
-    #[test]
-    fn proof_equals_ark_groth16_when_r_or_s_is_zero() {
-        let fixture = fixture();
+    fn proof_equals_ark_groth16_when_r_or_s_is_zero<C: ProvingCurve>() {
+        let fixture = fixture::<C>();
         let mut rng = StdRng::seed_from_u64(14);
-        let (r, s) = (Fr::rand(&mut rng), Fr::rand(&mut rng));
-        assert_same_proof_as_ark_groth16(&fixture, Fr::ZERO, s, "r = 0");
-        assert_same_proof_as_ark_groth16(&fixture, r, Fr::ZERO, "s = 0");
-        assert_same_proof_as_ark_groth16(&fixture, Fr::ZERO, Fr::ZERO, "r = s = 0");
+        let (r, s) = (C::Fr::rand(&mut rng), C::Fr::rand(&mut rng));
+        assert_same_proof_as_ark_groth16(&fixture, C::Fr::ZERO, s, "r = 0");
+        assert_same_proof_as_ark_groth16(&fixture, r, C::Fr::ZERO, "s = 0");
+        assert_same_proof_as_ark_groth16(&fixture, C::Fr::ZERO, C::Fr::ZERO, "r = s = 0");
     }
 
     /// A proof for a witness that does not satisfy the circuit is refused in
     /// builds with debug assertions and does not verify otherwise, as with
     /// the reference. Either way the chunked assembly does not make one that
     /// verifies.
-    #[test]
-    fn unsatisfied_witness_gives_no_valid_proof() {
-        struct Tampered(MixedCircuit);
-        impl ConstraintSynthesizer<Fr> for Tampered {
+    fn unsatisfied_witness_gives_no_valid_proof<C: ProvingCurve>() {
+        struct Tampered<F>(MixedCircuit<F>);
+        impl<F: PrimeField> ConstraintSynthesizer<F> for Tampered<F> {
             fn generate_constraints(
                 self,
-                cs: ConstraintSystemRef<Fr>,
+                cs: ConstraintSystemRef<F>,
             ) -> Result<(), SynthesisError> {
                 // One more constraint the assignment breaks: `1 * 1 = w`
                 // with `w = 2`.
-                let w = cs.new_witness_variable(|| Ok(Fr::from(2u64)))?;
+                let w = cs.new_witness_variable(|| Ok(F::from(2u64)))?;
                 cs.enforce_r1cs_constraint(
                     || lc!() + Variable::One,
                     || lc!() + Variable::One,
@@ -637,20 +637,24 @@ mod tests {
             }
         }
 
-        let circuit = MixedCircuit::new(40, 21);
+        let circuit = MixedCircuit::<C::Fr>::new(40, 21);
         let mut rng = StdRng::seed_from_u64(22);
-        let pk = CircomGroth16::generate_random_parameters_with_reduction(
+        let pk = CircomGroth16::<C>::generate_random_parameters_with_reduction(
             Tampered(circuit.clone()),
             &mut rng,
         )
         .expect("setup");
-        let pvk = CircomGroth16::process_vk(&pk.vk).expect("process vk");
+        let pvk = CircomGroth16::<C>::process_vk(&pk.vk).expect("process vk");
         let public_inputs = circuit.public_inputs();
 
-        let outcome = std::panic::catch_unwind(|| {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut rng = StdRng::seed_from_u64(23);
-            create_random_proof::<Bn254, CircomReduction, _, _>(&pk, Tampered(circuit), &mut rng)
-        });
+            create_random_proof::<C::Engine, CircomReduction, _, _>(
+                &pk,
+                Tampered(circuit),
+                &mut rng,
+            )
+        }));
         match outcome {
             // Only the debug assertion may refuse the witness.
             Err(panic) => {
@@ -661,7 +665,7 @@ mod tests {
             Ok(proof) => {
                 let proof = proof.expect("proof");
                 assert!(
-                    !CircomGroth16::verify_with_processed_vk(&pvk, &public_inputs, &proof)
+                    !CircomGroth16::<C>::verify_with_processed_vk(&pvk, &public_inputs, &proof)
                         .expect("verify")
                 );
             }
@@ -671,16 +675,15 @@ mod tests {
     /// `create_random_proof` draws `r` and `s` from the RNG exactly as
     /// `Groth16::prove` does: from equal RNG states both return the same
     /// proof and leave the RNG in the same state.
-    #[test]
-    fn random_proof_draws_r_and_s_like_ark_groth16() {
-        let Fixture { circuit, pk } = fixture();
+    fn random_proof_draws_r_and_s_like_ark_groth16<C: ProvingCurve>() {
+        let Fixture { circuit, pk } = fixture::<C>();
         let mut reference_rng = StdRng::seed_from_u64(15);
         let mut rng = reference_rng.clone();
 
         let reference =
-            CircomGroth16::prove(&pk, circuit.clone(), &mut reference_rng).expect("reference");
+            CircomGroth16::<C>::prove(&pk, circuit.clone(), &mut reference_rng).expect("reference");
         let proof = in_pool(3, || {
-            create_random_proof::<Bn254, CircomReduction, _, _>(&pk, circuit.clone(), &mut rng)
+            create_random_proof::<C::Engine, CircomReduction, _, _>(&pk, circuit.clone(), &mut rng)
         })
         .expect("chunked proof");
 
@@ -690,23 +693,22 @@ mod tests {
 
         // A second proof from the advanced RNG differs: fresh `r` and `s`.
         let second =
-            create_random_proof::<Bn254, CircomReduction, _, _>(&pk, circuit.clone(), &mut rng)
+            create_random_proof::<C::Engine, CircomReduction, _, _>(&pk, circuit.clone(), &mut rng)
                 .expect("second proof");
         assert_ne!(second, proof);
-        let pvk = CircomGroth16::process_vk(&pk.vk).expect("process vk");
+        let pvk = CircomGroth16::<C>::process_vk(&pk.vk).expect("process vk");
         assert!(
-            CircomGroth16::verify_with_processed_vk(&pvk, &circuit.public_inputs(), &second)
+            CircomGroth16::<C>::verify_with_processed_vk(&pvk, &circuit.public_inputs(), &second)
                 .expect("verify")
         );
     }
 
     /// Keeps the scalar fixture honest: it must contain every size class
     /// `ark-ec`'s MSM distinguishes.
-    #[test]
-    fn mixed_scalars_cover_every_msm_size_class() {
+    fn mixed_scalars_cover_every_msm_size_class<C: ProvingCurve>() {
         let mut rng = StdRng::seed_from_u64(4);
-        let scalars = mixed_scalars(32, &mut rng);
-        let bits = |s: &Fr| s.into_bigint().num_bits();
+        let scalars = mixed_scalars::<C::Fr>(32, &mut rng);
+        let bits = |s: &C::Fr| s.into_bigint().num_bits();
         for (lo, hi) in [(0, 0), (1, 1), (2, 8), (9, 16), (17, 32), (33, 64)] {
             assert!(
                 scalars.iter().any(|s| (lo..=hi).contains(&bits(s))),
@@ -724,4 +726,15 @@ mod tests {
             "no full-size scalar"
         );
     }
+
+    zk_primitives::for_each_curve!(
+        chunked_msm_matches_msm_bigint_g1,
+        chunked_msm_matches_msm_bigint_g2,
+        chunked_msm_cuts_to_the_shorter_input,
+        proof_equals_ark_groth16_for_fixed_randomness,
+        proof_equals_ark_groth16_when_r_or_s_is_zero,
+        unsatisfied_witness_gives_no_valid_proof,
+        random_proof_draws_r_and_s_like_ark_groth16,
+        mixed_scalars_cover_every_msm_size_class,
+    );
 }

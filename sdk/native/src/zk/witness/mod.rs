@@ -347,20 +347,6 @@ fn witness_to_bytes(witness: &[U256]) -> Vec<u8> {
 mod tests {
     use super::*;
     use ark_ff::Field as _;
-    use zk_primitives::Bn254;
-
-    type BbfFr = <Bn254 as ProvingCurve>::Fr;
-
-    fn bn254_modulus() -> U256 {
-        modulus::<BbfFr>()
-    }
-
-    /// BN254 scalar field modulus, decimal.
-    const MODULUS_DEC: &str =
-        "21888242871839275222246405745257275088548364400416034343698204186575808495617";
-    /// `MODULUS - 1`, the largest valid field element.
-    const MODULUS_MINUS_ONE_DEC: &str =
-        "21888242871839275222246405745257275088548364400416034343698204186575808495616";
 
     #[test]
     fn encodes_field_elements_little_endian() {
@@ -384,77 +370,92 @@ mod tests {
     }
 
     #[test]
-    fn parse_field_rejects_value_at_or_above_modulus() {
+    fn the_modulus_is_the_curves() {
+        assert_eq!(
+            modulus::<<zk_primitives::Bn254 as ProvingCurve>::Fr>().to_string(),
+            "21888242871839275222246405745257275088548364400416034343698204186575808495617"
+        );
+        for curve in Curve::ALL {
+            let m = with_curve!(curve, C => modulus::<<C as ProvingCurve>::Fr>());
+            assert_eq!(m.to_be_bytes::<32>(), curve.fr_modulus_be(), "{curve}");
+        }
+    }
+
+    fn parse_field_rejects_value_at_or_above_modulus<C: ProvingCurve>() {
         // p is not a valid field element; p - 1 is the largest valid one.
-        assert!(parse_field(MODULUS_DEC, bn254_modulus()).is_err());
-        assert!(parse_field(MODULUS_MINUS_ONE_DEC, bn254_modulus()).is_ok());
+        let p = modulus::<C::Fr>();
+        assert!(parse_field(&p.to_string(), p).is_err());
+        assert!(parse_field(&format!("{:#x}", p), p).is_err());
+        let largest = p.saturating_sub(U256::from(1u64));
+        assert_eq!(
+            parse_field(&largest.to_string(), p).expect("p - 1"),
+            largest
+        );
     }
 
-    #[test]
-    fn parse_field_accepts_decimal_and_hex() {
+    fn parse_field_accepts_decimal_and_hex<C: ProvingCurve>() {
+        let modulus = modulus::<C::Fr>;
         assert_eq!(
-            parse_field("255", bn254_modulus()).expect("decimal"),
+            parse_field("255", modulus()).expect("decimal"),
             U256::from(255u64)
         );
         assert_eq!(
-            parse_field("0xff", bn254_modulus()).expect("hex"),
+            parse_field("0xff", modulus()).expect("hex"),
             U256::from(255u64)
         );
-        assert!(parse_field("-1", bn254_modulus()).is_err());
-        assert!(parse_field("0xnope", bn254_modulus()).is_err());
+        assert!(parse_field("-1", modulus()).is_err());
+        assert!(parse_field("0xnope", modulus()).is_err());
     }
 
-    #[test]
-    fn parse_inputs_handles_single_and_flat_array_signals() {
+    fn parse_inputs_handles_single_and_flat_array_signals<C: ProvingCurve>() {
+        let modulus = modulus::<C::Fr>;
         // Matches the prover's InputValue: Single(hex) and Array(Vec<hex>).
         let parsed = parse_inputs(
             "{\"root\": \"0x05\", \"inAmount\": [\"0x01\", \"2\"]}",
-            bn254_modulus(),
+            modulus(),
         )
         .expect("valid inputs");
         assert_eq!(parsed["root"], vec![U256::from(5u64)]);
         assert_eq!(parsed["inAmount"], vec![U256::from(1u64), U256::from(2u64)]);
     }
 
-    #[test]
-    fn parse_inputs_rejects_nested_arrays() {
+    fn parse_inputs_rejects_nested_arrays<C: ProvingCurve>() {
+        let modulus = modulus::<C::Fr>;
         // The prover never emits nested arrays; reject rather than silently
         // flatten.
-        assert!(parse_inputs("{\"m\": [[1, 2], [3, 4]]}", bn254_modulus()).is_err());
+        assert!(parse_inputs("{\"m\": [[1, 2], [3, 4]]}", modulus()).is_err());
     }
 
-    #[test]
-    fn parse_inputs_rejects_non_object() {
-        assert!(parse_inputs("[1, 2, 3]", bn254_modulus()).is_err());
+    fn parse_inputs_rejects_non_object<C: ProvingCurve>() {
+        let modulus = modulus::<C::Fr>;
+        assert!(parse_inputs("[1, 2, 3]", modulus()).is_err());
     }
 
-    #[test]
-    fn bbf_inv_matches_circom_semantics() {
-        let bbfs = circomlib_black_box_functions::<BbfFr>();
+    fn bbf_inv_matches_circom_semantics<C: ProvingCurve>() {
+        let bbfs = circomlib_black_box_functions::<C::Fr>();
         let inv = &bbfs["bbf_inv"];
 
         // Non-zero inputs map to the field inverse.
-        let x = BbfFr::from(7u64);
+        let x = C::Fr::from(7u64);
         let expected = x.inverse().expect("7 is invertible in the field");
         assert_eq!(inv(&[x]), expected);
 
         // 0 maps to 0 (circom's `in != 0 ? 1/in : 0`).
-        assert_eq!(inv(&[BbfFr::from(0u64)]), BbfFr::from(0u64));
+        assert_eq!(inv(&[C::Fr::from(0u64)]), C::Fr::from(0u64));
     }
 
-    #[test]
-    fn bbf_bit_extracts_bits_lsb_first() {
-        let bbfs = circomlib_black_box_functions::<BbfFr>();
+    fn bbf_bit_extracts_bits_lsb_first<C: ProvingCurve>() {
+        let bbfs = circomlib_black_box_functions::<C::Fr>();
         let bit = &bbfs["bbf_bit"];
 
         // 5 = 0b101 -> bit0=1, bit1=0, bit2=1, bit3=0.
-        let value = BbfFr::from(5u64);
-        let one = BbfFr::from(1u64);
-        let zero = BbfFr::from(0u64);
-        assert_eq!(bit(&[value, BbfFr::from(0u64)]), one);
-        assert_eq!(bit(&[value, BbfFr::from(1u64)]), zero);
-        assert_eq!(bit(&[value, BbfFr::from(2u64)]), one);
-        assert_eq!(bit(&[value, BbfFr::from(3u64)]), zero);
+        let value = C::Fr::from(5u64);
+        let one = C::Fr::from(1u64);
+        let zero = C::Fr::from(0u64);
+        assert_eq!(bit(&[value, C::Fr::from(0u64)]), one);
+        assert_eq!(bit(&[value, C::Fr::from(1u64)]), zero);
+        assert_eq!(bit(&[value, C::Fr::from(2u64)]), one);
+        assert_eq!(bit(&[value, C::Fr::from(3u64)]), zero);
     }
 
     #[test]
@@ -800,4 +801,14 @@ mod tests {
             "unexpected error: {err:#}"
         );
     }
+
+    zk_primitives::for_each_curve!(
+        parse_field_rejects_value_at_or_above_modulus,
+        parse_field_accepts_decimal_and_hex,
+        parse_inputs_handles_single_and_flat_array_signals,
+        parse_inputs_rejects_nested_arrays,
+        parse_inputs_rejects_non_object,
+        bbf_inv_matches_circom_semantics,
+        bbf_bit_extracts_bits_lsb_first,
+    );
 }

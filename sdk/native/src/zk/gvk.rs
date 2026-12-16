@@ -419,20 +419,12 @@ fn keystream<C: ProvingCurve>(s: EmbeddedPoint<C>) -> [C::Fr; 3] {
 mod tests {
     use super::*;
     use crate::types::GLOBAL_VIEW_KEY_MEMO_VERSION;
-    use ark_ff::MontFp;
-    use zk_primitives::Bn254;
-
-    const CURVE: Curve = Curve::Bn254;
-    type Scalar = <Bn254 as ProvingCurve>::Fr;
-
-    fn from_coords(x: Scalar, y: Scalar) -> EdwardsPoint {
-        EdwardsPoint::from_point::<Bn254>(EmbeddedPoint::<Bn254>::new(x, y))
-    }
+    use ark_ff::One;
 
     /// `P + (0, -1)`, which is `(-x, -y)`.
-    fn torsion_shifted(p: &EdwardsPoint) -> EdwardsPoint {
-        let p = p.to_point::<Bn254>().expect("in range");
-        from_coords(-p.x, -p.y)
+    fn torsion_shifted<C: ProvingCurve>(p: &EdwardsPoint) -> EdwardsPoint {
+        let p = p.to_point::<C>().expect("in range");
+        EdwardsPoint::from_point::<C>(EmbeddedPoint::<C>::new(-p.x, -p.y))
     }
 
     fn field(value: u64) -> Field {
@@ -448,27 +440,25 @@ mod tests {
         }
     }
 
-    #[test]
-    fn decrypt_audited_for_commitment_rejects_wrong_commitment() -> Result<()> {
+    fn decrypt_audited_for_commitment_rejects_wrong_commitment<C: ProvingCurve>() -> Result<()> {
         let d_priv = field(7);
-        let admin = EdwardsPoint::from_priv_scalar(CURVE, &d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(C::ID, &d_priv).expect("valid admin key");
         let note = sample_note();
-        let ct = note.encrypt(CURVE, &admin, &field(5), 0)?;
+        let ct = note.encrypt(C::ID, &admin, &field(5), 0)?;
         assert!(
-            ct.decrypt_audited_for_commitment(CURVE, &d_priv, &field(0xBAD))
+            ct.decrypt_audited_for_commitment(C::ID, &d_priv, &field(0xBAD))
                 .is_none()
         );
         Ok(())
     }
 
-    #[test]
-    fn decrypt_audited_for_commitment_accepts_valid_note() -> Result<()> {
+    fn decrypt_audited_for_commitment_accepts_valid_note<C: ProvingCurve>() -> Result<()> {
         let d_priv = field(7);
-        let admin = EdwardsPoint::from_priv_scalar(CURVE, &d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(C::ID, &d_priv).expect("valid admin key");
         let note = sample_note();
-        let ct = note.encrypt(CURVE, &admin, &field(5), 0)?;
+        let ct = note.encrypt(C::ID, &admin, &field(5), 0)?;
         let commitment_le = crypto::compute_commitment(
-            Curve::Bn254,
+            C::ID,
             &note.amount.to_le_bytes(),
             &note.pk.to_le_bytes(),
             &note.blinding.to_le_bytes(),
@@ -480,7 +470,7 @@ mod tests {
                 .map_err(|_| anyhow!("commitment hash is not 32 bytes"))?,
         )?;
         let audited = ct
-            .decrypt_audited_for_commitment(CURVE, &d_priv, &commitment)
+            .decrypt_audited_for_commitment(C::ID, &d_priv, &commitment)
             .expect("valid audited note");
         assert_eq!(audited.note.pk, note.pk);
         assert_eq!(audited.note.amount()?, NoteAmount::from(1_000_000u128));
@@ -488,13 +478,12 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn known_answer_roundtrip() -> Result<()> {
+    fn known_answer_roundtrip<C: ProvingCurve>() -> Result<()> {
         let d_priv = field(987_654_321);
-        let admin = EdwardsPoint::from_priv_scalar(CURVE, &d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(C::ID, &d_priv).expect("valid admin key");
         let note = sample_note();
-        let ct = note.encrypt(CURVE, &admin, &field(42), 0)?;
-        let recovered = ct.decrypt(CURVE, &d_priv)?;
+        let ct = note.encrypt(C::ID, &admin, &field(42), 0)?;
+        let recovered = ct.decrypt(C::ID, &d_priv)?;
 
         assert_eq!(recovered.pk, note.pk);
         assert_eq!(recovered.amount, note.amount);
@@ -505,15 +494,14 @@ mod tests {
 
     /// Decryption clears the cofactor, so `R` shifted by the order-2 point
     /// `(0, -1)` decrypts to the same note.
-    #[test]
-    fn decrypt_clears_the_cofactor() -> Result<()> {
+    fn decrypt_clears_the_cofactor<C: ProvingCurve>() -> Result<()> {
         // Odd, so `d·(0, -1)` is not the identity.
         let d_priv = field(987_654_321);
-        let admin = EdwardsPoint::from_priv_scalar(CURVE, &d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(C::ID, &d_priv).expect("valid admin key");
         let note = sample_note();
-        let mut ct = note.encrypt(CURVE, &admin, &field(42), 0)?;
-        ct.r = torsion_shifted(&ct.r);
-        let recovered = ct.decrypt(CURVE, &d_priv)?;
+        let mut ct = note.encrypt(C::ID, &admin, &field(42), 0)?;
+        ct.r = torsion_shifted::<C>(&ct.r);
+        let recovered = ct.decrypt(C::ID, &d_priv)?;
         assert_eq!(recovered.pk, note.pk);
         assert_eq!(recovered.amount, note.amount);
         assert_eq!(recovered.blinding, note.blinding);
@@ -533,62 +521,57 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn keystream_no_reuse_across_idx() -> Result<()> {
+    fn keystream_no_reuse_across_idx<C: ProvingCurve>() -> Result<()> {
         let d_priv = field(11);
-        let admin = EdwardsPoint::from_priv_scalar(CURVE, &d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(C::ID, &d_priv).expect("valid admin key");
         let nonce = field(99);
         let note = sample_note();
-        let ct0 = note.encrypt(CURVE, &admin, &nonce, 0)?;
-        let ct1 = note.encrypt(CURVE, &admin, &nonce, 1)?;
+        let ct0 = note.encrypt(C::ID, &admin, &nonce, 0)?;
+        let ct1 = note.encrypt(C::ID, &admin, &nonce, 1)?;
 
         assert_ne!(ct0.r, ct1.r);
         assert_ne!(ct0.c1, ct1.c1);
         Ok(())
     }
 
-    #[test]
-    fn distinct_nonce_changes_ciphertext() -> Result<()> {
+    fn distinct_nonce_changes_ciphertext<C: ProvingCurve>() -> Result<()> {
         let d_priv = field(11);
-        let admin = EdwardsPoint::from_priv_scalar(CURVE, &d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(C::ID, &d_priv).expect("valid admin key");
         let note = sample_note();
-        let a = note.encrypt(CURVE, &admin, &field(1), 0)?;
-        let b = note.encrypt(CURVE, &admin, &field(2), 0)?;
+        let a = note.encrypt(C::ID, &admin, &field(1), 0)?;
+        let b = note.encrypt(C::ID, &admin, &field(2), 0)?;
         assert_ne!(a.r, b.r);
         assert_ne!(a.c1, b.c1);
         Ok(())
     }
 
-    #[test]
-    fn tampered_ciphertext_not_recovered() -> Result<()> {
+    fn tampered_ciphertext_not_recovered<C: ProvingCurve>() -> Result<()> {
         let d_priv = field(7);
-        let admin = EdwardsPoint::from_priv_scalar(CURVE, &d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(C::ID, &d_priv).expect("valid admin key");
         let note = sample_note();
-        let mut ct = note.encrypt(CURVE, &admin, &field(5), 0)?;
+        let mut ct = note.encrypt(C::ID, &admin, &field(5), 0)?;
         ct.c1 = field(0x1234_5678);
-        let recovered = ct.decrypt(CURVE, &d_priv)?;
+        let recovered = ct.decrypt(C::ID, &d_priv)?;
         assert_ne!(recovered.pk, note.pk);
         Ok(())
     }
 
-    #[test]
-    fn decrypt_rejects_off_curve_ephemeral_key() -> Result<()> {
+    fn decrypt_rejects_off_curve_ephemeral_key<C: ProvingCurve>() -> Result<()> {
         let d_priv = field(7);
-        let admin = EdwardsPoint::from_priv_scalar(CURVE, &d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(C::ID, &d_priv).expect("valid admin key");
         let note = sample_note();
-        let mut ct = note.encrypt(CURVE, &admin, &field(5), 0)?;
+        let mut ct = note.encrypt(C::ID, &admin, &field(5), 0)?;
         ct.r = EdwardsPoint {
             x: field(1),
             y: field(1),
         };
-        assert!(ct.decrypt(CURVE, &d_priv).is_err());
+        assert!(ct.decrypt(C::ID, &d_priv).is_err());
         Ok(())
     }
 
-    #[test]
-    fn view_only_memo_roundtrip() -> Result<()> {
+    fn view_only_memo_roundtrip<C: ProvingCurve>() -> Result<()> {
         let d_priv = field(0x5EED);
-        let admin = EdwardsPoint::from_priv_scalar(CURVE, &d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(C::ID, &d_priv).expect("valid admin key");
         let nonce = field(0xFEED_FACE);
 
         let outputs = vec![
@@ -607,14 +590,14 @@ mod tests {
         ];
 
         let memo =
-            GlobalViewKeyMemo::build(CURVE, GvkMode::ViewOnly, admin, nonce, &[], &outputs, 2)?;
+            GlobalViewKeyMemo::build(C::ID, GvkMode::ViewOnly, admin, nonce, &[], &outputs, 2)?;
 
         assert_eq!(memo.version, GLOBAL_VIEW_KEY_MEMO_VERSION);
         assert_eq!(memo.mode, GlobalViewKeyMode::ViewOnly);
         assert!(memo.inputs.is_none());
         assert_eq!(memo.outputs.len(), 2);
 
-        let (dec_inputs, dec_outputs) = memo.decrypt(CURVE, &d_priv, 2, 2)?;
+        let (dec_inputs, dec_outputs) = memo.decrypt(C::ID, &d_priv, 2, 2)?;
         assert!(dec_inputs.is_none());
         for (expected, got) in outputs.iter().zip(dec_outputs) {
             assert_eq!(got.pk, expected.pk);
@@ -624,10 +607,9 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn traceable_memo_roundtrip() -> Result<()> {
+    fn traceable_memo_roundtrip<C: ProvingCurve>() -> Result<()> {
         let d_priv = field(0x5EED);
-        let admin = EdwardsPoint::from_priv_scalar(CURVE, &d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(C::ID, &d_priv).expect("valid admin key");
         let nonce = field(0xFEED_FACE);
 
         let inputs = vec![GvkNote {
@@ -644,7 +626,7 @@ mod tests {
         }];
 
         let memo = GlobalViewKeyMemo::build(
-            CURVE,
+            C::ID,
             GvkMode::Traceable,
             admin,
             nonce,
@@ -656,7 +638,7 @@ mod tests {
         assert_eq!(memo.mode, GlobalViewKeyMode::Traceable);
         assert_eq!(memo.inputs.as_ref().expect("inputs").len(), 1);
 
-        let (dec_inputs, dec_outputs) = memo.decrypt(CURVE, &d_priv, 1, 1)?;
+        let (dec_inputs, dec_outputs) = memo.decrypt(C::ID, &d_priv, 1, 1)?;
         let dec_inputs = dec_inputs.expect("inputs");
         assert_eq!(dec_inputs.len(), 1);
         assert_eq!(dec_inputs[0].pk, inputs[0].pk);
@@ -664,14 +646,13 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn traceable_build_rejects_input_count_mismatch() -> Result<()> {
-        let admin = EdwardsPoint::from_priv_scalar(CURVE, &field(1)).expect("valid admin key");
+    fn traceable_build_rejects_input_count_mismatch<C: ProvingCurve>() -> Result<()> {
+        let admin = EdwardsPoint::from_priv_scalar(C::ID, &field(1)).expect("valid admin key");
         let inputs = vec![sample_note(), sample_note()];
         let outputs = vec![sample_note()];
         assert!(
             GlobalViewKeyMemo::build(
-                CURVE,
+                C::ID,
                 GvkMode::Traceable,
                 admin,
                 field(1),
@@ -684,113 +665,118 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn validate_pub_gvk_accepts_base8_derived_key() {
+    fn validate_pub_gvk_accepts_base8_derived_key<C: ProvingCurve>() {
         let d_priv = field(987_654_321);
-        let admin = EdwardsPoint::from_priv_scalar(CURVE, &d_priv).expect("valid admin key");
-        validate_global_view_public_key(CURVE, &admin).expect("valid for gvk");
-        validate_deployable_global_view_public_key(CURVE, &admin).expect("deployable");
+        let admin = EdwardsPoint::from_priv_scalar(C::ID, &d_priv).expect("valid admin key");
+        validate_global_view_public_key(C::ID, &admin).expect("valid for gvk");
+        validate_deployable_global_view_public_key(C::ID, &admin).expect("deployable");
     }
 
     /// `D + (0, -1)` is `(-x, -y)`.
     /// The circuit clears the torsion (`S = r·8·D`), so the admin still
     /// decrypts with `d`. Only deployment refuses the key.
-    #[test]
-    fn torsion_shifted_key_encrypts_but_is_not_deployable() -> Result<()> {
+    fn torsion_shifted_key_encrypts_but_is_not_deployable<C: ProvingCurve>() -> Result<()> {
         let d_priv = field(987_654_321);
-        let admin = EdwardsPoint::from_priv_scalar(CURVE, &d_priv).expect("valid admin key");
-        let shifted = torsion_shifted(&admin);
-        validate_global_view_public_key(CURVE, &shifted)?;
-        assert!(validate_deployable_global_view_public_key(CURVE, &shifted).is_err());
+        let admin = EdwardsPoint::from_priv_scalar(C::ID, &d_priv).expect("valid admin key");
+        let shifted = torsion_shifted::<C>(&admin);
+        validate_global_view_public_key(C::ID, &shifted)?;
+        assert!(validate_deployable_global_view_public_key(C::ID, &shifted).is_err());
 
         let note = sample_note();
         let recovered = note
-            .encrypt(CURVE, &shifted, &field(42), 0)?
-            .decrypt(CURVE, &d_priv)?;
+            .encrypt(C::ID, &shifted, &field(42), 0)?
+            .decrypt(C::ID, &d_priv)?;
         assert_eq!(recovered.pk, note.pk);
         assert_eq!(recovered.amount, note.amount);
         assert_eq!(recovered.blinding, note.blinding);
         Ok(())
     }
 
-    #[test]
-    fn validate_pub_gvk_rejects_identity() {
+    fn validate_pub_gvk_rejects_identity<C: ProvingCurve>() {
         let identity = EdwardsPoint {
             x: field(0),
             y: field(1),
         };
-        assert!(validate_global_view_public_key(CURVE, &identity).is_err());
+        assert!(validate_global_view_public_key(C::ID, &identity).is_err());
     }
 
-    #[test]
-    fn validate_pub_gvk_rejects_off_curve() {
+    fn validate_pub_gvk_rejects_off_curve<C: ProvingCurve>() {
         let admin = EdwardsPoint {
             x: field(1),
             y: field(1),
         };
-        assert!(validate_global_view_public_key(CURVE, &admin).is_err());
+        assert!(validate_global_view_public_key(C::ID, &admin).is_err());
     }
 
-    #[test]
-    fn validate_pub_gvk_rejects_low_order() -> Result<()> {
-        use core::str::FromStr;
-
-        const NEG_ONE: &str =
-            "21888242871839275222246405745257275088548364400416034343698204186575808495616";
-        let neg_one = Scalar::from_str(NEG_ONE).expect("valid p-1");
+    fn validate_pub_gvk_rejects_low_order<C: ProvingCurve>() -> Result<()> {
+        let neg_one = -C::Fr::one();
         let admin = EdwardsPoint {
             x: field(0),
             y: scalar_to_field(&neg_one),
         };
-        assert!(validate_global_view_public_key(CURVE, &admin).is_err());
+        assert!(validate_global_view_public_key(C::ID, &admin).is_err());
         Ok(())
     }
 
-    #[test]
-    fn encrypt_rejects_off_curve_pub_gvk() -> Result<()> {
+    fn encrypt_rejects_off_curve_pub_gvk<C: ProvingCurve>() -> Result<()> {
         let note = sample_note();
         let admin = EdwardsPoint {
             x: field(1),
             y: field(1),
         };
-        assert!(note.encrypt(CURVE, &admin, &field(5), 0).is_err());
+        assert!(note.encrypt(C::ID, &admin, &field(5), 0).is_err());
         Ok(())
     }
 
-    #[test]
-    fn encrypt_rejects_low_order_pub_gvk() -> Result<()> {
-        use core::str::FromStr;
-
-        const NEG_ONE: &str =
-            "21888242871839275222246405745257275088548364400416034343698204186575808495616";
-        let neg_one = Scalar::from_str(NEG_ONE).expect("valid p-1");
+    fn encrypt_rejects_low_order_pub_gvk<C: ProvingCurve>() -> Result<()> {
+        let neg_one = -C::Fr::one();
         let note = sample_note();
         let admin = EdwardsPoint {
             x: field(0),
             y: scalar_to_field(&neg_one),
         };
-        assert!(note.encrypt(CURVE, &admin, &field(5), 0).is_err());
+        assert!(note.encrypt(C::ID, &admin, &field(5), 0).is_err());
         Ok(())
     }
 
-    fn order_eight_admin() -> EdwardsPoint {
-        from_coords(
-            MontFp!("4342719913949491028786768530115087822524712248835451589697801404893164183326"),
-            MontFp!("4826523245007015323400664741523384119579596407052839571721035538011798951543"),
+    fn order_eight_admin<C: ProvingCurve>() -> EdwardsPoint {
+        EdwardsPoint::from_point::<C>(
+            EmbeddedPoint::<C>::order_eight().expect("rational 8-torsion"),
         )
     }
 
-    #[test]
-    fn validate_pub_gvk_rejects_order_eight() {
-        assert!(validate_global_view_public_key(CURVE, &order_eight_admin()).is_err());
+    fn validate_pub_gvk_rejects_order_eight<C: ProvingCurve>() {
+        assert!(validate_global_view_public_key(C::ID, &order_eight_admin::<C>()).is_err());
     }
 
-    #[test]
-    fn encrypt_rejects_order_eight_pub_gvk() {
+    fn encrypt_rejects_order_eight_pub_gvk<C: ProvingCurve>() {
         assert!(
             sample_note()
-                .encrypt(CURVE, &order_eight_admin(), &field(5), 0)
+                .encrypt(C::ID, &order_eight_admin::<C>(), &field(5), 0)
                 .is_err()
         );
     }
+
+    zk_primitives::for_each_curve!(
+        decrypt_audited_for_commitment_rejects_wrong_commitment,
+        decrypt_audited_for_commitment_accepts_valid_note,
+        known_answer_roundtrip,
+        decrypt_clears_the_cofactor,
+        keystream_no_reuse_across_idx,
+        distinct_nonce_changes_ciphertext,
+        tampered_ciphertext_not_recovered,
+        decrypt_rejects_off_curve_ephemeral_key,
+        view_only_memo_roundtrip,
+        traceable_memo_roundtrip,
+        traceable_build_rejects_input_count_mismatch,
+        validate_pub_gvk_accepts_base8_derived_key,
+        torsion_shifted_key_encrypts_but_is_not_deployable,
+        validate_pub_gvk_rejects_identity,
+        validate_pub_gvk_rejects_off_curve,
+        validate_pub_gvk_rejects_low_order,
+        encrypt_rejects_off_curve_pub_gvk,
+        encrypt_rejects_low_order_pub_gvk,
+        validate_pub_gvk_rejects_order_eight,
+        encrypt_rejects_order_eight_pub_gvk,
+    );
 }

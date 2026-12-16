@@ -699,7 +699,6 @@ mod owner_signature_tests {
 mod tests {
     use super::*;
     use std::vec;
-    use zk_primitives::Bn254;
 
     #[test]
     fn test_derive_keypair_determinism() {
@@ -712,50 +711,40 @@ mod tests {
         assert_eq!(keys1.public.0.len(), EncryptionPublicKey::LEN);
     }
 
-    #[test]
-    fn test_domain_separation_between_note_and_encryption_keys() {
+    fn test_domain_separation_between_note_and_encryption_keys<C: ProvingCurve>() {
         let signature = KeyDerivationSignature(vec![7u8; 64]);
         let (note_key, _) =
-            derive_note_private_key::<Bn254>(&signature).expect("note derivation failed");
+            derive_note_private_key::<C>(&signature).expect("note derivation failed");
         let enc_key =
             derive_keypair_from_signature(&signature).expect("encryption derivation failed");
         assert_ne!(note_key.0, enc_key.private.0);
     }
 
-    #[test]
-    fn test_membership_blinding_is_deterministic_per_network() {
+    fn test_membership_blinding_is_deterministic_per_network<C: ProvingCurve>() {
         let signature = KeyDerivationSignature(vec![8u8; 64]);
-        let first = derive_membership_blinding(Curve::Bn254, &signature, "testnet")
-            .expect("derivation failed");
-        let second = derive_membership_blinding(Curve::Bn254, &signature, "testnet")
-            .expect("derivation failed");
+        let first =
+            derive_membership_blinding(C::ID, &signature, "testnet").expect("derivation failed");
+        let second =
+            derive_membership_blinding(C::ID, &signature, "testnet").expect("derivation failed");
         assert_eq!(first.to_le_bytes(), second.to_le_bytes());
     }
 
-    #[test]
-    fn test_membership_blinding_changes_across_networks() {
+    fn test_membership_blinding_changes_across_networks<C: ProvingCurve>() {
         let signature = KeyDerivationSignature(vec![8u8; 64]);
-        let testnet = derive_membership_blinding(Curve::Bn254, &signature, "testnet")
-            .expect("derivation failed");
-        let mainnet = derive_membership_blinding(Curve::Bn254, &signature, "mainnet")
-            .expect("derivation failed");
+        let testnet =
+            derive_membership_blinding(C::ID, &signature, "testnet").expect("derivation failed");
+        let mainnet =
+            derive_membership_blinding(C::ID, &signature, "mainnet").expect("derivation failed");
         assert_ne!(testnet.to_le_bytes(), mainnet.to_le_bytes());
     }
 
-    #[test]
-    fn test_membership_blinding_changes_across_signatures() {
-        let first = derive_membership_blinding(
-            Curve::Bn254,
-            &KeyDerivationSignature(vec![8u8; 64]),
-            "testnet",
-        )
-        .expect("derivation failed");
-        let second = derive_membership_blinding(
-            Curve::Bn254,
-            &KeyDerivationSignature(vec![9u8; 64]),
-            "testnet",
-        )
-        .expect("derivation failed");
+    fn test_membership_blinding_changes_across_signatures<C: ProvingCurve>() {
+        let first =
+            derive_membership_blinding(C::ID, &KeyDerivationSignature(vec![8u8; 64]), "testnet")
+                .expect("derivation failed");
+        let second =
+            derive_membership_blinding(C::ID, &KeyDerivationSignature(vec![9u8; 64]), "testnet")
+                .expect("derivation failed");
         assert_ne!(first.to_le_bytes(), second.to_le_bytes());
     }
 
@@ -881,6 +870,13 @@ mod tests {
         assert!(decryptor.decrypt_output_note(&non_canonical).is_none());
         Ok(())
     }
+
+    zk_primitives::for_each_curve!(
+        test_domain_separation_between_note_and_encryption_keys,
+        test_membership_blinding_is_deterministic_per_network,
+        test_membership_blinding_changes_across_networks,
+        test_membership_blinding_changes_across_signatures,
+    );
 }
 
 /// The note encryption runs in the browser, so it is exercised under wasm too.
@@ -914,7 +910,9 @@ mod wasm_tests {
 mod registration_tests {
     use super::*;
     use soroban_sdk::{
-        Address, Bytes, BytesN, Env, crypto::bn254::Bn254Fr, testutils::Address as _,
+        Address, Bytes, BytesN, Env,
+        crypto::{bls12_381::Bls12381Fr, bn254::Bn254Fr},
+        testutils::Address as _,
     };
 
     const OWNER: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPP4V";
@@ -968,11 +966,23 @@ mod registration_tests {
 
         // [0xff; 32] is above r, so it checks the reduction as well.
         for digest in [digest, [0xff; 32]] {
-            let on_chain = Bn254Fr::from_bytes(BytesN::from_array(&env, &digest));
-            assert_eq!(
-                registration_hash(Curve::Bn254, &digest).to_be_bytes(),
-                on_chain.to_bytes().to_array()
-            );
+            let digest_bytes = BytesN::from_array(&env, &digest);
+            for (curve, on_chain) in [
+                (
+                    Curve::Bn254,
+                    Bn254Fr::from_bytes(digest_bytes.clone()).to_bytes(),
+                ),
+                (
+                    Curve::Bls12_381,
+                    Bls12381Fr::from_bytes(digest_bytes.clone()).to_bytes(),
+                ),
+            ] {
+                assert_eq!(
+                    registration_hash(curve, &digest).to_be_bytes(),
+                    on_chain.to_array(),
+                    "{curve}"
+                );
+            }
         }
     }
 }
@@ -1007,10 +1017,20 @@ mod known_answer_tests {
         KeyDerivationSignature((0u8..64).collect::<vec::Vec<u8>>())
     }
 
-    const NOTE_PRIVATE_KEY: &str =
-        "93cffddaf98d0ce3c510f565f085bcc61ec42855dd2defb559dbe466bc1af52f";
-    const NOTE_PUBLIC_KEY: &str =
-        "efbecb60293baa5cf5900a6ea8a72f03b77dfbbb2b12f3dbcaf38983dcca5223";
+    /// The note key pair of `curve`, as private and public key: the private
+    /// key is reduced modulo the curve's r.
+    fn note_keys(curve: Curve) -> (&'static str, &'static str) {
+        match curve {
+            Curve::Bn254 => (
+                "93cffddaf98d0ce3c510f565f085bcc61ec42855dd2defb559dbe466bc1af52f",
+                "efbecb60293baa5cf5900a6ea8a72f03b77dfbbb2b12f3dbcaf38983dcca5223",
+            ),
+            Curve::Bls12_381 => (
+                "94cffdca8d83ee265781aedf386ef0ee7b1caad693733f6e837b16482f695960",
+                "6fee332faa9566ebab768d210346db0a33d4888a8bbd7b9d4a9b22ed92ff440f",
+            ),
+        }
+    }
     const ENCRYPTION_PRIVATE_KEY: &str =
         "fcf5e5865468219941ccc3d53bc582ae19438f441fd1673bdc01f4e561b70ed2";
     /// First 32 bytes of the 1216-byte public key; the hash below covers all of
@@ -1030,28 +1050,35 @@ mod known_answer_tests {
     #[cfg_attr(not(target_arch = "wasm32"), test)]
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
     fn keys_derived_from_a_fixed_signature_are_pinned() {
-        let (note, enc) =
-            derive_encryption_and_note_keypairs(Curve::Bn254, signature()).expect("derivation");
-        assert_eq!(hex::encode(note.private.0), NOTE_PRIVATE_KEY);
-        assert_eq!(hex::encode(note.public.0), NOTE_PUBLIC_KEY);
-        assert_eq!(hex::encode(enc.private.0), ENCRYPTION_PRIVATE_KEY);
-        assert_eq!(enc.public.0.len(), EncryptionPublicKey::LEN);
-        assert_eq!(hex::encode(&enc.public.0[..32]), ENCRYPTION_PUBLIC_KEY_HEAD);
-        assert_eq!(
-            hex::encode(Sha256::digest(&enc.public.0)),
-            ENCRYPTION_PUBLIC_KEY_SHA256
-        );
+        for curve in Curve::ALL {
+            let (note, enc) =
+                derive_encryption_and_note_keypairs(curve, signature()).expect("derivation");
+            let (private, public) = note_keys(curve);
+            assert_eq!(hex::encode(note.private.0), private, "{curve}");
+            assert_eq!(hex::encode(note.public.0), public, "{curve}");
+            assert_eq!(hex::encode(enc.private.0), ENCRYPTION_PRIVATE_KEY);
+            assert_eq!(enc.public.0.len(), EncryptionPublicKey::LEN);
+            assert_eq!(hex::encode(&enc.public.0[..32]), ENCRYPTION_PUBLIC_KEY_HEAD);
+            assert_eq!(
+                hex::encode(Sha256::digest(&enc.public.0)),
+                ENCRYPTION_PUBLIC_KEY_SHA256
+            );
+        }
     }
 
     #[cfg_attr(not(target_arch = "wasm32"), test)]
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
     fn membership_blinding_from_a_fixed_signature_is_pinned() {
-        let blinding =
-            derive_membership_blinding(Curve::Bn254, &signature(), "testnet").expect("derivation");
-        assert_eq!(
-            hex::encode(blinding.to_le_bytes()),
-            MEMBERSHIP_BLINDING_TESTNET
-        );
+        // Below both curves' r, so the same on each.
+        for curve in Curve::ALL {
+            let blinding =
+                derive_membership_blinding(curve, &signature(), "testnet").expect("derivation");
+            assert_eq!(
+                hex::encode(blinding.to_le_bytes()),
+                MEMBERSHIP_BLINDING_TESTNET,
+                "{curve}"
+            );
+        }
     }
 
     /// Decapsulation and decryption of a stored ciphertext must keep working:
@@ -1154,25 +1181,31 @@ mod known_answer_tests {
     fn keys_derived_from_a_real_wallet_signature_are_pinned() {
         use base64::{Engine as _, engine::general_purpose::STANDARD};
         let bytes = STANDARD.decode(CLI_SIGNATURE_B64).expect("base64");
-        let (note, enc) =
-            derive_encryption_and_note_keypairs(Curve::Bn254, KeyDerivationSignature(bytes))
-                .expect("keys");
-        assert_eq!(
-            hex::encode(note.private.0),
-            "427ef402c9f0a1acfce1a241ef21941fd06d5702c01cd91a77ba25b441bac029"
-        );
-        assert_eq!(
-            hex::encode(note.public.0),
-            "2c7cd526dbb6490b01ec386b8cf663737c6172b57413e7ee28c2e55128cafd23"
-        );
-        assert_eq!(
-            hex::encode(enc.private.0),
-            "21209c6ef67311ee14c73275a229848b682817e8929ec937f1f4b2ae416fe314"
-        );
-        assert_eq!(
-            hex::encode(Sha256::digest(&enc.public.0)),
-            "3ed452037a37054da3a15456cedea2a6ecf42a1fb78ba940098cbdefa943531f"
-        );
+        for curve in Curve::ALL {
+            let (note, enc) =
+                derive_encryption_and_note_keypairs(curve, KeyDerivationSignature(bytes.clone()))
+                    .expect("keys");
+            let (private, public) = match curve {
+                Curve::Bn254 => (
+                    "427ef402c9f0a1acfce1a241ef21941fd06d5702c01cd91a77ba25b441bac029",
+                    "2c7cd526dbb6490b01ec386b8cf663737c6172b57413e7ee28c2e55128cafd23",
+                ),
+                Curve::Bls12_381 => (
+                    "437ef4f25ce683f08d525cbb370ac8472dc6d883766229d3a05a5795b408255a",
+                    "faf8910bb887a19d531b6a38154b2e8604ca58191e7cf044c83ba1e911421140",
+                ),
+            };
+            assert_eq!(hex::encode(note.private.0), private, "{curve}");
+            assert_eq!(hex::encode(note.public.0), public, "{curve}");
+            assert_eq!(
+                hex::encode(enc.private.0),
+                "21209c6ef67311ee14c73275a229848b682817e8929ec937f1f4b2ae416fe314"
+            );
+            assert_eq!(
+                hex::encode(Sha256::digest(&enc.public.0)),
+                "3ed452037a37054da3a15456cedea2a6ecf42a1fb78ba940098cbdefa943531f"
+            );
+        }
     }
 
     /// Shared with `contracts/public-key-registry` (`registration_vector`),
@@ -1191,9 +1224,21 @@ mod known_answer_tests {
             hex::encode(digest),
             "a39ca7d52271b2b022415282ca44544ffd86fea8c982bd3178c7415f0fb1631c"
         );
-        assert_eq!(
-            hex::encode(registration_hash(Curve::Bn254, &digest).to_le_bytes()),
-            "1963b13fa36021ad7d6b565ccf45eb84384bc0455f8150f932d2dc7e7cbc6f12"
-        );
+        for (curve, hash) in [
+            (
+                Curve::Bn254,
+                "1963b13fa36021ad7d6b565ccf45eb84384bc0455f8150f932d2dc7e7cbc6f12",
+            ),
+            (
+                Curve::Bls12_381,
+                "1b63b10f6041c778326184c9a55ac9a94a7ca2c07a7a07ef6735d4f88100af2f",
+            ),
+        ] {
+            assert_eq!(
+                hex::encode(registration_hash(curve, &digest).to_le_bytes()),
+                hash,
+                "{curve}"
+            );
+        }
     }
 }

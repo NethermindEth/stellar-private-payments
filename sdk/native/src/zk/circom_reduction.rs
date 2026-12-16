@@ -181,7 +181,8 @@ impl R1CSToQAP for CircomReduction {
 #[cfg(test)]
 mod tests {
     use super::CircomReduction;
-    use ark_bn254::{Bn254, Fr};
+    use ark_bn254::Fr;
+    use ark_ff::PrimeField;
     use ark_groth16::{Groth16, r1cs_to_qap::R1CSToQAP as _};
     use ark_relations::{
         gr1cs::{ConstraintSynthesizer, ConstraintSystemRef, SynthesisError},
@@ -193,37 +194,38 @@ mod tests {
         vec,
     };
     use core::ops::AddAssign as _;
+    use zk_primitives::ProvingCurve;
 
-    type CircomGroth16 = Groth16<Bn254, CircomReduction>;
+    type CircomGroth16<C> = Groth16<<C as ProvingCurve>::Engine, CircomReduction>;
 
     /// Minimal circuit proving knowledge of `a`, `b` with `a * b == c`
     /// (public).
     #[derive(Clone)]
-    struct MulCircuit {
-        a: Fr,
-        b: Fr,
-        c: Fr,
+    struct MulCircuit<F> {
+        a: F,
+        b: F,
+        c: F,
     }
 
-    impl ConstraintSynthesizer<Fr> for MulCircuit {
-        fn generate_constraints(self, cs: ConstraintSystemRef<Fr>) -> Result<(), SynthesisError> {
+    impl<F: PrimeField> ConstraintSynthesizer<F> for MulCircuit<F> {
+        fn generate_constraints(self, cs: ConstraintSystemRef<F>) -> Result<(), SynthesisError> {
             let a = cs.new_witness_variable(|| Ok(self.a))?;
             let b = cs.new_witness_variable(|| Ok(self.b))?;
             let c = cs.new_input_variable(|| Ok(self.c))?;
             cs.enforce_r1cs_constraint(
                 || {
                     let mut l = lc!();
-                    l.add_assign((Fr::from(1u64), a));
+                    l.add_assign((F::from(1u64), a));
                     l
                 },
                 || {
                     let mut l = lc!();
-                    l.add_assign((Fr::from(1u64), b));
+                    l.add_assign((F::from(1u64), b));
                     l
                 },
                 || {
                     let mut l = lc!();
-                    l.add_assign((Fr::from(1u64), c));
+                    l.add_assign((F::from(1u64), c));
                     l
                 },
             )
@@ -234,26 +236,26 @@ mod tests {
     /// the ported reduction must accept a valid proof and reject a tampered
     /// public input. A reduction broken by an arkworks bump fails here loudly
     /// instead of silently weakening soundness.
-    #[test]
     #[allow(clippy::arithmetic_side_effects)]
-    fn circom_reduction_round_trips() {
+    fn circom_reduction_round_trips<C: ProvingCurve>() {
         let mut rng = StdRng::seed_from_u64(0);
-        let a = Fr::from(3u64);
-        let b = Fr::from(11u64);
+        let a = C::Fr::from(3u64);
+        let b = C::Fr::from(11u64);
         let c = a * b;
         let circuit = MulCircuit { a, b, c };
 
-        let (pk, vk) = CircomGroth16::circuit_specific_setup(circuit.clone(), &mut rng)
+        let (pk, vk) = CircomGroth16::<C>::circuit_specific_setup(circuit.clone(), &mut rng)
             .expect("setup should succeed");
-        let pvk = CircomGroth16::process_vk(&vk).expect("process vk");
-        let proof = CircomGroth16::prove(&pk, circuit, &mut rng).expect("prove should succeed");
+        let pvk = CircomGroth16::<C>::process_vk(&vk).expect("process vk");
+        let proof =
+            CircomGroth16::<C>::prove(&pk, circuit, &mut rng).expect("prove should succeed");
 
         assert!(
-            CircomGroth16::verify_with_processed_vk(&pvk, &[c], &proof).expect("verify"),
+            CircomGroth16::<C>::verify_with_processed_vk(&pvk, &[c], &proof).expect("verify"),
             "valid proof must verify"
         );
         assert!(
-            !CircomGroth16::verify_with_processed_vk(&pvk, &[c + Fr::from(1u64)], &proof)
+            !CircomGroth16::<C>::verify_with_processed_vk(&pvk, &[c + C::Fr::from(1u64)], &proof)
                 .expect("verify"),
             "wrong public input must not verify"
         );
@@ -287,4 +289,6 @@ mod tests {
         .collect();
         assert_eq!(scalars, expected);
     }
+
+    zk_primitives::for_each_curve!(circom_reduction_round_trips);
 }

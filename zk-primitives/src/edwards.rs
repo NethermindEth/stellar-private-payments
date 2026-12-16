@@ -189,6 +189,20 @@ impl<P: EdwardsParams> Point<P> {
     pub fn is_in_prime_subgroup(self) -> bool {
         self.checked_mul(P::SUBGROUP_ORDER) == Some(Self::identity())
     }
+
+    /// A point of order 8, as small-order input for tests of point checks.
+    ///
+    /// Its double `(x, y)` has order 4, so `y = 0` there, which the doubling
+    /// formula turns into `y² = a·x²`; on the curve that leaves
+    /// `a·d·x⁴ - 2a·x² + 1 = 0`. `None` if the 8-torsion is not rational.
+    pub fn order_eight() -> Option<Self> {
+        let (a, d) = (P::A, P::D);
+        let disc = (a * a - a * d).sqrt()?;
+        [a + disc, a - disc].into_iter().find_map(|num| {
+            let x2 = num * (a * d).inverse()?;
+            Some(Self::new(x2.sqrt()?, (a * x2).sqrt()?))
+        })
+    }
 }
 
 /// A projective point `(x : y : z)`, the affine point `(x/z, y/z)`.
@@ -247,21 +261,6 @@ impl<P: EdwardsParams> Projective<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A point of order 8: its double `(x, y)` has order 4, so `y = 0` there,
-    /// which the doubling formula turns into `y² = a·x²`; on the curve that
-    /// leaves `a·d·x⁴ - 2a·x² + 1 = 0`.
-    fn order_eight_point<P: EdwardsParams>() -> Point<P> {
-        let (a, d) = (P::A, P::D);
-        let disc = (a * a - a * d).sqrt().expect("a² - a·d is a square");
-        [a + disc, a - disc]
-            .into_iter()
-            .find_map(|num| {
-                let x2 = num * (a * d).inverse()?;
-                Some(Point::new(x2.sqrt()?, (a * x2).sqrt()?))
-            })
-            .expect("the 8-torsion is rational")
-    }
 
     fn generator_has_prime_order<P: EdwardsParams>() {
         let g = Point::<P>::generator();
@@ -362,7 +361,7 @@ mod tests {
     }
 
     fn order_eight_point_is_small<P: EdwardsParams>() {
-        let p = order_eight_point::<P>();
+        let p = Point::<P>::order_eight().expect("rational 8-torsion");
         assert!(p.is_on_curve());
         assert_ne!(p.checked_mul(P::Base::from(4u64)), Some(Point::identity()));
         assert_eq!(p.mul_by_cofactor(), Some(Point::identity()));
@@ -407,7 +406,7 @@ mod tests {
         let g = EdwardsAffine::generator();
         assert_eq!(ours(g), Point::generator());
 
-        let small = order_eight_point::<Jubjub>();
+        let small = Point::<Jubjub>::order_eight().expect("rational 8-torsion");
         let torsion = EdwardsAffine::new_unchecked(small.x, small.y);
         let points = [
             g,

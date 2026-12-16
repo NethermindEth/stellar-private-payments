@@ -210,6 +210,23 @@ mod tests {
         }
     }
 
+    fn id_is_one_of_all<C: ProvingCurve>() {
+        assert!(Curve::ALL.contains(&C::ID));
+    }
+
+    fn returns_a_result<C: ProvingCurve>() -> Result<(), UnknownCurve> {
+        C::ID.name().parse::<Curve>().map(|_| ())
+    }
+
+    crate::for_each_curve!(id_is_one_of_all, returns_a_result);
+
+    /// `for_each_curve!` lists the curves by hand: a new curve needs its test
+    /// there.
+    #[test]
+    fn for_each_curve_names_every_curve() {
+        assert_eq!(Curve::ALL, [Curve::Bn254, Curve::Bls12_381]);
+    }
+
     #[test]
     fn dispatch_reaches_the_named_curve() {
         for curve in Curve::ALL {
