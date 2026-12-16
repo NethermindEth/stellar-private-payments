@@ -88,6 +88,14 @@ The main transaction circuit proves:
 - **Public key registry**: A public address book mapping Stellar addresses to user's SPP public keys. \
   (allows transfers by using just a standard Stellar address)
 
+## Projects using the Stellar Private Payments SDK
+
+<img src="docs/media/starlit-pay.jpg" alt="Starlit Pay logo" width="96">
+
+**[Starlit Pay](https://starlitpay.xyz/)**
+
+If you’re using the Stellar Private Payments SDK, contact us in our [LinkedIn](https://www.linkedin.com/groups/18809039/) or [Telegram](https://t.me/stellar_privacy) developer group to get your project listed here.
+
 ## Install the CLI
 
 The `spp` command-line tool can be installed with a single command:
