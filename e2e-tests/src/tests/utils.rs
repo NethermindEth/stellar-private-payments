@@ -106,6 +106,7 @@ pub fn workspace_root() -> std::path::PathBuf {
 pub fn committed_graph_path(stem: &str) -> std::path::PathBuf {
     workspace_root()
         .join("deployments/testnet/circuit_keys")
+        .join(Bn254::ID.name())
         .join(format!("{stem}.graph.bin"))
 }
 

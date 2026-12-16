@@ -14,7 +14,9 @@ use stellar_private_payments::{
 
 fn engine() -> Result<ProverEngine> {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let keys = repo.join("deployments/testnet/circuit_keys");
+    let keys = repo
+        .join("deployments/testnet/circuit_keys")
+        .join(Curve::Bn254.name());
     let circuits = repo
         .join("target/circuits-artifacts")
         .join(Curve::Bn254.name());

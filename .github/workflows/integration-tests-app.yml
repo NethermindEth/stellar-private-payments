@@ -103,8 +103,8 @@ jobs:
       - name: Provide canonical keys (skip trusted setup)
         run: |
           mkdir -p testdata/bn254
-          cp deployments/testnet/circuit_keys/*.bin testdata/bn254/
-          cp deployments/testnet/circuit_keys/*.json testdata/bn254/
+          cp deployments/testnet/circuit_keys/bn254/*.bin testdata/bn254/
+          cp deployments/testnet/circuit_keys/bn254/*.json testdata/bn254/
 
       # Artifacts land in target/circuits-artifacts/bn254/ (same path make serve and
       # spp read). Providing them here keeps the served-app cold build short.

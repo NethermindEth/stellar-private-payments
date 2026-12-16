@@ -15,7 +15,7 @@ esac
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 ARTIFACTS="$ROOT/target/circuits-artifacts/$CURVE"
-KEYS="$ROOT/deployments/${SPP_NETWORK:-testnet}/circuit_keys"
+KEYS="$ROOT/deployments/${SPP_NETWORK:-testnet}/circuit_keys/$CURVE"
 LOCK="$ROOT/deployments/${SPP_NETWORK:-testnet}/circuits.json"
 CRATE_LOCK="$ROOT/sdk/native/circuits.json"
 GITHUB_REPO="NethermindEth/stellar-private-payments"

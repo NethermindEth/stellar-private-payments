@@ -125,7 +125,7 @@ Anyone with the receipt JSON can verify it in the **Disclosure** view's Verify s
 1. Scroll to the **Verify Disclosure Receipt** section (or open `/#disclosure?verify=1`).
 2. Upload the receipt JSON via the file picker, or paste it into the textarea and click **Load Receipt**.
 3. Review the receipt context summary to confirm *what* is being attested and *for whom*: the pool address, authority identity payload, purpose, and nonce must match your request.
-4. Confirm the **Expected VK hash** field. It defaults to the canonical hash published in this documentation and in `deployments/testnet/circuit_keys/README.md`. Authorities who pin a different key can click **Override** and paste their own hash.
+4. Confirm the **Expected VK hash** field. It defaults to the canonical hash published in this documentation and in `deployments/testnet/circuit_keys/bn254/README.md`. Authorities who pin a different key can click **Override** and paste their own hash.
 5. Click **Verify Receipt**.
 
 ### Verifying from the CLI
@@ -156,7 +156,7 @@ key. Use `--require-unspent` when spent notes must make the command fail.
 | `selectiveDisclosure_2` | `0xbbe01e47a2d541a63c27385c1d7fdf190c24b86aa5d66764d6fd9e1b2432cab6` |
 | `selectiveDisclosure_3` | `0x83b8ede8385f79021514606e889da1aab2afcaf8fc347b0981bb9ec0ea790e98` |
 | `selectiveDisclosure_4` | `0x43b20ff4c51c2c6a665b70f1e7daddd1f1a953d3475cd6ff0de3c621c8de2bba` |
-| `deployments/testnet/circuit_keys/README.md` | Canonical hashes + artifact provenance |
+| `deployments/testnet/circuit_keys/bn254/README.md` | Canonical hashes + artifact provenance |
 | `app/js/disclosure.js` | `CANONICAL_SELECTIVE_DISCLOSURE_VK_HASHES` lookup table |
 | `sdk/native/src/zk/disclosure/mod.rs` | `RegisteredCircuit::canonical_vk_hash` used by the CLI |
 

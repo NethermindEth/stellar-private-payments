@@ -6,4 +6,4 @@ docs/src/contributing.md
 docs/src/deploy.md
 docs/src/introduction.md
 docs/src/security.md
-deployments/*/circuit_keys/*.bin
+deployments/*/circuit_keys/*/*.bin

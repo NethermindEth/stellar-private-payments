@@ -31,7 +31,7 @@ runs:
           (cd "$RUNNER_TEMP" && sha256sum -c circuits.tar.gz.sha256)
           mkdir -p target/circuits-artifacts/bn254 testdata/bn254
           tar -xzf "$RUNNER_TEMP/circuits.tar.gz" -C target/circuits-artifacts/bn254 --wildcards '*.r1cs'
-          cp deployments/testnet/circuit_keys/*.bin deployments/testnet/circuit_keys/*.json testdata/bn254/
+          cp deployments/testnet/circuit_keys/bn254/*.bin deployments/testnet/circuit_keys/bn254/*.json testdata/bn254/
           sh deployments/scripts/circuit-artifacts.sh verify
           # The circuits source bundle packs circomlib, which only the compiler stages.
           git init -q circuits/src/circomlib

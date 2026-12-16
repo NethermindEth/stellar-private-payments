@@ -46,7 +46,7 @@ Checks:
   - The public key registry stores the manifest's KDF domain and its
     public_key_registry_verifier, which runs the code whose hash is
     public_key_registry_verifier_wasm_hash: deploy.sh's build of
-    circuit_keys/keyOwnership_vk.json. A manifest without these fields, from
+    circuit_keys/<curve>/keyOwnership_vk.json. A manifest without these fields, from
     before the registry had a verifier, skips these checks with a notice. A
     manifest that records contracts_release fails without
     public_key_registry_verifier.
@@ -426,7 +426,7 @@ else
     want="--package=$pkg" pattern='^--package='
     if [[ "$pkg" == circom-groth16-verifier ]]; then
       # The Cargo feature that embeds this key, named by build.rs's rule.
-      want+=" --features=$(printf 'vk-%s-%s' "$RELEASE_NETWORK" "${key:-none}" \
+      want+=" --features=$(printf 'vk-%s-%s-%s' "$RELEASE_NETWORK" "$CURVE" "${key:-none}" \
         | tr '[:upper:]' '[:lower:]' | tr _ -)"
       pattern='^--(package|features)='
     fi

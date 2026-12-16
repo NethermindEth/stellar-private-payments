@@ -358,22 +358,25 @@ mod tests {
 mod committed_keys {
     use super::*;
     use std::path::PathBuf;
-    use zk_primitives::Bn254;
+    use zk_primitives::{Bn254, Curve, ProvingCurve, with_curve};
 
-    /// Verifying keys under `deployments/<network>/circuit_keys`, as
-    /// `(dir, stem)` with the file being `<stem>_vk.json`.
-    fn committed_vks() -> Result<Vec<(PathBuf, String)>> {
+    /// Verifying keys under `deployments/<network>/circuit_keys/<curve>`, as
+    /// `(curve, dir, stem)` with the file being `<stem>_vk.json`.
+    fn committed_vks() -> Result<Vec<(Curve, PathBuf, String)>> {
         let deployments = Path::new(env!("CARGO_MANIFEST_DIR")).join("../deployments");
         let mut vks = Vec::new();
         for network in fs::read_dir(&deployments)? {
-            let dir = network?.path().join("circuit_keys");
-            let Ok(files) = fs::read_dir(&dir) else {
-                continue;
-            };
-            for file in files {
-                let name = file?.file_name().to_string_lossy().into_owned();
-                if let Some(stem) = name.strip_suffix("_vk.json") {
-                    vks.push((dir.clone(), stem.to_owned()));
+            let network = network?.path();
+            for curve in Curve::ALL {
+                let dir = network.join("circuit_keys").join(curve.name());
+                let Ok(files) = fs::read_dir(&dir) else {
+                    continue;
+                };
+                for file in files {
+                    let name = file?.file_name().to_string_lossy().into_owned();
+                    if let Some(stem) = name.strip_suffix("_vk.json") {
+                        vks.push((curve, dir.clone(), stem.to_owned()));
+                    }
                 }
             }
         }
@@ -388,32 +391,38 @@ mod committed_keys {
         fs::read(&path).with_context(|| format!("read {}", path.display()))
     }
 
+    fn reproduce<C: ProvingCurve>(dir: &Path, stem: &str) -> Result<()> {
+        let json: Value = serde_json::from_slice(&read(dir, &format!("{stem}_vk.json"))?)?;
+        let vk = vk_from_snarkjs_json::<C>(&json)?;
+
+        assert_eq!(vk_to_snarkjs_json::<C>(&vk), json, "{stem}_vk.json");
+        assert_eq!(
+            vk_rust_const::<C>(&vk).into_bytes(),
+            read(dir, &format!("{stem}_vk_const.rs"))?,
+            "{stem}_vk_const.rs"
+        );
+
+        let soroban_bin = std::env::temp_dir().join(format!(
+            "circuit_keys_{}_{stem}_{}_vk_soroban.bin",
+            C::ID.name(),
+            std::process::id()
+        ));
+        write_vk_soroban_bin::<C>(&vk, &soroban_bin)?;
+        let written = fs::read(&soroban_bin)?;
+        fs::remove_file(&soroban_bin)?;
+        assert_eq!(
+            written,
+            read(dir, &format!("{stem}_vk_soroban.bin"))?,
+            "{stem}_vk_soroban.bin"
+        );
+        Ok(())
+    }
+
     #[cfg_attr(miri, ignore = "Filesystem I/O not supported under Miri isolation")]
     #[test]
     fn encodings_reproduce_the_committed_files() -> Result<()> {
-        for (dir, stem) in committed_vks()? {
-            let json: Value = serde_json::from_slice(&read(&dir, &format!("{stem}_vk.json"))?)?;
-            let vk = vk_from_snarkjs_json::<Bn254>(&json)?;
-
-            assert_eq!(vk_to_snarkjs_json::<Bn254>(&vk), json, "{stem}_vk.json");
-            assert_eq!(
-                vk_rust_const::<Bn254>(&vk).into_bytes(),
-                read(&dir, &format!("{stem}_vk_const.rs"))?,
-                "{stem}_vk_const.rs"
-            );
-
-            let soroban_bin = std::env::temp_dir().join(format!(
-                "circuit_keys_{stem}_{}_vk_soroban.bin",
-                std::process::id()
-            ));
-            write_vk_soroban_bin::<Bn254>(&vk, &soroban_bin)?;
-            let written = fs::read(&soroban_bin)?;
-            fs::remove_file(&soroban_bin)?;
-            assert_eq!(
-                written,
-                read(&dir, &format!("{stem}_vk_soroban.bin"))?,
-                "{stem}_vk_soroban.bin"
-            );
+        for (curve, dir, stem) in committed_vks()? {
+            with_curve!(curve, C => reproduce::<C>(&dir, &stem))?;
         }
         Ok(())
     }
@@ -421,7 +430,10 @@ mod committed_keys {
     #[cfg_attr(miri, ignore = "Filesystem I/O not supported under Miri isolation")]
     #[test]
     fn rejects_another_curve_and_points_off_the_curve() -> Result<()> {
-        let (dir, stem) = committed_vks()?.remove(0);
+        let (_, dir, stem) = committed_vks()?
+            .into_iter()
+            .find(|(curve, ..)| *curve == Curve::Bn254)
+            .context("no committed BN254 verifying key")?;
         let json: Value = serde_json::from_slice(&read(&dir, &format!("{stem}_vk.json"))?)?;
 
         let mut other = json.clone();

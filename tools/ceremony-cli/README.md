@@ -127,16 +127,16 @@ If you want the web prover and deployment files to use the final ceremony key ma
 ceremony-cli export-deployment \
   --zkey ./artifacts/policy_tx_2_2_AB_final.zkey \
   --ptau powersOfTau28_hez_final_16.ptau \
-  --out-dir ./deployments/testnet/circuit_keys \
+  --out-dir ./deployments/testnet/circuit_keys/bn254 \
   --force
 ```
 
 This generates:
 
-- `deployments/testnet/circuit_keys/policy_tx_2_2_AB_proving_key.bin`
-- `deployments/testnet/circuit_keys/policy_tx_2_2_AB_vk.json`
-- `deployments/testnet/circuit_keys/policy_tx_2_2_AB_vk_soroban.bin`
-- `deployments/testnet/circuit_keys/policy_tx_2_2_AB_vk_const.rs`
+- `deployments/testnet/circuit_keys/bn254/policy_tx_2_2_AB_proving_key.bin`
+- `deployments/testnet/circuit_keys/bn254/policy_tx_2_2_AB_vk.json`
+- `deployments/testnet/circuit_keys/bn254/policy_tx_2_2_AB_vk_soroban.bin`
+- `deployments/testnet/circuit_keys/bn254/policy_tx_2_2_AB_vk_const.rs`
 
 Why this step exists:
 
@@ -232,7 +232,7 @@ ceremony-cli finalize --zkey round_NNNN.tar --ptau powersOfTau28_hez_final_16.pt
   --beacon-hash $BEACON_HASH --beacon-power 10 --out-dir ./artifacts
 
 ceremony-cli export-deployment --zkey ./artifacts --ptau powersOfTau28_hez_final_16.ptau \
-  --out-dir ./deployments/testnet/circuit_keys --force
+  --out-dir ./deployments/testnet/circuit_keys/bn254 --force
 SETUP=ceremony make circuits-lock
 ```
 

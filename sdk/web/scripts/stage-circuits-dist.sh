@@ -14,7 +14,7 @@ esac
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 WEB="$ROOT/sdk/web"
 CIRCUITS_OUT="$ROOT/target/circuits-artifacts/$CURVE"
-KEYS_DIR="$ROOT/deployments/${SPP_NETWORK:-testnet}/circuit_keys"
+KEYS_DIR="$ROOT/deployments/${SPP_NETWORK:-testnet}/circuit_keys/$CURVE"
 DIST="$WEB/dist"
 
 CIRCUIT_ARTIFACTS=(

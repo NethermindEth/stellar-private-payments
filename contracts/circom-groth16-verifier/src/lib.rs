@@ -4,13 +4,13 @@
 //! pairing operations for the curve of its verification key.
 //!
 //! The verification key is embedded at compile time via `build.rs`. Enable the
-//! `vk-<network>-<key>` feature of a key file in
-//! `deployments/<network>/circuit_keys`, or, with no such feature, set the
-//! `VERIFIER_VK_JSON` environment variable to the path of a snarkjs
+//! `vk-<network>-<curve>-<key>` feature of a key file in
+//! `deployments/<network>/circuit_keys/<curve>`, or, with no such feature, set
+//! the `VERIFIER_VK_JSON` environment variable to the path of a snarkjs
 //! `verification_key.json`:
 //!
 //! ```bash
-//! cargo build -p circom-groth16-verifier --release --features vk-testnet-b
+//! cargo build -p circom-groth16-verifier --release --features vk-testnet-bn254-b
 //! VERIFIER_VK_JSON=/path/to/verification_key.json \
 //!   cargo build -p circom-groth16-verifier --release
 //! ```

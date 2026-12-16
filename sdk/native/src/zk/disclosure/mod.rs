@@ -1124,7 +1124,7 @@ mod tests {
 
         let dir = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../deployments/testnet/circuit_keys"
+            "/../../deployments/testnet/circuit_keys/bn254"
         );
 
         let cases = [

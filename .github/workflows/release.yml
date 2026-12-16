@@ -240,8 +240,8 @@ jobs:
         working-directory: .
         run: |
           mkdir -p testdata/bn254
-          cp deployments/testnet/circuit_keys/*.bin testdata/bn254/
-          cp deployments/testnet/circuit_keys/*.json testdata/bn254/
+          cp deployments/testnet/circuit_keys/bn254/*.bin testdata/bn254/
+          cp deployments/testnet/circuit_keys/bn254/*.json testdata/bn254/
       - name: Build circuit artifacts
         if: steps.registry.outputs.publish == 'true'
         working-directory: .
@@ -331,8 +331,8 @@ jobs:
       - name: Provide canonical keys (skip trusted setup)
         run: |
           mkdir -p testdata/bn254
-          cp deployments/testnet/circuit_keys/*.bin testdata/bn254/
-          cp deployments/testnet/circuit_keys/*.json testdata/bn254/
+          cp deployments/testnet/circuit_keys/bn254/*.bin testdata/bn254/
+          cp deployments/testnet/circuit_keys/bn254/*.json testdata/bn254/
 
       - name: Build circuits (release) — produces r1cs
         run: make circuits
@@ -350,7 +350,7 @@ jobs:
 
           # Compiled circuit artifacts + proving keys / witness graphs the CLI loads.
           CIRCUITS="target/circuits-artifacts/bn254"
-          KEYS="deployments/testnet/circuit_keys"
+          KEYS="deployments/testnet/circuit_keys/bn254"
           cp deployments/testnet/circuits.json "$STAGING/circuits.json"
           for stem in $(jq -r 'keys[] | select(. != "meta" and . != "version")' deployments/testnet/circuits.json); do
             cp "$CIRCUITS/${stem}.r1cs" "$STAGING/circuits/"
@@ -424,8 +424,8 @@ jobs:
           git -C circuits/src/circomlib checkout --detach FETCH_HEAD
           # Canonical keys so circuit-compiler does not run a (random) trusted setup.
           mkdir -p testdata/bn254
-          cp deployments/testnet/circuit_keys/*.bin testdata/bn254/
-          cp deployments/testnet/circuit_keys/*.json testdata/bn254/
+          cp deployments/testnet/circuit_keys/bn254/*.bin testdata/bn254/
+          cp deployments/testnet/circuit_keys/bn254/*.json testdata/bn254/
 
       - name: Install cross
         if: matrix.cross

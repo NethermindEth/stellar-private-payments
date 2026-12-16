@@ -166,8 +166,8 @@ impl CliConfig {
     }
 
     /// Prefer packaged artifacts, then repository R1CS output for a checkout.
-    /// Per-file fallback to this deployment's circuit_keys is handled by the
-    /// loader.
+    /// Per-file fallback to this deployment's `circuit_keys/<curve>` is handled
+    /// by the loader.
     pub fn circuits_dir_path(&self) -> PathBuf {
         self.circuits_dir.clone().unwrap_or_else(|| {
             let dir = self.deployment_dir();
@@ -186,12 +186,14 @@ impl CliConfig {
                     .join("target/circuits-artifacts")
                     .join(self.deployment.curve.name());
             }
-            dir.join("circuit_keys")
+            self.circuit_keys_dir_path()
         })
     }
 
     pub fn circuit_keys_dir_path(&self) -> PathBuf {
-        self.deployment_dir().join("circuit_keys")
+        self.deployment_dir()
+            .join("circuit_keys")
+            .join(self.deployment.curve.name())
     }
 
     pub fn deployment_dir(&self) -> PathBuf {

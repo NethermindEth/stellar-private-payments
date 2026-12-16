@@ -7,18 +7,18 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 [ $# -eq 1 ] && [ -f "$1/contracts.json" ] || { echo "usage: $0 RELEASE_DIR" >&2; exit 2; }
 REL=$(cd "$1" && pwd)
 REPO=NethermindEth/stellar-private-payments
-A=circom_groth16_verifier_testnet_A.wasm
-B=circom_groth16_verifier_testnet_B.wasm
+A=circom_groth16_verifier_testnet_bn254_A.wasm
+B=circom_groth16_verifier_testnet_bn254_B.wasm
 fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
 
 # A checkout of deploy.sh and the testnet key files, so a case can add a network's directory.
 co="$fixture/co"
-keys="$co/deployments/testnet/circuit_keys"
+keys="$co/deployments/testnet/circuit_keys/bn254"
 mkdir -p "$co/deployments/scripts" "$keys"
 cp "$ROOT"/deployments/scripts/{deploy,circuit-levels}.sh "$co/deployments/scripts/"
 source "$ROOT/deployments/scripts/circuit-levels.sh"
-cp "$ROOT"/deployments/testnet/circuit_keys/*_vk.json "$keys/"
+cp "$ROOT"/deployments/testnet/circuit_keys/bn254/*_vk.json "$keys/"
 
 # gh records its arguments, which expect clears before each case, and answers as for a release
 # with no attestation, and stellar refuses to build or deploy.
@@ -136,16 +136,16 @@ fresh
 cp "$rel/$A" "$rel/$B"
 edit --arg b "$B" --arg h "$(sha256 "$rel/$B")" \
   '(.contracts[] | select(.file == $b) | .sha256) = $h'
-expect 1 "$B is not the build of circom-groth16-verifier with --features=vk-testnet-b" \
+expect 1 "$B is not the build of circom-groth16-verifier with --features=vk-testnet-bn254-b" \
   --release-dir "$rel" --allow-unverified
 
-# The A verifier claims the B key file, but its own meta still names vk-testnet-a.
+# The A verifier claims the B key file, but its own meta still names vk-testnet-bn254-a.
 fresh
 rm "$rel/$B"
 edit --arg a "$A" --arg b "$B" --arg vk "$(sha256 "$keys/policy_tx_2_2_B_vk.json")" \
   '.contracts |= map(select(.file != $b)
     | if .file == $a then .vk_sha256 = $vk | .key_name = "B" else . end)'
-expect 1 "$A is not the build of circom-groth16-verifier with --features=vk-testnet-b" \
+expect 1 "$A is not the build of circom-groth16-verifier with --features=vk-testnet-bn254-b" \
   --release-dir "$rel" --allow-unverified
 
 # pubnet-dry has mainnet's passphrase and an address nothing listens on.
@@ -158,8 +158,8 @@ fresh
 expect 1 'mainnet requires --yes' --skip-init
 expect 1 'mainnet deploys only the contracts of a release; pass --release-dir' --skip-init --yes
 
-mkdir -p "$dry/circuit_keys"
-cp "$keys"/*_vk.json "$dry/circuit_keys/"
+mkdir -p "$dry/circuit_keys/bn254"
+cp "$keys"/*_vk.json "$dry/circuit_keys/bn254/"
 # --allow-unverified lets mainnet build the contracts locally, --vk-file included.
 expect 99 'unexpected stellar contract build' --yes --allow-unverified \
   --vk-file "$keys/policy_tx_2_2_AB_vk.json"

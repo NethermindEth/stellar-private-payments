@@ -60,7 +60,7 @@ struct Cli {
     /// and selectiveDisclosure_{1,2,3,4}.{graph.bin,r1cs}
     /// Defaults to packaged circuits/ or repository
     /// target/circuits-artifacts/<curve>; missing files fall back to the
-    /// selected deployment's circuit_keys/.
+    /// selected deployment's circuit_keys/<curve>/.
     #[arg(long, global = true)]
     circuits_dir: Option<PathBuf>,
 

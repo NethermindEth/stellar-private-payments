@@ -132,7 +132,9 @@ fn test_prover_artifacts() -> Result<stellar_private_payments::types::ProverArti
     let circuits = repo
         .join("target/circuits-artifacts")
         .join(Curve::Bn254.name());
-    let keys = repo.join("deployments/testnet/circuit_keys");
+    let keys = repo
+        .join("deployments/testnet/circuit_keys")
+        .join(Curve::Bn254.name());
     Ok(stellar_private_payments::types::ProverArtifacts {
         proving_key: std::fs::read(keys.join("policy_tx_2_2_AB_proving_key.bin"))?,
         circuit_graph: std::fs::read(keys.join("policy_tx_2_2_AB.graph.bin"))?,

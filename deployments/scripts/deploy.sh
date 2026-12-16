@@ -148,10 +148,10 @@ Notes:
   - Each (policy, GVK mode) pair needs its own verifier contract (the verifying key is built
     into the Wasm).
   - The registry's verifier is built from, or with --release-dir picked by the hash of,
-    deployments/<network>/circuit_keys/keyOwnership_vk.json.
+    deployments/<network>/circuit_keys/<curve>/keyOwnership_vk.json.
   - Per-pool policyFlags / gvkMode are written to deployments/<network>/deployments.json.
   - Provide --vk-file/--vk-json only for ceremony allowlist-blocklist (AB) keys; other VKs
-    are taken from deployments/<network>/circuit_keys/ automatically.
+    are taken from deployments/<network>/circuit_keys/<curve>/ automatically.
   - If no --pool is provided, one native XLM pool is deployed by default.
 USAGE
   exit 2
@@ -294,7 +294,7 @@ verifier_key_for() {
 
 default_vk_file() {
   local network="$1" verifier_key="$2"
-  local base="$ROOT_DIR/deployments/$network/circuit_keys/policy_tx_2_2"
+  local base="$ROOT_DIR/deployments/$network/circuit_keys/$CURVE/policy_tx_2_2"
   if [[ -z "$verifier_key" ]]; then
     printf '%s_vk.json' "$base"
   else
@@ -852,7 +852,7 @@ PUBLIC_KEY_REGISTRY_WASM="$WASM_DIR/public_key_registry.wasm"
 POOL_WASM="$WASM_DIR/pool.wasm"
 POOL_GVK_WASM="$WASM_DIR/pool-gvk.wasm"
 REGISTRY_VERIFIER_WASM="$WASM_DIR/$(verifier_wasm_name_for_key keyOwnership)"
-REGISTRY_VK="$ROOT_DIR/deployments/$NETWORK/circuit_keys/keyOwnership_vk.json"
+REGISTRY_VK="$ROOT_DIR/deployments/$NETWORK/circuit_keys/$CURVE/keyOwnership_vk.json"
 
 if [[ -n "$RELEASE_DIR" ]]; then
   step "check the release's Wasm"
@@ -875,8 +875,9 @@ if [[ -n "$RELEASE_DIR" ]]; then
         "Deploy from a release describes"
     file="$(jq -r .file <<<"$entry")"
     net="$(jq -r .network <<<"$entry")"
-    [[ "$(jq -r .key_name <<<"$entry")" == "$key" ]] \
-      || die "contracts.json lists $file as built from $vk, but not with key name $(policy_suffix_label "$key")"
+    [[ "$(jq -r .key_name <<<"$entry")" == "$key" && "$(jq -r .curve <<<"$entry")" == "$CURVE" ]] \
+      || die "contracts.json lists $file as built from $vk, but not with key name" \
+        "$(policy_suffix_label "$key") and curve $CURVE"
     [[ -z "$RELEASE_NETWORK" || "$net" == "$RELEASE_NETWORK" ]] \
       || die "the release's verifiers for this deployment were built for both $RELEASE_NETWORK and $net"
     [[ "$IS_MAINNET" != "true" || "$net" == "$NETWORK" ]] \
@@ -885,7 +886,7 @@ if [[ -n "$RELEASE_DIR" ]]; then
         "published after them, as DEPLOY.md's Deploy from a release describes"
     RELEASE_NETWORK="$net"
     release_wasm "$file" "$WASM_DIR/$(verifier_wasm_name_for_key "$key")" circom-groth16-verifier \
-      "$(printf 'vk-%s-%s' "$net" "${key:-none}" | tr '[:upper:]' '[:lower:]' | tr _ -)"
+      "$(printf 'vk-%s-%s-%s' "$net" "$CURVE" "${key:-none}" | tr '[:upper:]' '[:lower:]' | tr _ -)"
   done
   release_contract asp-membership "$ASP_MEMBERSHIP_WASM"
   release_contract asp-non-membership "$ASP_NON_MEMBERSHIP_WASM"
