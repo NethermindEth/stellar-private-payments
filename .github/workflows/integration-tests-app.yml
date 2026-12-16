@@ -101,10 +101,7 @@ jobs:
       # testdata/ is NOT restored by rust-cache (it lives outside target/).
       # Seed it from the committed keys instead (same as webclient).
       - name: Provide canonical keys (skip trusted setup)
-        run: |
-          mkdir -p testdata/bn254
-          cp deployments/testnet/circuit_keys/bn254/*.bin testdata/bn254/
-          cp deployments/testnet/circuit_keys/bn254/*.json testdata/bn254/
+        run: sh deployments/scripts/circuit-artifacts.sh seed
 
       # Artifacts land in target/circuits-artifacts/bn254/ (same path make serve and
       # spp read). Providing them here keeps the served-app cold build short.

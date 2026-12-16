@@ -1,7 +1,7 @@
 use std::{env, fs, path::Path, process::Command};
 
 fn main() {
-    println!("cargo::rustc-check-cfg=cfg(circom_prime, values(\"bn128\"))");
+    println!("cargo::rustc-check-cfg=cfg(circom_prime, values(\"bn128\", \"bls12381\"))");
     if cfg!(feature = "build-witness") {
         let prime = env::var("CIRCOM_PRIME").unwrap_or_else(|_| "bn128".to_owned());
         println!("cargo::rustc-cfg=circom_prime=\"{prime}\"");

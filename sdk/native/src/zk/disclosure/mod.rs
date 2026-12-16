@@ -126,15 +126,33 @@ pub struct RegisteredCircuit {
     pub levels: u32,
     /// Number of note disclosures represented by the circuit.
     pub n_notes: u32,
-    /// Canonical verifying-key hash.
-    pub canonical_vk_hash: &'static str,
+    /// Canonical verifying-key hash on each curve.
+    pub canonical_vk_hashes: CanonicalVkHashes,
     /// Public input order used by the witness and verifier.
     pub public_inputs_order: &'static [&'static str],
     /// Artifact file names used by build, web, and CLI callers.
     pub artifacts: CircuitArtifacts,
 }
 
+/// Hashes of the committed verifying keys of one circuit, one per curve.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub struct CanonicalVkHashes {
+    /// Hash of the BN254 verifying key.
+    pub bn254: &'static str,
+    /// Hash of the BLS12-381 verifying key.
+    pub bls12_381: &'static str,
+}
+
 impl RegisteredCircuit {
+    /// Hash of the committed verifying key over `curve`, encoded as
+    /// `0x`-prefixed lowercase hex.
+    pub fn canonical_vk_hash(&self, curve: Curve) -> &'static str {
+        match curve {
+            Curve::Bn254 => self.canonical_vk_hashes.bn254,
+            Curve::Bls12_381 => self.canonical_vk_hashes.bls12_381,
+        }
+    }
+
     /// Builds the receipt metadata expected for this circuit and verifying key.
     ///
     /// # Arguments
@@ -303,7 +321,10 @@ pub const SELECTIVE_DISCLOSURE_1: RegisteredCircuit = RegisteredCircuit {
     name: SELECTIVE_DISCLOSURE_1_CIRCUIT,
     levels: SELECTIVE_DISCLOSURE_1_LEVELS,
     n_notes: SELECTIVE_DISCLOSURE_1_N_NOTES,
-    canonical_vk_hash: "0x2a42364021aec5cf50ad9e4208ab46e030e291265034858db1b1b5722595a3f6",
+    canonical_vk_hashes: CanonicalVkHashes {
+        bn254: "0x2a42364021aec5cf50ad9e4208ab46e030e291265034858db1b1b5722595a3f6",
+        bls12_381: "0x806ea6b271dcff7ec14c1ecb25fd8147dd0a27195d806803049ff66d5f112376",
+    },
     public_inputs_order: SELECTIVE_DISCLOSURE_1_PUBLIC_INPUTS_ORDER,
     artifacts: CircuitArtifacts {
         graph: "selectiveDisclosure_1.graph.bin",
@@ -318,7 +339,10 @@ pub const SELECTIVE_DISCLOSURE_2: RegisteredCircuit = RegisteredCircuit {
     name: SELECTIVE_DISCLOSURE_2_CIRCUIT,
     levels: SELECTIVE_DISCLOSURE_2_LEVELS,
     n_notes: SELECTIVE_DISCLOSURE_2_N_NOTES,
-    canonical_vk_hash: "0xbbe01e47a2d541a63c27385c1d7fdf190c24b86aa5d66764d6fd9e1b2432cab6",
+    canonical_vk_hashes: CanonicalVkHashes {
+        bn254: "0xbbe01e47a2d541a63c27385c1d7fdf190c24b86aa5d66764d6fd9e1b2432cab6",
+        bls12_381: "0x8478a33026deedab2c6e6e877cdee84cef9f8c51bf902624b13fe8c8d53f7ee2",
+    },
     public_inputs_order: SELECTIVE_DISCLOSURE_1_PUBLIC_INPUTS_ORDER,
     artifacts: CircuitArtifacts {
         graph: "selectiveDisclosure_2.graph.bin",
@@ -333,7 +357,10 @@ pub const SELECTIVE_DISCLOSURE_3: RegisteredCircuit = RegisteredCircuit {
     name: SELECTIVE_DISCLOSURE_3_CIRCUIT,
     levels: SELECTIVE_DISCLOSURE_3_LEVELS,
     n_notes: SELECTIVE_DISCLOSURE_3_N_NOTES,
-    canonical_vk_hash: "0x83b8ede8385f79021514606e889da1aab2afcaf8fc347b0981bb9ec0ea790e98",
+    canonical_vk_hashes: CanonicalVkHashes {
+        bn254: "0x83b8ede8385f79021514606e889da1aab2afcaf8fc347b0981bb9ec0ea790e98",
+        bls12_381: "0xe16a52da542d9c5844e1e5a78eba365e9cddecb3fb0ba6baf968f12e969e4d01",
+    },
     public_inputs_order: SELECTIVE_DISCLOSURE_1_PUBLIC_INPUTS_ORDER,
     artifacts: CircuitArtifacts {
         graph: "selectiveDisclosure_3.graph.bin",
@@ -348,7 +375,10 @@ pub const SELECTIVE_DISCLOSURE_4: RegisteredCircuit = RegisteredCircuit {
     name: SELECTIVE_DISCLOSURE_4_CIRCUIT,
     levels: SELECTIVE_DISCLOSURE_4_LEVELS,
     n_notes: SELECTIVE_DISCLOSURE_4_N_NOTES,
-    canonical_vk_hash: "0x43b20ff4c51c2c6a665b70f1e7daddd1f1a953d3475cd6ff0de3c621c8de2bba",
+    canonical_vk_hashes: CanonicalVkHashes {
+        bn254: "0x43b20ff4c51c2c6a665b70f1e7daddd1f1a953d3475cd6ff0de3c621c8de2bba",
+        bls12_381: "0x8155d3f0845102ad3fb97f563c99a03b35ecdc7cc3a7c42627968d86f8fb2a83",
+    },
     public_inputs_order: SELECTIVE_DISCLOSURE_1_PUBLIC_INPUTS_ORDER,
     artifacts: CircuitArtifacts {
         graph: "selectiveDisclosure_4.graph.bin",
@@ -1156,63 +1186,47 @@ mod tests {
         );
     }
 
-    #[test]
+    /// The registry's canonical hashes are those of the committed keys, both
+    /// the verifying key JSON and the proving key's embedded verifying key.
     #[cfg(not(target_arch = "wasm32"))]
-    fn vk_hash_matches_committed_keys() {
-        use ark_bn254::Bn254;
+    fn vk_hash_matches_committed_keys<C: zk_primitives::ProvingCurve>() {
         use ark_groth16::ProvingKey;
         use ark_serialize::{CanonicalDeserialize as _, CanonicalSerialize as _};
 
-        let dir = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../deployments/testnet/circuit_keys/bn254"
-        );
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../deployments/testnet/circuit_keys")
+            .join(C::ID.name());
 
-        let cases = [
-            (
-                "selectiveDisclosure_1_vk.json",
-                "selectiveDisclosure_1_proving_key.bin",
-                "0x2a42364021aec5cf50ad9e4208ab46e030e291265034858db1b1b5722595a3f6",
-            ),
-            (
-                "selectiveDisclosure_2_vk.json",
-                "selectiveDisclosure_2_proving_key.bin",
-                "0xbbe01e47a2d541a63c27385c1d7fdf190c24b86aa5d66764d6fd9e1b2432cab6",
-            ),
-            (
-                "selectiveDisclosure_3_vk.json",
-                "selectiveDisclosure_3_proving_key.bin",
-                "0x83b8ede8385f79021514606e889da1aab2afcaf8fc347b0981bb9ec0ea790e98",
-            ),
-            (
-                "selectiveDisclosure_4_vk.json",
-                "selectiveDisclosure_4_proving_key.bin",
-                "0x43b20ff4c51c2c6a665b70f1e7daddd1f1a953d3475cd6ff0de3c621c8de2bba",
-            ),
-        ];
+        for circuit in [
+            &SELECTIVE_DISCLOSURE_1,
+            &SELECTIVE_DISCLOSURE_2,
+            &SELECTIVE_DISCLOSURE_3,
+            &SELECTIVE_DISCLOSURE_4,
+        ] {
+            let expected_hash = circuit.canonical_vk_hash(C::ID);
 
-        for (json_file, pk_file, expected_hash) in cases {
-            let json_path = std::path::Path::new(dir).join(json_file);
+            let json_path = dir.join(circuit.artifacts.verifying_key_json);
             let json_str = std::fs::read_to_string(&json_path)
                 .unwrap_or_else(|e| panic!("failed to read {}: {e}", json_path.display()));
             let json = serde_json::from_str(&json_str)
                 .unwrap_or_else(|e| panic!("failed to parse {}: {e}", json_path.display()));
-            let vk_from_json = circuit_keys::vk_from_snarkjs_json::<zk_primitives::Bn254>(&json)
+            let vk_from_json = circuit_keys::vk_from_snarkjs_json::<C>(&json)
                 .unwrap_or_else(|e| panic!("failed to parse {}: {e:#}", json_path.display()));
             let mut vk_bytes_from_json = Vec::new();
             vk_from_json
                 .serialize_compressed(&mut vk_bytes_from_json)
                 .unwrap_or_else(|e| panic!("failed to serialize {}: {e}", json_path.display()));
-            let hash_from_json = vk_hash_hex(&vk_bytes_from_json);
             assert_eq!(
-                hash_from_json, expected_hash,
-                "vk_hash mismatch for {json_file}"
+                vk_hash_hex(&vk_bytes_from_json),
+                expected_hash,
+                "vk_hash mismatch for {}",
+                json_path.display()
             );
 
-            let pk_path = std::path::Path::new(dir).join(pk_file);
+            let pk_path = dir.join(circuit.artifacts.proving_key);
             let pk_bytes = std::fs::read(&pk_path)
                 .unwrap_or_else(|e| panic!("failed to read {}: {e}", pk_path.display()));
-            let pk = ProvingKey::<Bn254>::deserialize_compressed_unchecked(&pk_bytes[..])
+            let pk = ProvingKey::<C::Engine>::deserialize_compressed_unchecked(&pk_bytes[..])
                 .unwrap_or_else(|e| panic!("failed to deserialize {}: {e}", pk_path.display()));
             let mut vk_bytes_from_pk = Vec::new();
             pk.vk
@@ -1220,13 +1234,17 @@ mod tests {
                 .unwrap_or_else(|e| {
                     panic!("failed to serialize vk from {}: {e}", pk_path.display())
                 });
-            let hash_from_pk = vk_hash_hex(&vk_bytes_from_pk);
             assert_eq!(
-                hash_from_pk, expected_hash,
-                "vk_hash mismatch for proving key {pk_file}"
+                vk_hash_hex(&vk_bytes_from_pk),
+                expected_hash,
+                "vk_hash mismatch for {}",
+                pk_path.display()
             );
         }
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    zk_primitives::for_each_curve!(vk_hash_matches_committed_keys);
 
     #[test]
     fn validates_a_receipt_on_each_curve() -> Result<()> {

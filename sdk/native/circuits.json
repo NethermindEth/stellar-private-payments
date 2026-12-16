@@ -2,7 +2,7 @@
   "version": "0.9",
   "meta": {
     "repository": "NethermindEth/stellar-private-payments",
-    "commit": "1f3b70d582753dd4c84535208a4ba41a33765ea3",
+    "commit": "ac70c7ea35a36a1af39759d739c74f2e06c31845",
     "circom": "2.2.3",
     "circomlib": "35e54ea21da3e8762557234298dbb553c175ea8d",
     "circom-witness-rs": "0.3.0"
@@ -110,6 +110,110 @@
         "r1cs": "c45779148590de2cffdc9e36d305816e35d444a26ab9ad4d3e80578b7d614e91",
         "graph.bin": "4910fa3a4231317d4c887ed2ce5c944eff04b50facd30e26fb53c98eb55e8898",
         "proving_key.bin": "a278c32c493d8fd30293799318e36f164c8cf2c31df57c745c1cfa6547971b92"
+      }
+    },
+    "bls12-381": {
+      "policy_tx_2_2": {
+        "setup": "local",
+        "r1cs": "b78ada542d9ec7f4892de0f06547cc2c8c8ed4994286731b2828b82b294074db",
+        "graph.bin": "f6d72705eb2a7879d1b4fe065fa293048f12d57bc1717949377c797f04e8693a",
+        "proving_key.bin": "57ef51162338955ba224b34d59124e0b6d1e91058c20eba4b5a9ce25648547ad"
+      },
+      "policy_tx_2_2_A": {
+        "setup": "local",
+        "r1cs": "f7424e502680fe085a3e9808e79e44d42fb1d8fa3089c653873187c0a9f3b071",
+        "graph.bin": "d959af724f694850acda4395b6c382c43a7d25f87c1a8aff8ba85da676c97ce4",
+        "proving_key.bin": "d93aa0d031860779439f9e4496609e0585e96ddf3042d3ed99512df317984499"
+      },
+      "policy_tx_2_2_B": {
+        "setup": "local",
+        "r1cs": "2488d157302e6af6d932f8863448a9179c59f87a09f1b91fdf537ca2616d24a7",
+        "graph.bin": "749f6bc21c6b004ab1bb42fa8182a2a9b5b58932b735e04cef02b8c9c892677e",
+        "proving_key.bin": "ca845293b7d5da989bd1b5c2c84fe21644eccd678187ecaf5feed15410e464ee"
+      },
+      "policy_tx_2_2_AB": {
+        "setup": "local",
+        "r1cs": "c3fe1f7662f75bd7a720ffd708964533cc96e33a491777a81d96b58ccb517146",
+        "graph.bin": "698670b6dde839fe4cb12b25597f8fec11117d5be8aba297130b1b40fcaa074e",
+        "proving_key.bin": "10f6f67a42565ddc85daf03a6d3571df4d26ca7a0142d54118e974f1585d5de2"
+      },
+      "policy_tx_2_2_gvk_V": {
+        "setup": "local",
+        "r1cs": "a64d4d7f421be5f9ae7d3d1133968b930fa25953bad0c91c31d949f4ef1456b8",
+        "graph.bin": "c17ac8313e69c0c63b96f9581dcb475b5325e258eb21f16955e9f856a0de0e37",
+        "proving_key.bin": "4a400f4ffc500f607dc64975953e79ef1ea664a1a5da883f26a5496aee819376"
+      },
+      "policy_tx_2_2_gvk_T": {
+        "setup": "local",
+        "r1cs": "fe983132aad8a32acf0b9789d524efca4a2092522b90f18deaedf5d1fef0e0bb",
+        "graph.bin": "102524bab693768efd7b6417c648fbfda4a31d930966237aae79a02deed4e2c7",
+        "proving_key.bin": "3733ef19e46e03057c95b1e8802b134e5b3451ecb8f818b2f8fb451f1c5b9250"
+      },
+      "policy_tx_2_2_A_gvk_V": {
+        "setup": "local",
+        "r1cs": "877faea6de9a868490acea81f55369576fadc6ffed3783dd5a00cc87e443fb64",
+        "graph.bin": "f17d035c9eeea02459cbe4c6097299819c101d6e105161fb8d003876dd236e4b",
+        "proving_key.bin": "3dbf809a6721acb41e8a7901ee32ef781e07b9e455102c6e853f23fbcaa3282a"
+      },
+      "policy_tx_2_2_A_gvk_T": {
+        "setup": "local",
+        "r1cs": "b2ab7aa51b3b7556e78640282e7b8cc21de6908c3483c9f08fb74de8c09e9693",
+        "graph.bin": "644a1b82b6ae40b857a860db384d28cbb865d31f5e5eaf4c5d8b956967442906",
+        "proving_key.bin": "9692ff706ae9ec0708be55e618c9189ac39572af6a4424c3d47e398fdf2c7afa"
+      },
+      "policy_tx_2_2_B_gvk_V": {
+        "setup": "local",
+        "r1cs": "b97589d51446871c03bc48b13dbe61363be475540b6a0a7d69105e4f96b28f36",
+        "graph.bin": "bd65ab499162133c90eb4509e6710b11e06f9d925e8dd71c2831815f24160f68",
+        "proving_key.bin": "4efaa841e76c5d8cbc403f9df848258aca5fde9f7bbb68b78408b39f6ca1ed94"
+      },
+      "policy_tx_2_2_B_gvk_T": {
+        "setup": "local",
+        "r1cs": "3a3f69d01310144959fd0d774124893d7f73724c94e47d05d3b2e421f9dcb5eb",
+        "graph.bin": "7c72b4016c1b836a50ee1f60ba4003bff92aa278ef9deba6f98555274c3e29f7",
+        "proving_key.bin": "6e511902f06484c903c1e8a3a71df718b8d4abbe0e13ffd5e4bc6f097b972bdc"
+      },
+      "policy_tx_2_2_AB_gvk_V": {
+        "setup": "local",
+        "r1cs": "da500e600a0f1770ca2163bde2baa3e539457a6bad4d3eaa6ab91af27bd5ecb4",
+        "graph.bin": "06927599ab17123ed448d86df11b32f735be5e0cc7b6dd809f1e16e00cf922f3",
+        "proving_key.bin": "e153afabba2b46ba760c1f3df144053cd47ce92d8534ce127ed6b99885b30338"
+      },
+      "policy_tx_2_2_AB_gvk_T": {
+        "setup": "local",
+        "r1cs": "b312767925841673c5095daa1d77a54d7de7b41882788e5196057b458463bba8",
+        "graph.bin": "20d9c9224a765f91a7ad95fa53f387c7f4a95c6a311da366190bc669bd464106",
+        "proving_key.bin": "a65026202bfca16d12a503b5fa381fabd1d3a85c8ea319e952b816d706cf32bc"
+      },
+      "selectiveDisclosure_1": {
+        "setup": "local",
+        "r1cs": "846e8ebd91170eca58cbbcd3109e61e3a2fd820ca1b9746b9cef7c787b034c5a",
+        "graph.bin": "5a3306269de09a73412e933d951b65a292883d96e495094b4f97f4d54dc8af44",
+        "proving_key.bin": "056596e124a3265d5bcacb56593af4faf86ea60cbb505296d3f8ce884f20e955"
+      },
+      "selectiveDisclosure_2": {
+        "setup": "local",
+        "r1cs": "546b8c11ba28ebd76a4cc81ca0792e7ef2509bb8d67bc351a4cdaf3fe4334853",
+        "graph.bin": "22ba00edf955a8928707fe44059821c0a3cf1bc8b067ee8b3c8f7eff88536de8",
+        "proving_key.bin": "aa6f82ecddec2773ad49df9368579a788f6166dc6fda5e28029827053e4dc7fe"
+      },
+      "selectiveDisclosure_3": {
+        "setup": "local",
+        "r1cs": "cc5d7b89ba220d9a5fc5bdb3e687f3d0171eaecc2132aa586f8f3dce9a019f2a",
+        "graph.bin": "8280c14d05560f6bf1342836011eed71b9a7918859bd478329efd6b9252e408a",
+        "proving_key.bin": "8caff814e27f8d06bebe31c5619ffdb2ba92b27734857274aab559cc42aa25a6"
+      },
+      "selectiveDisclosure_4": {
+        "setup": "local",
+        "r1cs": "8135f9c63dc9d5c1e46ae645e12d84eb8a2f7c0710675cb930bdfaec3c4ace76",
+        "graph.bin": "33e275c8e92dd8fd96fda12deba5587b25007ede5cbf41d31206dab5dc3b7e53",
+        "proving_key.bin": "834509d81d72ecfc9ca827de6aeb625bea4723f62801fda776dba09018514db3"
+      },
+      "keyOwnership": {
+        "setup": "local",
+        "r1cs": "5a468384d40e5d184e98ba35b89765deaf24f90422788fc14d84399afbed3cf0",
+        "graph.bin": "4e0ec37690e8487d0f74133f84ecc7997055dd498e159c825063fd30f28dd553",
+        "proving_key.bin": "523c3a0b0724758629b891443db8e9298dd03d33979488fcfc38a9d25b0096de"
       }
     }
   }

@@ -66,10 +66,7 @@ jobs:
           version: v28.1.0
 
       - name: Provide canonical keys (skip trusted setup)
-        run: |
-          mkdir -p testdata/bn254
-          cp deployments/testnet/circuit_keys/bn254/*.bin testdata/bn254/
-          cp deployments/testnet/circuit_keys/bn254/*.json testdata/bn254/
+        run: sh deployments/scripts/circuit-artifacts.sh seed
 
       - name: Provide circuit artifacts
         uses: ./.github/actions/circuits

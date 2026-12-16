@@ -89,7 +89,8 @@ pub fn verify(
         serde_json::from_str(&raw).context("parse disclosure receipt JSON")?;
     let circuit = find_circuit(&receipt.circuit.name)
         .ok_or_else(|| anyhow::anyhow!("unknown disclosure circuit: {}", receipt.circuit.name))?;
-    let expected_vk_hash = expected_vk_hash.unwrap_or(circuit.canonical_vk_hash);
+    let expected_vk_hash =
+        expected_vk_hash.unwrap_or(circuit.canonical_vk_hash(config.deployment.curve));
 
     let network = config.resolve_network()?;
     let prover = ProverHandle::from(disclosure_prover(config)?);

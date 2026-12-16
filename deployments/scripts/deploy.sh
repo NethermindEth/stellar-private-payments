@@ -50,7 +50,7 @@ Options:
                         <TOKEN_CONTRACT_ID> must be the asset's own Stellar asset contract.
                         The script warns about each power a classic issuer's
                         flags give it over the pool's balance.
-  --curve NAME          Proving curve of every contract: bn254 (default bn254). Each
+  --curve NAME          Proving curve of every contract: bn254 or bls12-381 (default bn254). Each
                         verification key must be over it
   --gvk-authority-pubkey JSON
                         Admin public key {"x":"0x..","y":"0x.."} on the curve embedded
@@ -597,7 +597,8 @@ and circuit-levels.sh, generating new keys, and redeploying the verifiers"
 # The contracts' `Curve` variant, and the `curve` a snarkjs verification key names.
 case "$CURVE" in
   bn254) CURVE_VARIANT=Bn254; CURVE_PRIME=bn128 ;;
-  *) die "unknown --curve '$CURVE' (use bn254)" ;;
+  bls12-381) CURVE_VARIANT=Bls12_381; CURVE_PRIME=bls12381 ;;
+  *) die "unknown --curve '$CURVE' (use bn254 or bls12-381)" ;;
 esac
 
 if [[ -n "$VK_JSON" && -n "$VK_FILE" ]]; then

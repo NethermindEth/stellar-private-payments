@@ -1,8 +1,9 @@
 #!/usr/bin/env sh
 # Hash, verify, or pack one curve's production circuit artifacts (r1cs, graph, proving key).
 # The lock holds one section of circuits per curve; lock rewrites CURVE's and keeps the others.
-# Usage: $0 lock [VERSION] | verify | pack DIR
-# VERSION=major.minor  SETUP=local|ceremony  CURVE=bn254
+# seed copies CURVE's committed keys into testdata/, so the compiler skips the trusted setup.
+# Usage: $0 lock [VERSION] | verify | pack DIR | seed
+# VERSION=major.minor  SETUP=local|ceremony  CURVE=bn254|bls12-381
 set -eu
 
 case "${SPP_NETWORK:-testnet}" in
@@ -10,7 +11,7 @@ case "${SPP_NETWORK:-testnet}" in
 esac
 
 case "${CURVE:=bn254}" in
-  bn254) ;;
+  bn254 | bls12-381) ;;
   *) echo "unknown curve: $CURVE" >&2; exit 1 ;;
 esac
 
@@ -256,13 +257,21 @@ pack_dir() {
   cp "$LOCK" "$dest/circuits.json"
 }
 
+seed_keys() {
+  testdata="$ROOT/testdata/$CURVE"
+  mkdir -p "$testdata"
+  cp "$KEYS"/*.bin "$KEYS"/*.json "$testdata/"
+  echo "seeded $testdata from $KEYS"
+}
+
 cmd="${1:-}"
 case "$cmd" in
   lock) write_lock "${2:-}" ;;
   verify) verify_lock ;;
   pack) pack_dir "${2:-}" ;;
+  seed) seed_keys ;;
   *)
-    echo "usage: $0 lock [VERSION] | verify | pack DIR" >&2
+    echo "usage: $0 lock [VERSION] | verify | pack DIR | seed" >&2
     exit 2
     ;;
 esac

@@ -11,7 +11,10 @@ use std::{ptr, sync::Mutex};
 #[cfg(circom_prime = "bn128")]
 pub type F = <zk_primitives::Bn254 as zk_primitives::ProvingCurve>::Fr;
 
-#[cfg(not(circom_prime = "bn128"))]
+#[cfg(circom_prime = "bls12381")]
+pub type F = <zk_primitives::Bls12_381 as zk_primitives::ProvingCurve>::Fr;
+
+#[cfg(not(any(circom_prime = "bn128", circom_prime = "bls12381")))]
 compile_error!("CIRCOM_PRIME names a prime this crate has no field for");
 
 static NODES: Mutex<Vec<Node<F>>> = Mutex::new(Vec::new());
