@@ -138,14 +138,16 @@ impl RegisteredCircuit {
     /// Builds the receipt metadata expected for this circuit and verifying key.
     ///
     /// # Arguments
+    /// * `curve` - Curve of the verifying key.
     /// * `vk_hash` - Hash of the verifying key encoded as `0x`-prefixed
     ///   lowercase hex.
     ///
     /// # Returns
     /// Returns circuit metadata suitable for a disclosure receipt.
-    pub fn receipt_metadata(&self, vk_hash: &str) -> DisclosureCircuitMetadata {
+    pub fn receipt_metadata(&self, curve: Curve, vk_hash: &str) -> DisclosureCircuitMetadata {
         DisclosureCircuitMetadata {
             name: self.name.to_string(),
+            curve,
             levels: self.levels,
             n_notes: self.n_notes,
             vk_hash: vk_hash.to_string(),
@@ -156,6 +158,7 @@ impl RegisteredCircuit {
     ///
     /// # Arguments
     /// * `receipt` - Receipt to validate.
+    /// * `curve` - Curve of the verifying key.
     /// * `expected_vk_hash` - Verifying-key hash expected by the caller.
     ///
     /// # Returns
@@ -163,18 +166,20 @@ impl RegisteredCircuit {
     /// input shape match this circuit.
     ///
     /// # Errors
-    /// Returns an error if the receipt schema is invalid, the circuit metadata
-    /// does not match this circuit, or the verifying-key hash differs from
-    /// `expected_vk_hash`.
+    /// Returns an error if the receipt is over another curve, the receipt
+    /// schema is invalid, the circuit metadata does not match this circuit, or
+    /// the verifying-key hash differs from `expected_vk_hash`.
     #[tracing::instrument(skip_all, fields(correlation_id = %correlation_id_or_new(), circuit = self.name))]
     pub fn validate_receipt(
         &self,
         receipt: &DisclosureReceipt,
+        curve: Curve,
         expected_vk_hash: &str,
     ) -> Result<()> {
+        ensure_receipt_curve(receipt, curve)?;
         receipt.validate()?;
 
-        let expected = self.receipt_metadata(expected_vk_hash);
+        let expected = self.receipt_metadata(curve, expected_vk_hash);
         expected.validate()?;
 
         if receipt.circuit != expected {
@@ -403,10 +408,25 @@ pub fn find_circuit_by_notes(notes: u32) -> Option<&'static RegisteredCircuit> {
     }
 }
 
+/// Refuses a receipt over another curve than `curve`.
+///
+/// # Errors
+/// Returns an error naming both curves when they differ.
+pub fn ensure_receipt_curve(receipt: &DisclosureReceipt, curve: Curve) -> Result<()> {
+    if receipt.circuit.curve != curve {
+        return Err(anyhow!(
+            "Disclosure receipt is over {}, the deployment is on {curve}",
+            receipt.circuit.curve
+        ));
+    }
+    Ok(())
+}
+
 /// Validates a receipt against the registered circuit named in the receipt.
 ///
 /// # Arguments
 /// * `receipt` - Receipt to validate.
+/// * `curve` - Curve of the verifying key.
 /// * `expected_vk_hash` - Verifying-key hash expected by the caller.
 ///
 /// # Returns
@@ -418,11 +438,12 @@ pub fn find_circuit_by_notes(notes: u32) -> Option<&'static RegisteredCircuit> {
 #[tracing::instrument(skip(receipt), fields(correlation_id = %correlation_id_or_new(), stage = "disclosure_receipt_validation", circuit_name = %receipt.circuit.name, expected_vk_hash = ?Sensitive(expected_vk_hash)))]
 pub fn validate_registered_receipt(
     receipt: &DisclosureReceipt,
+    curve: Curve,
     expected_vk_hash: &str,
 ) -> Result<&'static RegisteredCircuit> {
     let circuit = find_circuit(&receipt.circuit.name)
         .ok_or_else(|| anyhow!("Unknown disclosure circuit: {}", receipt.circuit.name))?;
-    circuit.validate_receipt(receipt, expected_vk_hash)?;
+    circuit.validate_receipt(receipt, curve, expected_vk_hash)?;
     tracing::debug!(circuit = circuit.name, "registered receipt validated");
     Ok(circuit)
 }
@@ -527,6 +548,7 @@ pub fn prove_receipt_proof_with_prover(
 ///
 /// # Arguments
 /// * `receipt` - Receipt containing named public inputs.
+/// * `curve` - Curve of the verifying key.
 /// * `expected_vk_hash` - Verifying-key hash expected by the caller.
 ///
 /// # Returns
@@ -538,9 +560,10 @@ pub fn prove_receipt_proof_with_prover(
 /// registered circuit, or public-input serialization fails.
 pub fn validate_and_serialize_receipt_public_inputs(
     receipt: &DisclosureReceipt,
+    curve: Curve,
     expected_vk_hash: &str,
 ) -> Result<Vec<u8>> {
-    let circuit = validate_registered_receipt(receipt, expected_vk_hash)?;
+    let circuit = validate_registered_receipt(receipt, curve, expected_vk_hash)?;
     circuit.public_inputs_bytes(receipt)
 }
 
@@ -557,9 +580,9 @@ pub fn validate_and_serialize_receipt_public_inputs(
 /// receipt public inputs.
 ///
 /// # Errors
-/// Returns an error if `vk_bytes` do not match `expected_vk_hash`, the receipt
-/// is malformed, targets an unsupported circuit, has unexpected metadata, or
-/// contains malformed proof bytes.
+/// Returns an error if the receipt is over another curve, `vk_bytes` do not
+/// match `expected_vk_hash`, the receipt is malformed, targets an unsupported
+/// circuit, has unexpected metadata, or contains malformed proof bytes.
 #[tracing::instrument(skip(receipt, vk_bytes), fields(correlation_id = %correlation_id_or_new(), stage = "disclosure_receipt_proof_verification", circuit_name = %receipt.circuit.name, expected_vk_hash = ?Sensitive(expected_vk_hash)))]
 pub fn verify_receipt_proof(
     curve: Curve,
@@ -569,9 +592,10 @@ pub fn verify_receipt_proof(
 ) -> Result<bool> {
     let start = Instant::now();
     let result = (|| {
+        ensure_receipt_curve(receipt, curve)?;
         validate_verifying_key_hash(vk_bytes, expected_vk_hash)?;
 
-        let circuit = validate_registered_receipt(receipt, expected_vk_hash)?;
+        let circuit = validate_registered_receipt(receipt, curve, expected_vk_hash)?;
         let proof_bytes = receipt.proof_compressed_bytes()?;
         let public_inputs = circuit.public_inputs_bytes(receipt)?;
         with_curve!(curve, C => verify_proof::<C>(vk_bytes, &proof_bytes, &public_inputs))
@@ -589,6 +613,7 @@ pub fn verify_receipt_proof(
 ///
 /// # Arguments
 /// * `receipt` - Receipt containing roots to check.
+/// * `curve` - Curve of the verifying key.
 /// * `expected_vk_hash` - Verifying-key hash expected by the caller.
 /// * `is_known_root` - Root freshness predicate (for example, a contract call).
 ///
@@ -601,13 +626,14 @@ pub fn verify_receipt_proof(
 #[tracing::instrument(name = "verify_receipt_known_roots", level = "debug", skip_all, fields(correlation_id = %correlation_id_or_new(), root_count = receipt.public_inputs.roots.len()))]
 pub fn verify_receipt_known_roots_with<F>(
     receipt: &DisclosureReceipt,
+    curve: Curve,
     expected_vk_hash: &str,
     mut is_known_root: F,
 ) -> Result<bool>
 where
     F: FnMut(Field) -> Result<bool>,
 {
-    validate_registered_receipt(receipt, expected_vk_hash)?;
+    validate_registered_receipt(receipt, curve, expected_vk_hash)?;
     for (index, root) in receipt.public_inputs.roots.iter().enumerate() {
         if !is_known_root(*root)? {
             tracing::debug!(index, "receipt root not known, short-circuiting");
@@ -621,6 +647,7 @@ where
 ///
 /// # Arguments
 /// * `receipt` - Disclosure receipt to verify.
+/// * `curve` - Curve of the verifying key.
 /// * `expected_vk_hash` - Verifying-key hash expected by the caller.
 /// * `verify_proof` - Proof-verification function.
 /// * `context_verified` - Result of context-hash verification.
@@ -635,6 +662,7 @@ where
 #[tracing::instrument(name = "verify_receipt_report", skip_all, fields(correlation_id = %correlation_id_or_new(), expected_vk_hash = ?Sensitive(expected_vk_hash)))]
 pub fn verify_receipt_report_with<P, R>(
     receipt: &DisclosureReceipt,
+    curve: Curve,
     expected_vk_hash: &str,
     mut verify_proof: P,
     context_verified: bool,
@@ -644,12 +672,12 @@ where
     P: FnMut(&DisclosureReceipt, &str) -> Result<bool>,
     R: FnMut(Field) -> Result<bool>,
 {
-    validate_registered_receipt(receipt, expected_vk_hash)?;
+    validate_registered_receipt(receipt, curve, expected_vk_hash)?;
 
     let proof_verified = verify_proof(receipt, expected_vk_hash)?;
     tracing::debug!(proof_verified, "receipt proof check outcome");
     let known_root_status =
-        verify_receipt_known_roots_with(receipt, expected_vk_hash, &mut is_known_root)?;
+        verify_receipt_known_roots_with(receipt, curve, expected_vk_hash, &mut is_known_root)?;
     tracing::debug!(
         context_verified,
         known_root_status,
@@ -683,9 +711,13 @@ mod tests {
     }
 
     fn valid_receipt() -> DisclosureReceipt {
+        receipt_on(Curve::Bn254)
+    }
+
+    fn receipt_on(curve: Curve) -> DisclosureReceipt {
         DisclosureReceipt {
             version: DISCLOSURE_RECEIPT_VERSION,
-            circuit: SELECTIVE_DISCLOSURE_1.receipt_metadata(VK_HASH),
+            circuit: SELECTIVE_DISCLOSURE_1.receipt_metadata(curve, VK_HASH),
             context: DisclosureContext {
                 network: "testnet".to_string(),
                 pool_address: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
@@ -702,7 +734,7 @@ mod tests {
                 nullifiers: vec![field(4)],
                 amounts: vec![field(5)],
             },
-            proof_compressed_hex: format!("0x{}", "aa".repeat(128)),
+            proof_compressed_hex: format!("0x{}", "aa".repeat(curve.compressed_proof_bytes())),
             issued_at: "2026-05-19T14:00:00Z".to_string(),
         }
     }
@@ -751,10 +783,10 @@ mod tests {
     }
 
     #[allow(clippy::arithmetic_side_effects)]
-    fn receipt_for_circuit(circuit: &'static RegisteredCircuit) -> DisclosureReceipt {
+    fn receipt_for_circuit(circuit: &'static RegisteredCircuit, curve: Curve) -> DisclosureReceipt {
         DisclosureReceipt {
             version: DISCLOSURE_RECEIPT_VERSION,
-            circuit: circuit.receipt_metadata(VK_HASH),
+            circuit: circuit.receipt_metadata(curve, VK_HASH),
             context: DisclosureContext {
                 network: "testnet".to_string(),
                 pool_address: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
@@ -777,7 +809,7 @@ mod tests {
                     .map(|i| field(u64::from(i) + 300))
                     .collect(),
             },
-            proof_compressed_hex: format!("0x{}", "aa".repeat(128)),
+            proof_compressed_hex: format!("0x{}", "aa".repeat(curve.compressed_proof_bytes())),
             issued_at: "2026-05-19T14:00:00Z".to_string(),
         }
     }
@@ -790,8 +822,8 @@ mod tests {
             &SELECTIVE_DISCLOSURE_3,
             &SELECTIVE_DISCLOSURE_4,
         ] {
-            let receipt = receipt_for_circuit(circuit);
-            let registered = validate_registered_receipt(&receipt, VK_HASH)?;
+            let receipt = receipt_for_circuit(circuit, Curve::Bn254);
+            let registered = validate_registered_receipt(&receipt, Curve::Bn254, VK_HASH)?;
             assert_eq!(registered.name, circuit.name);
 
             let bytes = registered.public_inputs_bytes(&receipt)?;
@@ -803,16 +835,16 @@ mod tests {
 
     #[test]
     fn rejects_mismatched_public_input_count() {
-        let mut receipt = receipt_for_circuit(&SELECTIVE_DISCLOSURE_2);
+        let mut receipt = receipt_for_circuit(&SELECTIVE_DISCLOSURE_2, Curve::Bn254);
         receipt.public_inputs.roots.push(field(99));
 
-        assert!(validate_registered_receipt(&receipt, VK_HASH).is_err());
+        assert!(validate_registered_receipt(&receipt, Curve::Bn254, VK_HASH).is_err());
     }
 
     #[test]
     fn validates_registered_receipt() -> Result<()> {
         let receipt = valid_receipt();
-        let circuit = validate_registered_receipt(&receipt, VK_HASH)?;
+        let circuit = validate_registered_receipt(&receipt, Curve::Bn254, VK_HASH)?;
 
         assert_eq!(circuit.name, SELECTIVE_DISCLOSURE_1_CIRCUIT);
         Ok(())
@@ -823,7 +855,7 @@ mod tests {
         let receipt = valid_receipt();
         let wrong_hash = "0x2222222222222222222222222222222222222222222222222222222222222222";
 
-        assert!(validate_registered_receipt(&receipt, wrong_hash).is_err());
+        assert!(validate_registered_receipt(&receipt, Curve::Bn254, wrong_hash).is_err());
     }
 
     #[test]
@@ -850,13 +882,13 @@ mod tests {
         let mut receipt = valid_receipt();
         receipt.circuit.levels = 11;
 
-        assert!(validate_registered_receipt(&receipt, VK_HASH).is_err());
+        assert!(validate_registered_receipt(&receipt, Curve::Bn254, VK_HASH).is_err());
     }
 
     #[test]
     fn serializes_public_inputs_in_circuit_order() -> Result<()> {
         let receipt = valid_receipt();
-        let circuit = validate_registered_receipt(&receipt, VK_HASH)?;
+        let circuit = validate_registered_receipt(&receipt, Curve::Bn254, VK_HASH)?;
         let bytes = circuit.public_inputs_bytes(&receipt)?;
 
         // roots[0], noteCommitments[0], extContextHash, expectedNullifier[0],
@@ -873,9 +905,10 @@ mod tests {
     #[test]
     fn validate_and_serialize_matches_circuit_serialization() -> Result<()> {
         let receipt = valid_receipt();
-        let circuit = validate_registered_receipt(&receipt, VK_HASH)?;
+        let circuit = validate_registered_receipt(&receipt, Curve::Bn254, VK_HASH)?;
         let direct = circuit.public_inputs_bytes(&receipt)?;
-        let wrapped = validate_and_serialize_receipt_public_inputs(&receipt, VK_HASH)?;
+        let wrapped =
+            validate_and_serialize_receipt_public_inputs(&receipt, Curve::Bn254, VK_HASH)?;
 
         assert_eq!(direct, wrapped);
         Ok(())
@@ -886,13 +919,17 @@ mod tests {
         let receipt = valid_receipt();
         let wrong_hash = "0x2222222222222222222222222222222222222222222222222222222222222222";
 
-        assert!(validate_and_serialize_receipt_public_inputs(&receipt, wrong_hash).is_err());
+        assert!(
+            validate_and_serialize_receipt_public_inputs(&receipt, Curve::Bn254, wrong_hash)
+                .is_err()
+        );
     }
 
     #[test]
     fn known_roots_returns_false_when_root_is_stale() -> Result<()> {
         let receipt = valid_receipt();
-        let known = verify_receipt_known_roots_with(&receipt, VK_HASH, |_root| Ok(false))?;
+        let known =
+            verify_receipt_known_roots_with(&receipt, Curve::Bn254, VK_HASH, |_root| Ok(false))?;
         assert!(!known);
         Ok(())
     }
@@ -905,6 +942,7 @@ mod tests {
         // proof is valid, but root freshness fails.
         let report = verify_receipt_report_with(
             &receipt,
+            Curve::Bn254,
             VK_HASH,
             |r, _vk_hash| {
                 r.proof_compressed_bytes()?;
@@ -930,6 +968,7 @@ mod tests {
 
         let result = verify_receipt_report_with(
             &receipt,
+            Curve::Bn254,
             VK_HASH,
             |_r, _vk_hash| {
                 proof_called = true;
@@ -950,7 +989,8 @@ mod tests {
     #[test]
     fn known_roots_returns_true_when_all_roots_are_known() -> Result<()> {
         let receipt = valid_receipt();
-        let known = verify_receipt_known_roots_with(&receipt, VK_HASH, |_root| Ok(true))?;
+        let known =
+            verify_receipt_known_roots_with(&receipt, Curve::Bn254, VK_HASH, |_root| Ok(true))?;
         assert!(known);
         Ok(())
     }
@@ -961,6 +1001,7 @@ mod tests {
 
         let report = verify_receipt_report_with(
             &receipt,
+            Curve::Bn254,
             VK_HASH,
             |r, _vk_hash| {
                 r.proof_compressed_bytes()?;
@@ -1185,5 +1226,33 @@ mod tests {
                 "vk_hash mismatch for proving key {pk_file}"
             );
         }
+    }
+
+    #[test]
+    fn validates_a_receipt_on_each_curve() -> Result<()> {
+        for curve in Curve::ALL {
+            let receipt = receipt_on(curve);
+            assert_eq!(
+                receipt.proof_compressed_bytes()?.len(),
+                curve.compressed_proof_bytes()
+            );
+            validate_registered_receipt(&receipt, curve, VK_HASH)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_a_receipt_over_another_curve() {
+        let receipt = receipt_on(Curve::Bls12_381);
+        let err = validate_registered_receipt(&receipt, Curve::Bn254, VK_HASH)
+            .expect_err("receipt over another curve");
+        assert!(
+            format!("{err:#}").contains("over bls12-381, the deployment is on bn254"),
+            "{err:#}"
+        );
+
+        let err = verify_receipt_proof(Curve::Bn254, &receipt, &[1u8, 2, 3], VK_HASH)
+            .expect_err("receipt over another curve");
+        assert!(format!("{err:#}").contains("over bls12-381"), "{err:#}");
     }
 }

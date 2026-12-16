@@ -17,6 +17,7 @@ A receipt is a JSON object with the following schema:
   "version": 1,
   "circuit": {
     "name": "selectiveDisclosure_2",
+    "curve": "bn254",
     "levels": 20,
     "nNotes": 2,
     "vkHash": "0x937c4ee647d7747f90ec6eff0dcc67f4b00772e8239a87a973267ff15f2dd327"
@@ -45,13 +46,13 @@ A receipt is a JSON object with the following schema:
 
 | Field | Meaning |
 |---|---|
-| `circuit` | Metadata binding the proof to a specific registered circuit and verifying key. |
+| `circuit` | Metadata binding the proof to a specific registered circuit, its curve (`bn254` or `bls12-381`) and verifying key. A receipt over another curve than the deployment's is refused before its proof is read. |
 | `context` | Human-readable authority, purpose, and nonce bound into `extContextHash`. |
 | `publicInputs` | Values the proof commits to: the Merkle roots, the note commitments, the hashed context, note nullifiers, and disclosed amounts. |
-| `proofCompressedHex` | A 128-byte compressed Groth16 proof (BN254) encoded as `0x`-prefixed hex. |
+| `proofCompressedHex` | A compressed Groth16 proof encoded as `0x`-prefixed hex: 128 bytes on BN254, 192 bytes on BLS12-381. |
 | `issuedAt` | ISO-8601 timestamp the generating client wrote. No check covers it, so anyone can edit it: rely on the nonce for freshness. Informational only. |
 
-The `extContextHash` is a SHA-256 hash of all context fields (network, pool address, authority label, identity payload, purpose, nonce) reduced modulo the BN254 prime. Any change to any context field invalidates the context check while leaving the cryptographic proof intact.
+The `extContextHash` is a SHA-256 hash of all context fields (network, pool address, authority label, identity payload, purpose, nonce) reduced modulo the scalar field modulus of the receipt's curve. Any change to any context field invalidates the context check while leaving the cryptographic proof intact.
 
 ---
 

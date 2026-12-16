@@ -1,4 +1,4 @@
-use super::{Field, U256};
+use super::{Curve, Field, U256};
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeSeq};
 
@@ -40,9 +40,6 @@ pub const SELECTIVE_DISCLOSURE_4_LEVELS: u32 = 20;
 
 /// Number of notes disclosed by `selectiveDisclosure_4`.
 pub const SELECTIVE_DISCLOSURE_4_N_NOTES: u32 = 4;
-/// Compressed Groth16 proof size used by arkworks for BN254 proofs.
-pub const COMPRESSED_GROTH16_PROOF_BYTES: usize =
-    zk_primitives::Curve::Bn254.compressed_proof_bytes();
 
 /// Portable receipt proving ownership of one or more disclosed notes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,11 +70,7 @@ impl DisclosureReceipt {
         self.circuit.validate()?;
         self.context.validate()?;
         self.public_inputs.validate(self.circuit.n_notes)?;
-        parse_0x_hex_exact(
-            "proof_compressed_hex",
-            &self.proof_compressed_hex,
-            COMPRESSED_GROTH16_PROOF_BYTES,
-        )?;
+        self.proof_compressed_bytes()?;
 
         if self.issued_at.is_empty() {
             return Err(anyhow!("issued_at cannot be empty"));
@@ -93,12 +86,12 @@ impl DisclosureReceipt {
     ///
     /// # Errors
     /// Returns an error if the proof is not canonical `0x`-prefixed lowercase
-    /// hex or does not decode to the expected compressed proof length.
+    /// hex or is not a compressed proof on the receipt's curve.
     pub fn proof_compressed_bytes(&self) -> Result<Vec<u8>> {
         parse_0x_hex_exact(
             "proof_compressed_hex",
             &self.proof_compressed_hex,
-            COMPRESSED_GROTH16_PROOF_BYTES,
+            self.circuit.curve.compressed_proof_bytes(),
         )
     }
 }
@@ -109,6 +102,8 @@ impl DisclosureReceipt {
 pub struct DisclosureCircuitMetadata {
     /// Circuit entry-point name, e.g. `selectiveDisclosure_1`.
     pub name: String,
+    /// Curve the circuit and its proof are over.
+    pub curve: Curve,
     /// Pool Merkle tree depth expected by the circuit.
     pub levels: u32,
     /// Number of note disclosures represented by this circuit instance.
@@ -189,7 +184,7 @@ pub struct DisclosurePublicInputs {
     /// Nullifiers computed in-circuit for each disclosed note.
     pub nullifiers: Vec<Field>,
     /// Disclosed amounts for each note, serialized as decimal strings so the
-    /// receipt is human-readable while still representing BN254 field elements.
+    /// receipt is human-readable while still representing field elements.
     #[serde(
         serialize_with = "serialize_amounts",
         deserialize_with = "deserialize_amounts"
@@ -365,6 +360,7 @@ mod tests {
             version: DISCLOSURE_RECEIPT_VERSION,
             circuit: DisclosureCircuitMetadata {
                 name: SELECTIVE_DISCLOSURE_1_CIRCUIT.to_string(),
+                curve: Curve::Bn254,
                 levels: SELECTIVE_DISCLOSURE_1_LEVELS,
                 n_notes: SELECTIVE_DISCLOSURE_1_N_NOTES,
                 vk_hash: format!("0x{}", "11".repeat(32)),
@@ -385,7 +381,10 @@ mod tests {
                 nullifiers: vec![field(4)],
                 amounts: vec![field(5)],
             },
-            proof_compressed_hex: format!("0x{}", "aa".repeat(COMPRESSED_GROTH16_PROOF_BYTES)),
+            proof_compressed_hex: format!(
+                "0x{}",
+                "aa".repeat(Curve::Bn254.compressed_proof_bytes())
+            ),
             issued_at: "2026-05-19T14:00:00Z".to_string(),
         }
     }
@@ -440,6 +439,40 @@ mod tests {
         receipt.version = 2;
 
         assert!(receipt.validate().is_err());
+    }
+
+    /// The proof is sized by the receipt's curve, so a BN254-sized proof
+    /// labelled BLS12-381 is refused.
+    #[test]
+    fn validate_sizes_the_proof_by_the_curve() -> Result<()> {
+        for curve in Curve::ALL {
+            let mut receipt = valid_receipt();
+            receipt.circuit.curve = curve;
+            receipt.proof_compressed_hex =
+                format!("0x{}", "aa".repeat(curve.compressed_proof_bytes()));
+            receipt.validate()?;
+            assert_eq!(
+                receipt.proof_compressed_bytes()?.len(),
+                curve.compressed_proof_bytes()
+            );
+        }
+
+        let mut receipt = valid_receipt();
+        receipt.circuit.curve = Curve::Bls12_381;
+        assert!(receipt.validate().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_receipt_without_a_curve_is_refused() -> Result<()> {
+        let mut json = serde_json::to_value(valid_receipt())?;
+        assert_eq!(json["circuit"]["curve"], "bn254");
+        json["circuit"]
+            .as_object_mut()
+            .expect("object")
+            .remove("curve");
+        assert!(serde_json::from_value::<DisclosureReceipt>(json).is_err());
+        Ok(())
     }
 
     #[test]

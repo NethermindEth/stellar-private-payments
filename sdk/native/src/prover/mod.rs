@@ -161,7 +161,7 @@ impl ProverEngine {
 
         Ok(DisclosureReceipt {
             version: DISCLOSURE_RECEIPT_VERSION,
-            circuit: circuit.receipt_metadata(&vk_hash),
+            circuit: circuit.receipt_metadata(self.curve(), &vk_hash),
             context,
             public_inputs,
             proof_compressed_hex: format!("0x{}", hex::encode(proved.proof_compressed)),

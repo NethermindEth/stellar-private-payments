@@ -28,6 +28,11 @@ impl DisclosureCircuitMetadata {
     }
 
     #[wasm_bindgen(getter)]
+    pub fn curve(&self) -> String {
+        self.inner.curve.name().to_string()
+    }
+
+    #[wasm_bindgen(getter)]
     pub fn levels(&self) -> u32 {
         self.inner.levels
     }
