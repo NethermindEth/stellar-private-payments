@@ -19,7 +19,7 @@ pub mod soroban;
 pub mod witness;
 
 pub use curve::{Curve, UnknownCurve};
-pub use proving::{Bn254, EmbeddedPoint, ProvingCurve};
+pub use proving::{Bls12_381, Bn254, EmbeddedPoint, ProvingCurve};
 
 /// Evaluates `$body` with `$C` naming the [`ProvingCurve`] type of the runtime
 /// [`Curve`] `$curve`.
@@ -39,6 +39,10 @@ macro_rules! with_curve {
         match $curve {
             $crate::Curve::Bn254 => {
                 type $C = $crate::Bn254;
+                $body
+            }
+            $crate::Curve::Bls12_381 => {
+                type $C = $crate::Bls12_381;
                 $body
             }
         }

@@ -1,6 +1,6 @@
 use crate::{
     Curve,
-    edwards::{self, BabyJubJub, EdwardsParams},
+    edwards::{self, BabyJubJub, EdwardsParams, Jubjub},
 };
 use ark_ec::{
     pairing::Pairing,
@@ -81,5 +81,36 @@ impl ProvingCurve for Bn254 {
     #[cfg(feature = "poseidon2")]
     fn poseidon2_t4(state: &[Self::Fr; 4]) -> [Self::Fr; 4] {
         taceo_poseidon2::bn254::t4::permutation(state)
+    }
+}
+
+/// BLS12-381, the curve circom calls `bls12381`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Bls12_381;
+
+impl sealed::Sealed for Bls12_381 {}
+
+impl ProvingCurve for Bls12_381 {
+    type Embedded = Jubjub;
+    type Engine = ark_bls12_381::Bls12_381;
+    type Fr = ark_bls12_381::Fr;
+    type G1 = ark_bls12_381::g1::Config;
+    type G2 = ark_bls12_381::g2::Config;
+
+    const ID: Curve = Curve::Bls12_381;
+
+    #[cfg(feature = "poseidon2")]
+    fn poseidon2_t2(state: &[Self::Fr; 2]) -> [Self::Fr; 2] {
+        taceo_poseidon2::bls12_381::t2::permutation(state)
+    }
+
+    #[cfg(feature = "poseidon2")]
+    fn poseidon2_t3(state: &[Self::Fr; 3]) -> [Self::Fr; 3] {
+        taceo_poseidon2::bls12_381::t3::permutation(state)
+    }
+
+    #[cfg(feature = "poseidon2")]
+    fn poseidon2_t4(state: &[Self::Fr; 4]) -> [Self::Fr; 4] {
+        taceo_poseidon2::bls12_381::t4::permutation(state)
     }
 }

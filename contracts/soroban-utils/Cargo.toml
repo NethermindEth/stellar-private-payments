@@ -26,6 +26,9 @@ ark-groth16 = { workspace = true }
 soroban-sdk = { workspace = true }
 
 [dev-dependencies]
+# workspace
+zk-primitives = { workspace = true, features = ["poseidon2"] }
+
 # external
 soroban-sdk = { workspace = true, features = ["testutils"] }
 

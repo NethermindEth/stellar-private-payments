@@ -41,7 +41,7 @@ use soroban_utils::{
     constants::scalar_modulus,
     utils::{AcceptingVerifier, MockToken},
 };
-use zk_primitives::edwards::{BabyJubJub, EdwardsParams};
+use zk_primitives::edwards::{BabyJubJub, EdwardsParams, Jubjub};
 
 /// Number of levels for the ASP Membership Merkle tree in tests
 const ASP_MEMBERSHIP_LEVELS: u32 = 8;
@@ -73,11 +73,11 @@ const BASE8_X: ArkFr =
 const BASE8_Y: ArkFr =
     MontFp!("16950150798460657717958625567821834550301663161624707787222815936182638968203");
 
-fn u256_from_ark(env: &Env, v: ArkFr) -> U256 {
+fn u256_from_ark<F: PrimeField>(env: &Env, v: F) -> U256 {
     U256::from_be_bytes(env, &Bytes::from_slice(env, &v.into_bigint().to_bytes_be()))
 }
 
-fn ark_point(env: &Env, x: ArkFr, y: ArkFr) -> EdwardsPoint {
+fn ark_point<F: PrimeField>(env: &Env, x: F, y: F) -> EdwardsPoint {
     EdwardsPoint {
         x: u256_from_ark(env, x),
         y: u256_from_ark(env, y),
@@ -370,22 +370,27 @@ fn register_with_admin_view_key(env: &Env, key: EdwardsPoint) -> Address {
 }
 
 /// `1/sqrt(a)`: the order-4 points are `(±1/sqrt(a), 0)`.
-fn order_four_x() -> ArkFr {
-    BabyJubJub::A
-        .sqrt()
+fn order_four_x<P: EdwardsParams>() -> P::Base {
+    P::A.sqrt()
         .and_then(|s| s.inverse())
         .expect("a is a nonzero square")
 }
 
-/// An order-8 point
-const ORDER_EIGHT_X: ArkFr =
-    MontFp!("4342719913949491028786768530115087822524712248835451589697801404893164183326");
-const ORDER_EIGHT_Y: ArkFr =
-    MontFp!("4826523245007015323400664741523384119579596407052839571721035538011798951543");
-
-fn order_eight_point(env: &Env, neg_x: bool, neg_y: bool) -> EdwardsPoint {
-    let x = if neg_x { -ORDER_EIGHT_X } else { ORDER_EIGHT_X };
-    let y = if neg_y { -ORDER_EIGHT_Y } else { ORDER_EIGHT_Y };
+/// An order-8 point: its double has `y = 0`, so `y² = a·x²` and
+/// `a·d·x⁴ - 2a·x² + 1 = 0`.
+#[allow(clippy::arithmetic_side_effects)] // field arithmetic
+fn order_eight_point<P: EdwardsParams>(env: &Env, neg_x: bool, neg_y: bool) -> EdwardsPoint {
+    let (a, d) = (P::A, P::D);
+    let disc = (a * a - a * d).sqrt().expect("a² - a·d is a square");
+    let (x, y) = [a + disc, a - disc]
+        .into_iter()
+        .find_map(|num| {
+            let x2 = num * (a * d).inverse()?;
+            Some((x2.sqrt()?, (a * x2).sqrt()?))
+        })
+        .expect("the 8-torsion is rational");
+    let x = if neg_x { -x } else { x };
+    let y = if neg_y { -y } else { y };
     ark_point(env, x, y)
 }
 
@@ -450,70 +455,91 @@ fn pool_gvk_constructor_rejects_order_two_admin_view_key() {
 #[should_panic(expected = "Error(Contract, #17)")] // InvalidAdminViewKey = 17
 fn pool_gvk_constructor_rejects_order_four_admin_view_key() {
     let env = test_env();
-    register_with_admin_view_key(&env, ark_point(&env, order_four_x(), ArkFr::from(0u64)));
+    register_with_admin_view_key(
+        &env,
+        ark_point(&env, order_four_x::<BabyJubJub>(), ArkFr::from(0u64)),
+    );
 }
 
 #[test]
 #[should_panic(expected = "Error(Contract, #17)")] // InvalidAdminViewKey = 17
 fn pool_gvk_constructor_rejects_negated_order_four_admin_view_key() {
     let env = test_env();
-    register_with_admin_view_key(&env, ark_point(&env, -order_four_x(), ArkFr::from(0u64)));
+    register_with_admin_view_key(
+        &env,
+        ark_point(&env, -order_four_x::<BabyJubJub>(), ArkFr::from(0u64)),
+    );
 }
 
 #[test]
 #[should_panic(expected = "Error(Contract, #17)")] // InvalidAdminViewKey = 17
 fn pool_gvk_constructor_rejects_order_eight_admin_view_key() {
     let env = test_env();
-    register_with_admin_view_key(&env, order_eight_point(&env, false, false));
+    register_with_admin_view_key(&env, order_eight_point::<BabyJubJub>(&env, false, false));
 }
 
 #[test]
 #[should_panic(expected = "Error(Contract, #17)")] // InvalidAdminViewKey = 17
 fn pool_gvk_constructor_rejects_order_eight_admin_view_key_neg_x() {
     let env = test_env();
-    register_with_admin_view_key(&env, order_eight_point(&env, true, false));
+    register_with_admin_view_key(&env, order_eight_point::<BabyJubJub>(&env, true, false));
 }
 
 #[test]
 #[should_panic(expected = "Error(Contract, #17)")] // InvalidAdminViewKey = 17
 fn pool_gvk_constructor_rejects_order_eight_admin_view_key_neg_y() {
     let env = test_env();
-    register_with_admin_view_key(&env, order_eight_point(&env, false, true));
+    register_with_admin_view_key(&env, order_eight_point::<BabyJubJub>(&env, false, true));
 }
 
 #[test]
 #[should_panic(expected = "Error(Contract, #17)")] // InvalidAdminViewKey = 17
 fn pool_gvk_constructor_rejects_order_eight_admin_view_key_neg_xy() {
     let env = test_env();
-    register_with_admin_view_key(&env, order_eight_point(&env, true, true));
+    register_with_admin_view_key(&env, order_eight_point::<BabyJubJub>(&env, true, true));
+}
+
+#[allow(clippy::arithmetic_side_effects)] // field arithmetic
+fn small_order_matches_the_eight_torsion<P: EdwardsParams>(curve: Curve) {
+    let env = test_env();
+    let zero = P::Base::from(0u64);
+    let one = P::Base::from(1u64);
+    let torsion = [
+        ark_point(&env, zero, one),
+        ark_point(&env, zero, -one),
+        ark_point(&env, order_four_x::<P>(), zero),
+        ark_point(&env, -order_four_x::<P>(), zero),
+        order_eight_point::<P>(&env, false, false),
+        order_eight_point::<P>(&env, true, false),
+        order_eight_point::<P>(&env, false, true),
+        order_eight_point::<P>(&env, true, true),
+    ];
+    for p in &torsion {
+        assert!(
+            p.is_on_curve(curve) && p.has_small_order(curve),
+            "{curve:?}"
+        );
+    }
+    let (gx, gy) = P::GENERATOR;
+    for g in [ark_point(&env, gx, gy), ark_point(&env, -gx, gy)] {
+        assert!(
+            g.is_on_curve(curve) && !g.has_small_order(curve),
+            "{curve:?}"
+        );
+    }
+    assert!(!mk_point(&env, 1, 2).is_on_curve(curve), "{curve:?}");
 }
 
 #[test]
 fn has_small_order_matches_the_eight_torsion() {
-    let env = test_env();
-    let zero = ArkFr::from(0u64);
-    let one = ArkFr::from(1u64);
-    let torsion = [
-        ark_point(&env, zero, one),
-        ark_point(&env, zero, -one),
-        ark_point(&env, order_four_x(), zero),
-        ark_point(&env, -order_four_x(), zero),
-        order_eight_point(&env, false, false),
-        order_eight_point(&env, true, false),
-        order_eight_point(&env, false, true),
-        order_eight_point(&env, true, true),
-    ];
-    for p in &torsion {
-        assert!(p.is_on_curve(Curve::Bn254) && p.has_small_order(Curve::Bn254));
-    }
-    assert!(!base8_key(&env).has_small_order(Curve::Bn254));
-    assert!(!neg_base8_key(&env).has_small_order(Curve::Bn254));
+    small_order_matches_the_eight_torsion::<BabyJubJub>(Curve::Bn254);
+    small_order_matches_the_eight_torsion::<Jubjub>(Curve::Bls12_381);
 }
 
 #[test]
 fn pool_gvk_constructor_accepts_subgroup_admin_view_keys() {
     let env = test_env();
-    let testnet_key = ark_point(
+    let testnet_key = ark_point::<ArkFr>(
         &env,
         MontFp!("13251217480239285067729835136753440448520662553562064354198374928107380238783"),
         MontFp!("8211928541513156342501887772690352868376962862021814735593036593447638044991"),

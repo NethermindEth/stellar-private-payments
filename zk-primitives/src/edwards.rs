@@ -74,6 +74,29 @@ impl EdwardsParams for BabyJubJub {
         MontFp!("2736030358979909402780800718157159386076813972158567259200215660948447373041");
 }
 
+/// Jubjub, embedded in BLS12-381's scalar field, with the parameters and
+/// generator of `ark-ed-on-bls12-381`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Jubjub;
+
+impl sealed::Sealed for Jubjub {}
+
+impl EdwardsParams for Jubjub {
+    type Base = ark_bls12_381::Fr;
+
+    const A: Self::Base = MontFp!("-1");
+    const COFACTOR_LOG2: u32 = 3;
+    // -10240/10241
+    const D: Self::Base =
+        MontFp!("19257038036680949359750312669786877991949435402254120286184196891950884077233");
+    const GENERATOR: (Self::Base, Self::Base) = (
+        MontFp!("8076246640662884909881801758704306714034609987455869804520522091855516602923"),
+        MontFp!("13262374693698910701929044844600465831413122818447359594527400194675274060458"),
+    );
+    const SUBGROUP_ORDER: Self::Base =
+        MontFp!("6554484396890773809930967563523245729705921265872317281365359162392183254199");
+}
+
 /// An affine point in circomlib coordinates. The identity is `(0, 1)`.
 ///
 /// Points are not validated on construction, mirroring the circuits'
@@ -225,15 +248,19 @@ impl<P: EdwardsParams> Projective<P> {
 mod tests {
     use super::*;
 
-    type Bjj = Point<BabyJubJub>;
-    type Fr = ark_bn254::Fr;
-
-    /// A Baby JubJub point of order 8.
-    fn order_eight_point() -> Bjj {
-        Point::new(
-            MontFp!("4342719913949491028786768530115087822524712248835451589697801404893164183326"),
-            MontFp!("4826523245007015323400664741523384119579596407052839571721035538011798951543"),
-        )
+    /// A point of order 8: its double `(x, y)` has order 4, so `y = 0` there,
+    /// which the doubling formula turns into `y² = a·x²`; on the curve that
+    /// leaves `a·d·x⁴ - 2a·x² + 1 = 0`.
+    fn order_eight_point<P: EdwardsParams>() -> Point<P> {
+        let (a, d) = (P::A, P::D);
+        let disc = (a * a - a * d).sqrt().expect("a² - a·d is a square");
+        [a + disc, a - disc]
+            .into_iter()
+            .find_map(|num| {
+                let x2 = num * (a * d).inverse()?;
+                Some(Point::new(x2.sqrt()?, (a * x2).sqrt()?))
+            })
+            .expect("the 8-torsion is rational")
     }
 
     fn generator_has_prime_order<P: EdwardsParams>() {
@@ -334,21 +361,77 @@ mod tests {
         );
     }
 
-    #[test]
-    fn baby_jubjub() {
-        generator_has_prime_order::<BabyJubJub>();
-        mul_by_cofactor_matches_mul::<BabyJubJub>();
-        mul_is_homomorphic::<BabyJubJub>();
-        mul_matches_double_and_add::<BabyJubJub>();
-        prime_subgroup_membership::<BabyJubJub>();
+    fn order_eight_point_is_small<P: EdwardsParams>() {
+        let p = order_eight_point::<P>();
+        assert!(p.is_on_curve());
+        assert_ne!(p.checked_mul(P::Base::from(4u64)), Some(Point::identity()));
+        assert_eq!(p.mul_by_cofactor(), Some(Point::identity()));
+        assert!(!p.is_in_prime_subgroup());
+    }
+
+    fn all<P: EdwardsParams>() {
+        generator_has_prime_order::<P>();
+        mul_by_cofactor_matches_mul::<P>();
+        mul_is_homomorphic::<P>();
+        mul_matches_double_and_add::<P>();
+        prime_subgroup_membership::<P>();
+        order_eight_point_is_small::<P>();
     }
 
     #[test]
-    fn baby_jubjub_order_eight_point() {
-        let p = order_eight_point();
-        assert!(p.is_on_curve());
-        assert_ne!(p.checked_mul(Fr::from(4u64)), Some(Point::identity()));
-        assert_eq!(p.mul_by_cofactor(), Some(Point::identity()));
-        assert!(!p.is_in_prime_subgroup());
+    fn baby_jubjub() {
+        all::<BabyJubJub>();
+    }
+
+    #[test]
+    fn jubjub() {
+        all::<Jubjub>();
+    }
+
+    /// Jubjub's parameters and group law agree with `ark-ed-on-bls12-381`,
+    /// which uses the same coordinates.
+    #[test]
+    fn jubjub_matches_arkworks() {
+        use ark_ec::{AffineRepr, CurveConfig, CurveGroup, twisted_edwards::TECurveConfig};
+        use ark_ed_on_bls12_381::{EdwardsAffine, EdwardsConfig};
+
+        assert_eq!(Jubjub::A, EdwardsConfig::COEFF_A);
+        assert_eq!(Jubjub::D, EdwardsConfig::COEFF_D);
+        assert_eq!(
+            Jubjub::SUBGROUP_ORDER.into_bigint(),
+            ark_ed_on_bls12_381::Fr::MODULUS
+        );
+        assert_eq!(1u64 << Jubjub::COFACTOR_LOG2, EdwardsConfig::COFACTOR[0]);
+
+        let ours = |p: EdwardsAffine| Point::<Jubjub>::new(p.x, p.y);
+        let g = EdwardsAffine::generator();
+        assert_eq!(ours(g), Point::generator());
+
+        let small = order_eight_point::<Jubjub>();
+        let torsion = EdwardsAffine::new_unchecked(small.x, small.y);
+        let points = [
+            g,
+            (g * ark_ed_on_bls12_381::Fr::from(987_654_321u64)).into_affine(),
+            torsion,
+            (g + torsion).into_affine(),
+        ];
+        for p in points {
+            for q in points {
+                assert_eq!(
+                    ours(p).checked_add(ours(q)),
+                    Some(ours((p + q).into_affine()))
+                );
+            }
+            assert_eq!(ours(p).double(), Some(ours((p + p).into_affine())));
+            let k = ark_ed_on_bls12_381::Fr::from(0x0123_4567_89ab_cdefu64);
+            assert_eq!(
+                ours(p).checked_mul(ark_bls12_381::Fr::from(0x0123_4567_89ab_cdefu64)),
+                Some(ours((p * k).into_affine()))
+            );
+            assert_eq!(
+                ours(p).is_in_prime_subgroup(),
+                p.is_in_correct_subgroup_assuming_on_curve()
+            );
+        }
     }
 }

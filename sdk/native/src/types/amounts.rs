@@ -724,15 +724,16 @@ mod tests {
         let z = Field::from_0x_hex_be(zero_hex)?;
         assert_eq!(z, Field(U256::from(0u64)));
 
-        // p-1 is valid.
-        let p = Field::modulus(Curve::Bn254);
-        let pm1 = Field(p - U256::from(1u64));
-        let pm1_roundtrip = Field::from_0x_hex_be(&pm1.to_0x_hex_be())?;
-        assert_eq!(pm1_roundtrip, pm1);
+        // p-1 is valid for every curve.
+        for curve in Curve::ALL {
+            let pm1 = Field(Field::modulus(curve) - U256::from(1u64));
+            let pm1_roundtrip = Field::from_0x_hex_be(&pm1.to_0x_hex_be())?;
+            assert_eq!(pm1_roundtrip, pm1);
+        }
 
-        // Modulus itself is out of range (field elements must be < p).
-        let mod_hex = encode_0x_hex(&Curve::Bn254.fr_modulus_be());
-        assert!(Field::from_0x_hex_be(&mod_hex).is_err());
+        // The largest modulus is out of range.
+        let bound_hex = Field(Field::bound()).to_0x_hex_be();
+        assert!(Field::from_0x_hex_be(&bound_hex).is_err());
         Ok(())
     }
 
