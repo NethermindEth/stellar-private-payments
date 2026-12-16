@@ -15,7 +15,7 @@ use stellar_private_payments::{
     PreparedTransaction, PrivatePool, Signer,
     chain::PreparedSorobanTx,
     types::{
-        ContractConfig, Field, KeyDerivationSignature, NoteOwnerAddress, PoolConfigEntry,
+        ContractConfig, Curve, Field, KeyDerivationSignature, NoteOwnerAddress, PoolConfigEntry,
         SignedTransaction, SignerAddress,
     },
     zk::disclosure::find_circuit,
@@ -175,6 +175,20 @@ pub async fn deploy_classic() -> Result<((ContractConfig, DeploymentIdentity), C
 
 /// Asserts that `err` carries the contract error `code`, which a refused
 /// simulation prints as `Error(Contract, #code)`.
+/// The testnet circuits of `curve`, as `make circuits` builds them.
+pub fn circuit_store(curve: Curve) -> Result<CircuitStore> {
+    let lock = stellar_private_payments::circuit_lock(
+        &std::fs::read_to_string(network::repo_root().join("deployments/testnet/circuits.json"))?,
+        curve,
+    )?;
+    Ok(CircuitStore::open(
+        network::repo_root()
+            .join("target/circuits-artifacts")
+            .join(curve.name()),
+        lock,
+    ))
+}
+
 pub fn assert_contract_error(err: impl Into<anyhow::Error>, code: u32) {
     let err = format!("{:#}", err.into());
     let expected = format!("Error(Contract, #{code})");
@@ -238,16 +252,7 @@ async fn build_session(
     let pool_entries: Vec<PoolConfigEntry> = config.enabled_pools().cloned().collect();
     let storage = storage.into();
 
-    let lock = stellar_private_payments::circuit_lock(
-        &std::fs::read_to_string(network::repo_root().join("deployments/testnet/circuits.json"))?,
-        config.curve,
-    )?;
-    let store = CircuitStore::open(
-        network::repo_root()
-            .join("target/circuits-artifacts")
-            .join(config.curve.name()),
-        lock,
-    );
+    let store = circuit_store(config.curve)?;
     store
         .ensure()
         .await

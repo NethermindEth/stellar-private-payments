@@ -178,7 +178,7 @@ write_lock() {
       --arg graph "$(sha256_file "$(file_for "$stem" graph.bin)")" \
       --arg pk "$(sha256_file "$(file_for "$stem" proving_key.bin)")" \
       '{($stem): {setup: $setup, r1cs: $r1cs, "graph.bin": $graph, "proving_key.bin": $pk}}'
-  done | jq -s 'reduce .[] as $s ({}; . + $s)')"
+  done | jq -s add)"
   curves="{}"
   [ ! -f "$LOCK" ] || curves="$(jq '.curves // {}' "$LOCK")"
   tmp="$LOCK.tmp"

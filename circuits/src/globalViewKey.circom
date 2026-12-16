@@ -3,7 +3,8 @@ pragma circom 2.2.2;
 //
 // Implements an in-circuit ECIES-style one-time-pad encryption of a note's
 // secrets (pk, amount, blinding) under the pool administrator's public key `D`,
-// a point of the curve embedded in the scalar field (`curve/embedded.circom`). The pool admin can later decrypt the memo to audit notes.
+// a point of the curve embedded in the scalar field (`curve/embedded.circom`).
+// The pool admin can later decrypt the memo to audit notes.
 //
 // The scheme performs the ECDH key exchange and the encryption *inside* the
 // circuit. Encryption is a field addition of a Poseidon2-derived keystream
@@ -28,17 +29,6 @@ include "./poseidon2/poseidon2_perm.circom";
 include "./circomlib/circuits/comparators.circom";
 include "curve/bitify.circom";
 include "curve/embedded.circom";
-
-// Bit length of the scalar field modulus p (circom evaluates -1 as p - 1).
-function fieldBits() {
-    var n = 0;
-    var v = -1;
-    while (v != 0) {
-        v = v \ 2;
-        n++;
-    }
-    return n;
-}
 
 // Encrypts note secrets under the administrator key `D`.
 template GlobalViewKeyEncryption() {

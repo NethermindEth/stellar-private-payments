@@ -127,14 +127,19 @@ fn test_signer() -> Result<SignerHandle> {
     )?))
 }
 
-fn test_prover_artifacts() -> Result<stellar_private_payments::types::ProverArtifacts> {
+/// The committed testnet keys of `curve` and the circuits `make circuits`
+/// built for it, as `(keys, circuits)`.
+pub fn artifact_dirs(curve: Curve) -> (std::path::PathBuf, std::path::PathBuf) {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let circuits = repo
-        .join("target/circuits-artifacts")
-        .join(Curve::Bn254.name());
-    let keys = repo
-        .join("deployments/testnet/circuit_keys")
-        .join(Curve::Bn254.name());
+    (
+        repo.join("deployments/testnet/circuit_keys")
+            .join(curve.name()),
+        repo.join("target/circuits-artifacts").join(curve.name()),
+    )
+}
+
+fn test_prover_artifacts() -> Result<stellar_private_payments::types::ProverArtifacts> {
+    let (keys, circuits) = artifact_dirs(Curve::Bn254);
     Ok(stellar_private_payments::types::ProverArtifacts {
         proving_key: std::fs::read(keys.join("policy_tx_2_2_AB_proving_key.bin"))?,
         circuit_graph: std::fs::read(keys.join("policy_tx_2_2_AB.graph.bin"))?,

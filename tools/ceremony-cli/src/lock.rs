@@ -16,8 +16,7 @@ pub(crate) struct CircuitLock {
 }
 
 impl CircuitLock {
-    /// Reads the circuits of `curve`. Entries without an `r1cs` hash are
-    /// ignored.
+    /// Reads the circuits of `curve`.
     pub(crate) fn load(path: &Path, curve: Curve) -> Result<Self> {
         let json = fs::read_to_string(path)
             .with_context(|| format!("failed to read circuit lock {}", path.display()))?;
@@ -36,11 +35,19 @@ impl CircuitLock {
             })?;
         let r1cs = entries
             .iter()
-            .filter_map(|(stem, entry)| {
-                let hash = entry.get("r1cs")?.as_str()?;
-                Some((stem.clone(), hash.to_owned()))
+            .map(|(stem, entry)| {
+                let hash = entry
+                    .get("r1cs")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| {
+                        anyhow!(
+                            "circuit lock {} has no r1cs hash for `{stem}`",
+                            path.display()
+                        )
+                    })?;
+                Ok((stem.clone(), hash.to_owned()))
             })
-            .collect();
+            .collect::<Result<_>>()?;
         Ok(Self {
             path: path.to_path_buf(),
             r1cs,

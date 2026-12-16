@@ -417,7 +417,7 @@ fn extract_circom_dependencies(main_file: &Path, curve_library: &Path) -> Result
             let resolved_path = resolve_include_path(
                 include_path,
                 current_file.parent().expect("No parent directory found"),
-                &[curve_library.to_path_buf()],
+                curve_library,
             )?;
 
             if let Some(path) = resolved_path {
@@ -433,15 +433,15 @@ fn extract_circom_dependencies(main_file: &Path, curve_library: &Path) -> Result
 /// Resolve an include path to an absolute file path
 ///
 /// Mirrors Circom's lookup order: the directory of the including file is tried
-/// first, then each of the provided search directories. This applies to every
-/// include, so `include "abc.circom"` resolves next to the current file just
-/// like `include "./abc.circom"`.
+/// first, then the curve library. This applies to every include, so
+/// `include "abc.circom"` resolves next to the current file just like
+/// `include "./abc.circom"`.
 ///
 /// # Arguments
 ///
 /// * `include_path` - The include path string from the Circom file
 /// * `current_dir` - Directory of the file containing the include statement
-/// * `search_dirs` - List of directories to search after `current_dir`
+/// * `library` - The curve's include directory, searched after `current_dir`
 ///
 /// # Returns
 ///
@@ -450,11 +450,9 @@ fn extract_circom_dependencies(main_file: &Path, curve_library: &Path) -> Result
 fn resolve_include_path(
     include_path: &str,
     current_dir: &Path,
-    search_dirs: &[PathBuf],
+    library: &Path,
 ) -> Result<Option<PathBuf>> {
-    let candidate_dirs =
-        std::iter::once(current_dir).chain(search_dirs.iter().map(PathBuf::as_path));
-    for dir in candidate_dirs {
+    for dir in [current_dir, library] {
         let path = dir.join(include_path);
         if path.is_file() {
             return Ok(Some(path.canonicalize()?));

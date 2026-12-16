@@ -1172,7 +1172,7 @@ mod tests {
         let hash = sha256_hex(b"circuit");
         fs::write(
             &lock,
-            format!(r#"{{"curves": {{"bn254": {{"demo": {{"r1cs": "{hash}"}}}}}}}}"#),
+            serde_json::json!({"curves": {"bn254": {"demo": {"r1cs": hash}}}}).to_string(),
         )?;
         let setup = SetupArgs {
             circuits: Some(circuit),

@@ -349,14 +349,8 @@ jobs:
           rm -f "$STAGING/DISCLAIMER.txt"
 
           # Compiled circuit artifacts + proving keys / witness graphs the CLI loads.
-          CIRCUITS="target/circuits-artifacts/bn254"
-          KEYS="deployments/testnet/circuit_keys/bn254"
-          cp deployments/testnet/circuits.json "$STAGING/circuits.json"
-          for stem in $(jq -r '.curves.bn254 | keys[]' deployments/testnet/circuits.json); do
-            cp "$CIRCUITS/${stem}.r1cs" "$STAGING/circuits/"
-            cp "$KEYS/${stem}.graph.bin" "$STAGING/circuits/"
-            cp "$KEYS/${stem}_proving_key.bin" "$STAGING/circuits/"
-          done
+          sh deployments/scripts/circuit-artifacts.sh pack "$STAGING/circuits"
+          mv "$STAGING/circuits/circuits.json" "$STAGING/circuits.json"
 
           # Corresponding Source bundle (LGPL-3.0).
           sh deployments/scripts/package-circuits-source-bundle.sh "$STAGING/circuits/source-bundle.tar.gz"
