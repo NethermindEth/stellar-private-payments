@@ -122,8 +122,8 @@ fn publish_circuit_artifacts(
 pub struct CompileOptions {
     /// Circom package directory (`src/`, `circom.lock`, `circomlib.lock`).
     pub circuits: PathBuf,
-    /// Directory for published R1CS/WASM/graphs (and compile intermediates
-    /// under `out/`).
+    /// Root of the published artifacts. Each curve's R1CS, WASM and graphs go
+    /// to `<out>/<curve>/`, with compile intermediates under its `out/`.
     pub out: PathBuf,
     /// Include `.circom` files under directories named `test`.
     pub tests: bool,
@@ -143,7 +143,7 @@ pub fn run(opts: CompileOptions) -> Result<()> {
     let circuits_dir = opts.circuits;
     let src_dir = circuits_dir.join("src");
     let curve_library = curve_library(&src_dir, opts.curve);
-    let publish_dir = opts.out;
+    let publish_dir = opts.out.join(opts.curve.name());
     fs::create_dir_all(&publish_dir)
         .with_context(|| format!("Could not create {}", publish_dir.display()))?;
 
@@ -151,7 +151,10 @@ pub fn run(opts: CompileOptions) -> Result<()> {
     let out_dir = publish_dir.join("out");
     fs::create_dir_all(&out_dir).context("Could not create circuit out dir")?;
     // Local Groth16 keys (gitignored), next to the circuits package.
-    let testdata_dir = circuits_dir.join("..").join("testdata");
+    let testdata_dir = circuits_dir
+        .join("..")
+        .join("testdata")
+        .join(opts.curve.name());
 
     let groth16_key_circuits = groth16_key_circuits();
 
@@ -257,7 +260,7 @@ pub fn run(opts: CompileOptions) -> Result<()> {
                     }
 
                     // Still check if we need to generate keys for circuits
-                    // that ship PK/VK under testdata/
+                    // that ship PK/VK under testdata/<curve>/
                     if circuit_needs_groth16_keys(circuit_name.as_str(), &groth16_key_circuits)
                         && let Err(e) = generate_keys_if_needed(
                             opts.curve,

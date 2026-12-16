@@ -92,8 +92,8 @@ curl "https://friendbot.stellar.org/?addr=<BOB_ADDRESS>"
 
 ## Circuit artifacts
 
-`deposit`, `transfer`, and `withdraw` use `target/circuits-artifacts` (the same
-directory as `make circuits`). On first run they download a hashed GitHub
+`deposit`, `transfer`, and `withdraw` use `target/circuits-artifacts/<curve>` (the
+same directory as `make circuits`). On first run they download a hashed GitHub
 release there if the artifacts are not already present. No extra environment
 variables.
 
@@ -429,7 +429,7 @@ stellar tx new change-trust --source-account <alias> --line EURC:<issuer> --netw
 
 ### Missing circuit artifacts
 
-The examples download into `target/circuits-artifacts`. If that fails, run
+The examples download into `target/circuits-artifacts/<curve>`. If that fails, run
 `make circuits` or check network access to GitHub Releases.
 
 ### Retention gap / sync gap — the deployment expires after ~7 days

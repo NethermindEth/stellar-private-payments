@@ -39,9 +39,9 @@ jobs:
 
       - name: Provide canonical keys (skip trusted setup)
         run: |
-          mkdir -p testdata
-          cp deployments/testnet/circuit_keys/*.bin testdata/
-          cp deployments/testnet/circuit_keys/*.json testdata/
+          mkdir -p testdata/bn254
+          cp deployments/testnet/circuit_keys/*.bin testdata/bn254/
+          cp deployments/testnet/circuit_keys/*.json testdata/bn254/
 
       - name: Build circuit artifacts
         run: make circuits

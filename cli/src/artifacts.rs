@@ -120,7 +120,7 @@ fn read_artifact_file(circuits: &Path, keys: &Path, file_name: &str) -> Result<V
         }
     }
     anyhow::bail!(
-        "missing circuit artifact {file_name}; searched {} and {}. Proofs require .r1cs, .graph.bin and _proving_key.bin files matching the deployment's circuits.json. In a repository checkout, run `make circuits` for R1CS, then pass --circuits-dir <repo>/target/circuits-artifacts if needed; missing files fall back to the selected deployment's circuit_keys/. Alternatively pass --circuits-dir with a complete artifact bundle.",
+        "missing circuit artifact {file_name}; searched {} and {}. Proofs require .r1cs, .graph.bin and _proving_key.bin files matching the deployment's circuits.json. In a repository checkout, run `make circuits` for R1CS, then pass --circuits-dir <repo>/target/circuits-artifacts/<curve> if needed; missing files fall back to the selected deployment's circuit_keys/. Alternatively pass --circuits-dir with a complete artifact bundle.",
         primary.display(),
         fallback.display()
     )
@@ -205,14 +205,16 @@ mod tests {
         let root = &scratch.0;
         let deployment = root.join("deployments/custom");
         let keys = deployment.join("circuit_keys");
-        let output = root.join("target/circuits-artifacts");
         std::fs::create_dir_all(&keys)?;
-        std::fs::create_dir_all(&output)?;
         std::fs::create_dir_all(root.join("circuits"))?;
         std::fs::write(root.join("Cargo.toml"), "")?;
         std::fs::write(root.join("circuits/Cargo.toml"), "")?;
         let mut config = repository_config()?;
         config.deployment_source = deployment.join("deployments.json").display().to_string();
+        let output = root
+            .join("target/circuits-artifacts")
+            .join(config.deployment.curve.name());
+        std::fs::create_dir_all(&output)?;
         assert_eq!(config.circuits_dir_path(), output);
         assert_eq!(config.circuit_keys_dir_path(), keys);
         let mut lock = stellar_private_payments::circuit_lock(include_str!(

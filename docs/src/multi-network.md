@@ -27,7 +27,7 @@ there is no embedded testnet fallback.
 
 The directory contains `deployments.json` and `circuits.json`. Proof operations
 prefer an adjacent `circuits/` bundle. For a repository deployment under
-`deployments/<network>/`, the default instead reads `target/circuits-artifacts/`
+`deployments/<network>/`, the default instead reads `target/circuits-artifacts/<curve>/`
 for R1CS output. Run `make circuits` to generate those files. Missing artifacts
 fall back per file to the selected deployment's `circuit_keys/`, which supplies
 the committed witness graphs and proving keys. No manual merging is required.

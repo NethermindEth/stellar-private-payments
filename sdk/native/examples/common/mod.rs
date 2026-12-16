@@ -206,12 +206,17 @@ pub fn select_pool(config: &ContractConfig) -> Result<&PoolConfigEntry, String> 
     }
 }
 
-/// Circuit artifacts in in-repo `target/circuits-artifacts` (same dir as
-/// `make circuits`). Downloads the hashed GitHub release there when needed.
-fn circuit_store() -> Result<CircuitStore, String> {
+/// Circuit artifacts in in-repo `target/circuits-artifacts/<curve>` (same dir
+/// as `make circuits`). Downloads the hashed GitHub release there when needed.
+fn circuit_store(curve: Curve) -> Result<CircuitStore, String> {
     let lock = stellar_private_payments::circuit_lock(include_str!("../../circuits.json"))
         .map_err(|e| e.to_string())?;
-    let store = CircuitStore::open(manifest_dir().join("../../target/circuits-artifacts"), lock);
+    let store = CircuitStore::open(
+        manifest_dir()
+            .join("../../target/circuits-artifacts")
+            .join(curve.name()),
+        lock,
+    );
     store
         .ensure_blocking()
         .map_err(|e| format!("circuit artifacts: {e}"))?;
@@ -219,8 +224,11 @@ fn circuit_store() -> Result<CircuitStore, String> {
 }
 
 /// Read proving key, graph, and r1cs for `pool`'s policy flags.
-pub fn read_artifacts_for_pool(pool: &PoolConfigEntry) -> Result<ProverArtifacts, String> {
-    circuit_store()?
+pub fn read_artifacts_for_pool(
+    curve: Curve,
+    pool: &PoolConfigEntry,
+) -> Result<ProverArtifacts, String> {
+    circuit_store(curve)?
         .artifacts(&pool.circuit_stem().to_string())
         .map_err(|e| format!("circuit artifacts: {e}"))
 }
@@ -242,7 +250,7 @@ pub fn build_client_for_pool(
     pool: &PoolConfigEntry,
 ) -> Result<Client, String> {
     let rpc_url = env_or("SPP_RPC_URL", "https://soroban-testnet.stellar.org");
-    let artifacts = read_artifacts_for_pool(pool)?;
+    let artifacts = read_artifacts_for_pool(config.curve, pool)?;
     let prover = ProverHandle::from(
         LocalProver::from_artifacts(config.curve, &[(pool.circuit_stem(), artifacts)])
             .map_err(|e| format!("init local prover: {e}"))?,
@@ -258,7 +266,7 @@ pub fn build_registration_client(
     config: ContractConfig,
 ) -> Result<Client, String> {
     let rpc_url = env_or("SPP_RPC_URL", "https://soroban-testnet.stellar.org");
-    let artifacts = circuit_store()?
+    let artifacts = circuit_store(config.curve)?
         .key_ownership_artifacts()
         .map_err(|e| format!("circuit artifacts: {e}"))?;
     let prover = ProverHandle::from(

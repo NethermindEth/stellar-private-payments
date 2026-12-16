@@ -21,6 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 use zeroize::{Zeroize, Zeroizing};
+use zk_primitives::Curve;
 
 /// Parsed command-line arguments.
 #[derive(Debug, Parser)]
@@ -864,7 +865,7 @@ const DEFAULT_CIRCUITS_LOCK: &str = "deployments/testnet/circuits.json";
 
 /// Resolves the `--circuit` argument. If the user supplied an explicit path it
 /// is validated and returned. Otherwise we auto-discover the compiled `.r1cs`
-/// from `target/circuits-artifacts/`.
+/// from `target/circuits-artifacts/bn254/`.
 fn resolve_circuits(explicit: &Option<PathBuf>) -> Result<PathBuf> {
     if let Some(path) = explicit {
         return resolve_snarkjs_circuit_path(path);
@@ -892,12 +893,15 @@ fn workspace_root() -> Result<PathBuf> {
     }
 }
 
-/// Where `make circuits` writes compiled circuits.
+/// Where `make circuits` writes the BN254 circuits, the curve of the phase-1
+/// ceremony this tool verifies.
 fn artifacts_dir() -> Result<PathBuf> {
-    Ok(workspace_root()?.join("target/circuits-artifacts"))
+    Ok(workspace_root()?
+        .join("target/circuits-artifacts")
+        .join(Curve::Bn254.name()))
 }
 
-/// Searches `target/circuits-artifacts/` for a compiled `.r1cs` file.
+/// Searches `target/circuits-artifacts/bn254/` for a compiled `.r1cs` file.
 fn discover_r1cs(name: &str) -> Result<PathBuf> {
     let path = artifacts_dir()?.join(name);
     if path.is_file() {

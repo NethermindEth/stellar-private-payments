@@ -1,15 +1,20 @@
 #!/usr/bin/env sh
 # Hash, verify, or pack production circuit artifacts (r1cs, graph, proving key).
 # Usage: $0 lock [VERSION] | verify | pack DIR
-# VERSION=major.minor  SETUP=local|ceremony
+# VERSION=major.minor  SETUP=local|ceremony  CURVE=bn254
 set -eu
 
 case "${SPP_NETWORK:-testnet}" in
   *[!a-zA-Z0-9_-]*) echo "invalid SPP_NETWORK" >&2; exit 1 ;;
 esac
 
+case "${CURVE:=bn254}" in
+  bn254) ;;
+  *) echo "unknown curve: $CURVE" >&2; exit 1 ;;
+esac
+
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-ARTIFACTS="$ROOT/target/circuits-artifacts"
+ARTIFACTS="$ROOT/target/circuits-artifacts/$CURVE"
 KEYS="$ROOT/deployments/${SPP_NETWORK:-testnet}/circuit_keys"
 LOCK="$ROOT/deployments/${SPP_NETWORK:-testnet}/circuits.json"
 CRATE_LOCK="$ROOT/sdk/native/circuits.json"

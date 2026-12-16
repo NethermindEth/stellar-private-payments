@@ -15,7 +15,7 @@ This directory contains the Groth16 key material used by the testnet deployment.
 
 Native and browser witness generation uses committed `circom-witness-rs` operation
 graphs (not Circom WASM / Wasmer). Regenerate with `make circuits GRAPHS=1`, then
-copy the `*.graph.bin` files from `target/circuits-artifacts/` into this
+copy the `*.graph.bin` files from `target/circuits-artifacts/bn254/` into this
 directory to update the committed artifacts. File hashes and bundle metadata
 are in `../circuits.json` (`make circuits-lock`).
 The Circom CLI must match `circuits/circom.lock` (pinned to the same release as
@@ -43,7 +43,7 @@ marks each stem with `"setup": "ceremony"`.
 
 Notes:
 
-- `testdata/` remains a local/generated workspace directory (and is ignored by git). Tests may still read keys from there.
+- `testdata/<curve>/` remains a local/generated workspace directory (and is ignored by git). Tests may still read keys from there.
 - Changing any `policy_tx_2_2_*` keys requires redeploying the matching on-chain verifier.
 - The ceremony was small and best-effort. Before mainnet, run a larger, more
   decentralized one (see `tools/ceremony-cli/README.md`) and replace the artifacts here.

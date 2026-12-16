@@ -182,7 +182,9 @@ impl CliConfig {
                 && root.join("Cargo.toml").is_file()
                 && root.join("circuits/Cargo.toml").is_file()
             {
-                return root.join("target/circuits-artifacts");
+                return root
+                    .join("target/circuits-artifacts")
+                    .join(self.deployment.curve.name());
             }
             dir.join("circuit_keys")
         })

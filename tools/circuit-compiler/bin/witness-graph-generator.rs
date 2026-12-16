@@ -18,7 +18,7 @@ struct Cli {
     #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/../../circuits"))]
     circuits: PathBuf,
     /// Directory for published `*.graph.bin` files
-    #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/circuits-artifacts"))]
+    #[arg(long)]
     out: PathBuf,
 }
 

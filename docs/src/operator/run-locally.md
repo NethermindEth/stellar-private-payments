@@ -35,7 +35,7 @@ They do the following:
    admin, and writes the manifest to `deployments/local/deployments.json`. It links the testnet
    circuit keys into `deployments/local/` and keeps the deployer's key in
    `deployments/local/.config`, away from your own Stellar CLI keys.
-3. `make circuits` compiles the circuits into `target/circuits-artifacts/`. The app and the CLI
+3. `make circuits` compiles the circuits into `target/circuits-artifacts/bn254/`. The app and the CLI
    prove with them. The first build takes several minutes.
 4. `make serve` builds the web app for the `local` manifest and serves it at
    `http://localhost:8080/`. Port 8080 avoids the network's port 8000.

@@ -111,15 +111,21 @@ pub fn committed_graph_path(stem: &str) -> std::path::PathBuf {
 
 /// Path of the R1CS for a circuit, from `make circuits` or a circuits release.
 pub fn r1cs_path(stem: &str) -> std::path::PathBuf {
-    workspace_root().join(format!("target/circuits-artifacts/{stem}.r1cs"))
+    workspace_root().join(format!(
+        "target/circuits-artifacts/{}/{stem}.r1cs",
+        Bn254::ID.name()
+    ))
 }
 
 /// Path of the locally generated Groth16 proving key for a circuit.
 ///
-/// `tools/circuit-compiler` writes these into `testdata/`, together with the
-/// verification key that the verifier contract embeds.
+/// `tools/circuit-compiler` writes these into `testdata/<curve>/`, together
+/// with the verification key that the verifier contract embeds.
 pub fn proving_key_path(stem: &str) -> std::path::PathBuf {
-    workspace_root().join(format!("testdata/{stem}_proving_key.bin"))
+    workspace_root().join(format!(
+        "testdata/{}/{stem}_proving_key.bin",
+        Bn254::ID.name()
+    ))
 }
 
 /// Outcome of a Groth16 prove and verify cycle.

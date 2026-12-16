@@ -7,7 +7,7 @@ use stellar_private_payments::{
     LocalProver, LocalSigner, LocalStorage, ProverHandle, SignerHandle,
     blocking::{Account, Client, PrivatePool},
     types::{
-        CircuitStem, ContractConfig, EncryptionPublicKey, Field, GvkMode, NoteAmount,
+        CircuitStem, ContractConfig, Curve, EncryptionPublicKey, Field, GvkMode, NoteAmount,
         NoteOwnerAddress, NotePublicKey, PolicyFlags, SignerAddress, TransferRecipient,
     },
 };
@@ -129,7 +129,9 @@ fn test_signer() -> Result<SignerHandle> {
 
 fn test_prover_artifacts() -> Result<stellar_private_payments::types::ProverArtifacts> {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let circuits = repo.join("target/circuits-artifacts");
+    let circuits = repo
+        .join("target/circuits-artifacts")
+        .join(Curve::Bn254.name());
     let keys = repo.join("deployments/testnet/circuit_keys");
     Ok(stellar_private_payments::types::ProverArtifacts {
         proving_key: std::fs::read(keys.join("policy_tx_2_2_AB_proving_key.bin"))?,

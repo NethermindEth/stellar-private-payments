@@ -77,9 +77,11 @@ pub fn scalar_to_bigint(s: Scalar) -> BigInt {
 }
 
 /// Load the compiled WASM and R1CS artifacts for a circuit by name from
-/// `target/circuits-artifacts/` (`make circuits`).
+/// `target/circuits-artifacts/bn254/` (`make circuits`).
 pub fn load_artifacts(name: &str) -> anyhow::Result<(PathBuf, PathBuf)> {
-    let publish = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/circuits-artifacts");
+    let publish = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/circuits-artifacts")
+        .join(Bn254::ID.name());
 
     let wasm = publish.join(format!("{name}.wasm"));
     let r1cs = publish.join(format!("{name}.r1cs"));

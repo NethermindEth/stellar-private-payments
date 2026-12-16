@@ -127,7 +127,7 @@ deployments/scripts/verify-deployment.sh testnet
 ```
 
 CLI users prove with three files per circuit: the `.r1cs` file that `make circuits` writes to
-`target/circuits-artifacts/`, and the `.graph.bin` and `_proving_key.bin` files in
+`target/circuits-artifacts/<curve>/` (the deployment's `curve`), and the `.graph.bin` and `_proving_key.bin` files in
 `circuit_keys/`. The CLI looks for them in a `circuits/` folder next to the manifest, so copy the
 directory and add that folder:
 
@@ -136,7 +136,7 @@ make circuits
 cp -R deployments/NETWORK publish
 mkdir publish/circuits
 for stem in $(jq -r 'keys[] | select(. != "meta" and . != "version")' publish/circuits.json); do
-  cp target/circuits-artifacts/$stem.r1cs publish/circuit_keys/$stem.graph.bin \
+  cp target/circuits-artifacts/bn254/$stem.r1cs publish/circuit_keys/$stem.graph.bin \
     publish/circuit_keys/${stem}_proving_key.bin publish/circuits/
 done
 ```

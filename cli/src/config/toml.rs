@@ -36,7 +36,7 @@ fn config_template() -> String {
 # network = "testnet" # optional Stellar CLI name; defaults to deployment.network
 # data_dir = "{DEFAULT_DATA_DIR_TEMPLATE}"
 # storage_account = "alice" # identity that unlocks this database
-# circuits_dir = "/path/to/artifacts" # optional; packaged circuits/ or repo target/circuits-artifacts, with circuit_keys/ fallback
+# circuits_dir = "/path/to/artifacts" # optional; packaged circuits/ or repo target/circuits-artifacts/<curve>, with circuit_keys/ fallback
 # stellar_config_dir = "~/.config/stellar" # passed to the `stellar` CLI (--config-dir)
 "#
     )

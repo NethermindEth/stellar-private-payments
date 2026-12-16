@@ -97,16 +97,16 @@ jobs:
           key: binaryen-version_131-${{ runner.os }}-${{ runner.arch }}
 
       # circuit-compiler regenerates a fresh Groth16 trusted-setup keypair for
-      # every circuit (~7 minutes) whenever testdata/ lacks them — and
+      # every circuit (~7 minutes) whenever testdata/bn254/ lacks them — and
       # testdata/ is NOT restored by rust-cache (it lives outside target/).
       # Seed it from the committed keys instead (same as webclient).
       - name: Provide canonical keys (skip trusted setup)
         run: |
-          mkdir -p testdata
-          cp deployments/testnet/circuit_keys/*.bin testdata/
-          cp deployments/testnet/circuit_keys/*.json testdata/
+          mkdir -p testdata/bn254
+          cp deployments/testnet/circuit_keys/*.bin testdata/bn254/
+          cp deployments/testnet/circuit_keys/*.json testdata/bn254/
 
-      # Artifacts land in target/circuits-artifacts/ (same path make serve and
+      # Artifacts land in target/circuits-artifacts/bn254/ (same path make serve and
       # spp read). Providing them here keeps the served-app cold build short.
       - name: Provide circuit artifacts
         uses: ./.github/actions/circuits

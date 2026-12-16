@@ -241,7 +241,12 @@ async fn build_session(
     let lock = stellar_private_payments::circuit_lock(&std::fs::read_to_string(
         network::repo_root().join("deployments/testnet/circuits.json"),
     )?)?;
-    let store = CircuitStore::open(network::repo_root().join("target/circuits-artifacts"), lock);
+    let store = CircuitStore::open(
+        network::repo_root()
+            .join("target/circuits-artifacts")
+            .join(config.curve.name()),
+        lock,
+    );
     store
         .ensure()
         .await

@@ -23,7 +23,7 @@ addresses (`deployments/local/deployments.json`, compiled in).
 make circuits
 ```
 
-Circuit artifacts must exist under `target/circuits-artifacts/` (served from
+Circuit artifacts must exist under `target/circuits-artifacts/bn254/` (served from
 `sdk/web/dist/circuits/` after `npm run build`).
 
 Everything else is handled by the wrapper script described below: it builds

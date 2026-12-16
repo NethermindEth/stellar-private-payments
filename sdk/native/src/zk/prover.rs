@@ -963,10 +963,10 @@ mod tests {
     ///
     /// Ignored by default because the `.r1cs` is a build output that a fresh
     /// checkout does not have: `make circuits`, or the CI circuits action,
-    /// puts it in `target/circuits-artifacts`.
+    /// puts it in `target/circuits-artifacts/bn254`.
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     #[test]
-    #[ignore = "needs target/circuits-artifacts/keyOwnership.r1cs (make circuits)"]
+    #[ignore = "needs target/circuits-artifacts/bn254/keyOwnership.r1cs (make circuits)"]
     fn chunked_msm_assembly_equals_ark_groth16_on_key_ownership() {
         use crate::{
             types::{Curve, Field, NotePrivateKey, NotePublicKey},
@@ -986,7 +986,7 @@ mod tests {
         };
         let prover = Prover::<C>::new(
             &read("deployments/testnet/circuit_keys/keyOwnership_proving_key.bin"),
-            &read("target/circuits-artifacts/keyOwnership.r1cs"),
+            &read("target/circuits-artifacts/bn254/keyOwnership.r1cs"),
         )
         .expect("prover");
 

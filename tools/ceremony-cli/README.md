@@ -28,7 +28,7 @@ every circuit in the circuit lock at once, with each round shipped as one `.tar`
 ## Prerequisites
 
 - `snarkjs` installed and available in `PATH` (e.g. `npm install -g snarkjs`).
-- Compiled circuit (`.r1cs`). If `--circuit` is omitted the CLI auto-discovers the compiled `policy_tx_2_2_AB.r1cs` from `target/circuits-artifacts/`. Run `make circuits` to compile.
+- Compiled circuit (`.r1cs`). If `--circuit` is omitted the CLI auto-discovers the compiled `policy_tx_2_2_AB.r1cs` from `target/circuits-artifacts/bn254/`. Run `make circuits` to compile.
 - A compatible Powers of Tau (`.ptau`) file (see below).
 
 ## Powers of Tau
@@ -203,7 +203,7 @@ Batch mode runs each step for every circuit in the circuit lock
 (`deployments/testnet/circuits.json`, or `--circuits-lock`). It is selected by
 passing a `.tar` to `init`, `contribute` and `finalize`, and a directory to
 `export-deployment`. The `.r1cs` files are read from
-`target/circuits-artifacts/`, or from the directory given with `--circuit`.
+`target/circuits-artifacts/bn254/`, or from the directory given with `--circuit`.
 
 Each round is a single `round_NNNN.tar` holding `<circuit>.zkey` for every
 circuit and a `ceremony.json` manifest:

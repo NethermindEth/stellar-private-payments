@@ -254,8 +254,13 @@ async fn allowlist_repoint() -> Result<()> {
     let lock = stellar_private_payments::circuit_lock(&std::fs::read_to_string(
         repo_root().join("deployments/testnet/circuits.json"),
     )?)?;
-    let artifacts = CircuitStore::open(repo_root().join("target/circuits-artifacts"), lock)
-        .artifacts(&stem.to_string())?;
+    let artifacts = CircuitStore::open(
+        repo_root()
+            .join("target/circuits-artifacts")
+            .join(named.curve.name()),
+        lock,
+    )
+    .artifacts(&stem.to_string())?;
     let client = Client::init(
         network.rpc_url(),
         session.account.storage().fork()?,

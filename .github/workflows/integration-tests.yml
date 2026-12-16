@@ -67,17 +67,17 @@ jobs:
 
       - name: Provide canonical keys (skip trusted setup)
         run: |
-          mkdir -p testdata
-          cp deployments/testnet/circuit_keys/*.bin testdata/
-          cp deployments/testnet/circuit_keys/*.json testdata/
+          mkdir -p testdata/bn254
+          cp deployments/testnet/circuit_keys/*.bin testdata/bn254/
+          cp deployments/testnet/circuit_keys/*.json testdata/bn254/
 
       - name: Provide circuit artifacts
         uses: ./.github/actions/circuits
 
       - name: Provide canonical graphs and proving keys
         run: |
-          cp deployments/testnet/circuit_keys/*.graph.bin target/circuits-artifacts/
-          cp deployments/testnet/circuit_keys/*_proving_key.bin target/circuits-artifacts/
+          cp deployments/testnet/circuit_keys/*.graph.bin target/circuits-artifacts/bn254/
+          cp deployments/testnet/circuit_keys/*_proving_key.bin target/circuits-artifacts/bn254/
 
       - name: Run integration tests
         run: make integration-tests

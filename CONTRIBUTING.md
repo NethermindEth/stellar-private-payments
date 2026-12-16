@@ -52,7 +52,7 @@ stellar-private-payments/
 ├── deployments/                # Deployment scripts, per-network config and circuit keys, legal notices
 ├── docs/                       # Project documentation (mdBook source)
 ├── scripts/                    # Build, release, license and MSRV helper scripts
-├── testdata/                   # Generated circuit artifacts for tests (git-ignored)
+├── testdata/<curve>/           # Generated circuit keys for tests (git-ignored)
 ├── dist/                       # Built static site output (generated, git-ignored)
 └── Makefile                    # Build automation
 ```
@@ -188,15 +188,15 @@ cargo test --target wasm32-unknown-unknown -p stellar-private-payments --lib
 To explicitly build them:
 
 ```bash
-# Build circuits → target/circuits-artifacts/
+# Build circuits → target/circuits-artifacts/<curve>/
 make circuits
 ```
 
 The circuit compiler (`tools/circuit-compiler`, via `make circuits`) also honors these flags:
 - **`--tests`** (`make circuits TESTS=1`): Builds the circom test circuits. Most Circom circuits simply define a template. And if you want to use it or test it, you need to instantiate it with some specific parameters.
-For efficiency, the compilation of these circuits test is gatekeeped behind this flag. When enabled, if the verifying keys are not in `testdata`, it will generate them. Deployed testnet keys are committed under `deployments/testnet/circuit_keys`.
+For efficiency, the compilation of these circuits test is gatekeeped behind this flag. When enabled, if the verifying keys are not in `testdata/<curve>`, it will generate them. Deployed testnet keys are committed under `deployments/testnet/circuit_keys`.
 - **`--regen-keys`** (`make circuits REGEN_KEYS=1`): Forces the generation of new verification keys. R1CS compilation uses Circom `--O2`.
-- **`--graphs`** (`make circuits GRAPHS=1`): Regenerates `*.graph.bin` witness graphs after compiling. Requires Circom CLI matching `circuits/circom.lock` and a C++ toolchain. Graphs land in `target/circuits-artifacts/`; copy them into `deployments/testnet/circuit_keys/` to update committed artifacts.
+- **`--graphs`** (`make circuits GRAPHS=1`): Regenerates `*.graph.bin` witness graphs after compiling. Requires Circom CLI matching `circuits/circom.lock` and a C++ toolchain. Graphs land in `target/circuits-artifacts/<curve>/`; copy them into `deployments/testnet/circuit_keys/` to update committed artifacts.
 
 Also, for efficiency reasons, some tests are ignored by default. To run them:
 ```bash
