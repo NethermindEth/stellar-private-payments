@@ -84,10 +84,10 @@ pub struct PoolConfigEntry {
     /// backwards compatibility
     #[serde(default)]
     pub gvk_mode: GvkMode,
-    /// Pool admin's Baby JubJub public key `D`, informational only
+    /// Pool admin's GVK public key `D`, informational only
     /// not verified. `None` when `gvk_mode` is [`GvkMode::Off`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gvk_authority_pub_key: Option<BabyJubJubPoint>,
+    pub gvk_authority_pub_key: Option<EdwardsPoint>,
 }
 
 /// A tree contract and the ledger it was deployed at.
@@ -891,7 +891,7 @@ mod pool_config_gvk_tests {
         assert_eq!(pool.gvk_mode, GvkMode::Traceable);
         assert_eq!(
             pool.gvk_authority_pub_key,
-            Some(BabyJubJubPoint {
+            Some(EdwardsPoint {
                 x: Field(U256::from(1)),
                 y: Field(U256::from(2)),
             })

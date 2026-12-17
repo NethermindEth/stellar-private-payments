@@ -1,7 +1,7 @@
 use stellar_private_payments::types::GlobalViewKeyCiphertext as NativeGlobalViewKeyCiphertext;
 use wasm_bindgen::prelude::*;
 
-use super::{baby_jubjub_point::BabyJubJubPoint, convert::field_hex};
+use super::{convert::field_hex, edwards_point::EdwardsPoint};
 
 /// GVK ciphertext attached to a note commitment event.
 #[wasm_bindgen]
@@ -12,8 +12,8 @@ pub struct GlobalViewKeyCiphertext {
 #[wasm_bindgen]
 impl GlobalViewKeyCiphertext {
     #[wasm_bindgen(getter)]
-    pub fn r(&self) -> BabyJubJubPoint {
-        BabyJubJubPoint::from(&self.inner.r)
+    pub fn r(&self) -> EdwardsPoint {
+        EdwardsPoint::from(&self.inner.r)
     }
 
     #[wasm_bindgen(getter)]

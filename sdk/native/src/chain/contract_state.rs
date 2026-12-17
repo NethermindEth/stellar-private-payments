@@ -1,6 +1,6 @@
 use super::{
     conversions::{
-        field_to_scval_u256, scval_to_address_string, scval_to_baby_jub_jub_point, scval_to_bool,
+        field_to_scval_u256, scval_to_address_string, scval_to_bool, scval_to_edwards_point,
         scval_to_i128, scval_to_policy_flags, scval_to_string, scval_to_tree_state, scval_to_u32,
         scval_to_u64, scval_to_u256,
     },
@@ -12,10 +12,9 @@ use std::collections::HashMap;
 use stellar_xdr as xdr;
 
 use crate::types::{
-    AspMembership, AspNonMembership, AspNonMembershipProof, BabyJubJubPoint, ContractConfig,
-    ContractsStateData, ExtAmount, Field, GlobalViewKeyCiphertext, GvkMode, NoteAmount,
-    NotePublicKey, PolicyFlags, PoolInfo, SMT_DEPTH, TransactChainContext,
-    transact_chain_context_from_state,
+    AspMembership, AspNonMembership, AspNonMembershipProof, ContractConfig, ContractsStateData,
+    EdwardsPoint, ExtAmount, Field, GlobalViewKeyCiphertext, GvkMode, NoteAmount, NotePublicKey,
+    PolicyFlags, PoolInfo, SMT_DEPTH, TransactChainContext, transact_chain_context_from_state,
 };
 
 macro_rules! get_state {
@@ -145,10 +144,10 @@ impl StateFetcher {
     /// `contracts/pool-gvk` deployments, never on `contracts/pool` ones.
     fn gvk_fields_from_pool_state(
         pool_state: &HashMap<String, xdr::ScVal>,
-    ) -> Result<(Option<BabyJubJubPoint>, Option<u32>)> {
+    ) -> Result<(Option<EdwardsPoint>, Option<u32>)> {
         let admin_view_key = pool_state
             .get("AdminViewKey")
-            .map(scval_to_baby_jub_jub_point)
+            .map(scval_to_edwards_point)
             .transpose()?;
         let gvk_mode = pool_state.get("GvkMode").map(scval_to_u32).transpose()?;
         Ok((admin_view_key, gvk_mode))
@@ -207,7 +206,7 @@ impl StateFetcher {
     /// otherwise surface much later as audit data nobody can decrypt.
     fn verify_gvk_config(
         pool: &crate::types::PoolConfigEntry,
-        chain_admin_view_key: Option<&BabyJubJubPoint>,
+        chain_admin_view_key: Option<&EdwardsPoint>,
         chain_gvk_mode: Option<u32>,
     ) -> Result<()> {
         let pool_id = &pool.pool_contract_id;
@@ -990,7 +989,7 @@ mod tests {
 
         assert_eq!(
             admin_view_key,
-            Some(BabyJubJubPoint {
+            Some(EdwardsPoint {
                 x: field(7),
                 y: field(11)
             })
@@ -1087,10 +1086,7 @@ mod tests {
         assert_eq!(total, Some(NoteAmount::from(1_234u128)));
     }
 
-    fn pool_entry(
-        gvk_mode: GvkMode,
-        key: Option<BabyJubJubPoint>,
-    ) -> crate::types::PoolConfigEntry {
+    fn pool_entry(gvk_mode: GvkMode, key: Option<EdwardsPoint>) -> crate::types::PoolConfigEntry {
         crate::types::PoolConfigEntry {
             pool_contract_id: "CPOOL".to_string(),
             token_contract_id: "CTOKEN".to_string(),
@@ -1134,8 +1130,8 @@ mod tests {
             .expect("typed flags agree regardless of serialization order");
     }
 
-    fn point(x: u64, y: u64) -> BabyJubJubPoint {
-        BabyJubJubPoint {
+    fn point(x: u64, y: u64) -> EdwardsPoint {
+        EdwardsPoint {
             x: field(x),
             y: field(y),
         }

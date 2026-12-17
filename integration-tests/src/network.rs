@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use stellar_private_payments::{
     chain::RpcClient,
-    types::{AssetDescriptor, ContractConfig, Field, GvkAuthoritySetting, GvkMode, NotePublicKey},
+    types::{
+        AssetDescriptor, ContractConfig, Curve, Field, GvkAuthoritySetting, GvkMode, NotePublicKey,
+    },
 };
 use stellar_strkey::ed25519;
 use tokio::process::Command;
@@ -93,7 +95,7 @@ impl LocalNetwork {
         let network = Self {
             rpc_url: format!("http://localhost:{RPC_PORT}/rpc"),
             admin: TestKeypair::generate(),
-            gvk_authority: GvkAuthoritySetting::generate()?,
+            gvk_authority: GvkAuthoritySetting::generate(Curve::Bn254)?,
         };
         network.wait_healthy().await?;
         network.fund(&network.admin.address()).await?;

@@ -12,13 +12,14 @@ extern crate alloc;
 extern crate std;
 
 mod curve;
+pub mod edwards;
 mod proving;
 pub mod soroban;
 #[cfg(feature = "witness")]
 pub mod witness;
 
 pub use curve::{Curve, UnknownCurve};
-pub use proving::{Bn254, ProvingCurve};
+pub use proving::{Bn254, EmbeddedPoint, ProvingCurve};
 
 /// Evaluates `$body` with `$C` naming the [`ProvingCurve`] type of the runtime
 /// [`Curve`] `$curve`.

@@ -1,4 +1,7 @@
-use crate::Curve;
+use crate::{
+    Curve,
+    edwards::{self, BabyJubJub, EdwardsParams},
+};
 use ark_ec::{
     pairing::Pairing,
     short_weierstrass::{Affine, SWCurveConfig},
@@ -9,6 +12,9 @@ use core::fmt::Debug;
 mod sealed {
     pub trait Sealed {}
 }
+
+/// A point of `C`'s embedded twisted Edwards curve.
+pub type EmbeddedPoint<C> = edwards::Point<<C as ProvingCurve>::Embedded>;
 
 /// A [`Curve`] as types, for code generic over the proving curve.
 ///
@@ -30,6 +36,10 @@ pub trait ProvingCurve: sealed::Sealed + Copy + Debug + Send + Sync + 'static {
     /// G2 curve model, over an extension of the G1 base field.
     type G2: SWCurveConfig;
 
+    /// Twisted Edwards curve over [`Self::Fr`] that in-circuit public-key
+    /// encryption uses.
+    type Embedded: EdwardsParams<Base = Self::Fr>;
+
     /// Poseidon2 permutation of width 2 over [`Self::Fr`].
     #[cfg(feature = "poseidon2")]
     fn poseidon2_t2(state: &[Self::Fr; 2]) -> [Self::Fr; 2];
@@ -50,6 +60,7 @@ pub struct Bn254;
 impl sealed::Sealed for Bn254 {}
 
 impl ProvingCurve for Bn254 {
+    type Embedded = BabyJubJub;
     type Engine = ark_bn254::Bn254;
     type Fr = ark_bn254::Fr;
     type G1 = ark_bn254::g1::Config;

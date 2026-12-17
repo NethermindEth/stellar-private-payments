@@ -8,8 +8,8 @@ use stellar_private_payments::types::{
 use wasm_bindgen::prelude::*;
 
 use super::{
-    baby_jubjub_point::BabyJubJubPoint,
     convert::{encryption_public_key_hex, field_hex, note_public_key_hex, policy_flag_names},
+    edwards_point::EdwardsPoint,
 };
 
 #[wasm_bindgen]
@@ -416,11 +416,8 @@ impl PoolInfo {
     }
 
     #[wasm_bindgen(getter, js_name = adminViewKey)]
-    pub fn admin_view_key(&self) -> Option<BabyJubJubPoint> {
-        self.inner
-            .admin_view_key
-            .as_ref()
-            .map(BabyJubJubPoint::from)
+    pub fn admin_view_key(&self) -> Option<EdwardsPoint> {
+        self.inner.admin_view_key.as_ref().map(EdwardsPoint::from)
     }
 }
 

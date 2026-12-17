@@ -5,8 +5,8 @@ use stellar_private_payments::{
     Client, LocalStorage,
     gvk::GvkAudit,
     types::{
-        BabyJubJubPoint, ContractConfig, Field, GlobalViewKeyCiphertext, GvkAuthoritySetting,
-        GvkMode, NoteAmount, PolicyFlags, TransferRecipient,
+        ContractConfig, EdwardsPoint, Field, GlobalViewKeyCiphertext, GvkAuthoritySetting, GvkMode,
+        NoteAmount, PolicyFlags, TransferRecipient,
     },
 };
 
@@ -35,11 +35,13 @@ async fn audit(
     )?
     .into();
 
+    let curve = contract_config.curve;
     let client = Client::init_readonly(network.rpc_url(), storage, contract_config, None)?;
     client.sync().await?;
 
     Ok(GvkAudit::new(
         client.storage().fork()?,
+        curve,
         pool_contract_id.to_string(),
         d_priv,
     ))
@@ -272,7 +274,7 @@ async fn wrong_key() -> Result<()> {
         .withdraw(NoteAmount::from(4_000_000), alice.wallet.address())
         .await?;
 
-    let wrong_key = GvkAuthoritySetting::generate()?.private_key;
+    let wrong_key = GvkAuthoritySetting::generate(config.curve)?.private_key;
     let mut audit = audit(config, &pool_contract_id, wrong_key).await?;
 
     let mut tx_count = 0;
@@ -484,7 +486,7 @@ async fn viewonly_input_encrypted() -> Result<()> {
     let mut prepared = pool.prove_next(&mut plan).await?;
 
     prepared.prepared.input_gvk_ciphertexts = Some(vec![GlobalViewKeyCiphertext {
-        r: BabyJubJubPoint {
+        r: EdwardsPoint {
             x: Field::ONE,
             y: Field::ONE,
         },

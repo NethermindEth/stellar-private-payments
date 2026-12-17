@@ -7,7 +7,7 @@ use clap::{ArgAction, Parser, Subcommand};
 use stellar_private_payments::{
     LocalStorage,
     state::{database_key::DatabaseKey, native_wallet},
-    types::{BabyJubJubPoint, GvkAuthoritySetting},
+    types::{Curve, EdwardsPoint, GvkAuthoritySetting},
     zk::gvk::validate_deployable_global_view_public_key,
 };
 
@@ -33,6 +33,9 @@ enum Commands {
 
 #[derive(clap::Args)]
 struct GenerateArgs {
+    /// Proving curve of the deployment the key is for.
+    #[arg(long = "curve", default_value_t = Curve::default())]
+    curve: Curve,
     /// Write the full keypair to this file.
     #[arg(long = "out-file")]
     out_file: Option<PathBuf>,
@@ -53,6 +56,9 @@ struct GenerateArgs {
 
 #[derive(clap::Args)]
 struct ValidateArgs {
+    /// Proving curve of the deployment the key is for.
+    #[arg(long = "curve", default_value_t = Curve::default())]
+    curve: Curve,
     /// JSON file with the public key (`{"x":"0x..","y":"0x.."}`). Reads stdin
     /// if omitted.
     #[arg(long = "file")]
@@ -126,7 +132,8 @@ fn generate_with(
         None => None,
     };
 
-    let setting = GvkAuthoritySetting::generate().context("generate GVK authority keypair")?;
+    let setting =
+        GvkAuthoritySetting::generate(args.curve).context("generate GVK authority keypair")?;
 
     if let Some(path) = &args.out_file {
         write_private_file(
@@ -156,14 +163,14 @@ fn validate(args: ValidateArgs) -> Result<()> {
         }
         None => std::io::read_to_string(std::io::stdin()).context("read stdin")?,
     };
-    validate_json(&raw)?;
+    validate_json(args.curve, &raw)?;
     println!("valid");
     Ok(())
 }
 
-fn validate_json(raw: &str) -> Result<()> {
-    let key: BabyJubJubPoint = serde_json::from_str(raw).context("parse public key JSON")?;
-    validate_deployable_global_view_public_key(&key)
+fn validate_json(curve: Curve, raw: &str) -> Result<()> {
+    let key: EdwardsPoint = serde_json::from_str(raw).context("parse public key JSON")?;
+    validate_deployable_global_view_public_key(curve, &key)
 }
 
 fn show(args: ShowArgs) -> Result<()> {
@@ -320,6 +327,7 @@ mod tests {
 
         generate_with(
             GenerateArgs {
+                curve: Curve::Bn254,
                 out_file: Some(out_file.clone()),
                 db: Some(db.clone()),
                 storage_account: Some("alice".into()),
@@ -353,6 +361,7 @@ mod tests {
         assert!(
             generate_with(
                 GenerateArgs {
+                    curve: Curve::Bn254,
                     out_file: Some(first_out.clone()),
                     db: Some(db.clone()),
                     storage_account: None,
@@ -367,6 +376,7 @@ mod tests {
 
         generate_with(
             GenerateArgs {
+                curve: Curve::Bn254,
                 out_file: None,
                 db: Some(db.clone()),
                 storage_account: Some("alice".into()),
@@ -379,6 +389,7 @@ mod tests {
         assert!(
             generate_with(
                 GenerateArgs {
+                    curve: Curve::Bn254,
                     out_file: Some(second_out.clone()),
                     db: Some(db),
                     storage_account: Some("alice".into()),
@@ -395,24 +406,24 @@ mod tests {
 
     #[test]
     fn validate_accepts_a_generated_key() -> Result<()> {
-        let setting = GvkAuthoritySetting::generate()?;
-        validate_json(&serde_json::to_string(&setting.public_key)?)
+        let setting = GvkAuthoritySetting::generate(Curve::Bn254)?;
+        validate_json(Curve::Bn254, &serde_json::to_string(&setting.public_key)?)
     }
 
     /// `D + (0, -1)` is `(-x, -y)`: accepted by the circuit, not deployable.
     #[test]
     fn validate_rejects_a_torsion_shifted_key() -> Result<()> {
-        let key = GvkAuthoritySetting::generate()?.public_key;
-        let shifted = BabyJubJubPoint {
+        let key = GvkAuthoritySetting::generate(Curve::Bn254)?.public_key;
+        let shifted = EdwardsPoint {
             x: scalar_to_field(&-field_to_scalar::<Scalar>(&key.x)?),
             y: scalar_to_field(&-field_to_scalar::<Scalar>(&key.y)?),
         };
-        assert!(validate_json(&serde_json::to_string(&shifted)?).is_err());
+        assert!(validate_json(Curve::Bn254, &serde_json::to_string(&shifted)?).is_err());
         Ok(())
     }
 
     #[test]
     fn validate_rejects_malformed_json() {
-        assert!(validate_json(r#"{"x":"0x1"}"#).is_err());
+        assert!(validate_json(Curve::Bn254, r#"{"x":"0x1"}"#).is_err());
     }
 }

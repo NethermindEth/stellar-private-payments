@@ -1,7 +1,6 @@
 //! Zero-knowledge proving stack: circuit crypto, Groth16, witness generation,
 //! and selective-disclosure receipt validation.
 
-pub mod babyjub;
 #[cfg(feature = "parallel")]
 mod chunked_msm;
 pub mod circom_reduction;

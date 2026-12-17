@@ -12,12 +12,21 @@
 #![allow(clippy::arithmetic_side_effects)]
 
 use ark_bn254::Fr as Scalar;
-use zk_primitives::{Bn254, ProvingCurve};
+use zk_primitives::{Bn254, EmbeddedPoint, ProvingCurve};
 
-use super::{
-    babyjub::{Point, base8, mul8, point_from_coords, point_to_coords, scalar_mul},
-    general::poseidon2_hash3,
-};
+use super::general::poseidon2_hash3;
+
+pub type Point = EmbeddedPoint<Bn254>;
+
+fn mul(p: Point, k: Scalar) -> Point {
+    p.checked_mul(k)
+        .expect("scalar multiplication of a curve point")
+}
+
+fn mul_by_cofactor(p: Point) -> Point {
+    p.mul_by_cofactor()
+        .expect("cofactor clearing of a curve point")
+}
 
 /// Domain separation for the `r` derivation chain.
 const DOM_R: u64 = 0x05;
@@ -81,21 +90,20 @@ pub fn derive_r(note: &Note, d: (Scalar, Scalar), nonce: Scalar, idx: Scalar) ->
 
 /// The ephemeral public key `R = r * BASE8`.
 pub fn ephemeral_r(r: Scalar) -> Point {
-    scalar_mul(base8(), r)
+    mul(Point::generator(), r)
 }
 
 /// The shared secret `S = r * (8 * D)`, matching the circuit's cofactor-cleared
 /// ECDH. `D` is provided as untrusted coordinates.
 pub fn shared_secret(r: Scalar, d: (Scalar, Scalar)) -> Point {
-    scalar_mul(mul8(point_from_coords(d.0, d.1)), r)
+    mul(mul_by_cofactor(Point::new(d.0, d.1)), r)
 }
 
 /// The three keystream pads from a single width-4 Poseidon2 permutation over
 /// `(S.x, S.y, 0, 0x06)`. Only the first three lanes are used; the fourth is
 /// the capacity and never exposed.
 pub fn keystream(s: Point) -> [Scalar; 3] {
-    let (sx, sy) = point_to_coords(s);
-    let perm = Bn254::poseidon2_t4(&[sx, sy, Scalar::from(0u64), Scalar::from(DOM_KDF)]);
+    let perm = Bn254::poseidon2_t4(&[s.x, s.y, Scalar::from(0u64), Scalar::from(DOM_KDF)]);
     [perm[0], perm[1], perm[2]]
 }
 
@@ -103,10 +111,10 @@ pub fn keystream(s: Point) -> [Scalar; 3] {
 /// the circuit does.
 pub fn encrypt_note(note: &Note, d: (Scalar, Scalar), nonce: Scalar, idx: Scalar) -> Ciphertext {
     let r = derive_r(note, d, nonce, idx);
-    let big_r = point_to_coords(ephemeral_r(r));
+    let big_r = ephemeral_r(r);
     let k = keystream(shared_secret(r, d));
     Ciphertext {
-        r: big_r,
+        r: (big_r.x, big_r.y),
         c1: note.pk + k[0],
         c2: note.amount + k[1],
         c3: note.blinding + k[2],
@@ -118,8 +126,7 @@ pub fn encrypt_note(note: &Note, d: (Scalar, Scalar), nonce: Scalar, idx: Scalar
 /// The circuit computes `S = r * (8*D)`, so with `D = d * BASE8` the admin must
 /// recover `S = 8d * R`. We compute it as `8 * (d * R)` to keep `d` in range.
 pub fn decrypt_note(ct: &Ciphertext, d_priv: Scalar) -> RecoveredNote {
-    let big_r = point_from_coords(ct.r.0, ct.r.1);
-    let s = mul8(scalar_mul(big_r, d_priv));
+    let s = mul_by_cofactor(mul(Point::new(ct.r.0, ct.r.1), d_priv));
     let k = keystream(s);
     RecoveredNote {
         pk: ct.c1 - k[0],
@@ -130,5 +137,6 @@ pub fn decrypt_note(ct: &Ciphertext, d_priv: Scalar) -> RecoveredNote {
 
 /// The authority public key `D = d * BASE8` for a private scalar `d`.
 pub fn admin_public_key(d_priv: Scalar) -> (Scalar, Scalar) {
-    point_to_coords(scalar_mul(base8(), d_priv))
+    let d = mul(Point::generator(), d_priv);
+    (d.x, d.y)
 }

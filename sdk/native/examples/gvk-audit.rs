@@ -43,7 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let wallet_path = common::env_or("SPP_WALLET_PATH", common::default_wallet_path());
     let storage = common::open_storage()?;
     let created = storage.get_gvk_authority_setting()?.is_none();
-    let authority = common::load_or_create_gvk_authority(&storage)?;
+    let authority = common::load_or_create_gvk_authority(&storage, config.curve)?;
     let pubkey_json = serde_json::to_string(&authority.public_key)
         .map_err(|e| format!("serialize GVK authority public key: {e}"))?;
 
@@ -75,6 +75,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let pool_contract_id = pool.pool_contract_id.clone();
     let pool_gvk_mode = pool.gvk_mode;
+    let curve = config.curve;
 
     println!();
     println!("Pool:     {pool_contract_id} ({pool_gvk_mode:?})");
@@ -110,6 +111,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .storage()
             .fork()
             .map_err(|e| format!("fork storage: {e}"))?,
+        curve,
         &pool_contract_id,
         d_priv,
         pool_gvk_mode,
@@ -122,13 +124,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 async fn run_audit(
     storage: stellar_private_payments::StorageHandle,
+    curve: stellar_private_payments::types::Curve,
     pool_contract_id: &str,
     d_priv: stellar_private_payments::types::Field,
     gvk_mode: GvkMode,
     fee: u128,
     limit: u32,
 ) -> Result<(), String> {
-    let mut audit = GvkAudit::new(storage, pool_contract_id, d_priv);
+    let mut audit = GvkAudit::new(storage, curve, pool_contract_id, d_priv);
     let mut count = 0u32;
     let mut origins: HashMap<Field, VecDeque<NoteOrigin>> = HashMap::new();
 

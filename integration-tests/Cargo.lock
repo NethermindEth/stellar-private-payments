@@ -2747,7 +2747,6 @@ dependencies = [
  "stellar-private-payments-zk",
  "stellar-strkey 0.0.18",
  "stellar-xdr",
- "subtle",
  "tar",
  "thiserror",
  "time",
@@ -2771,6 +2770,7 @@ dependencies = [
  "postcard",
  "ruint",
  "serde",
+ "subtle",
  "taceo-poseidon2",
 ]
 

@@ -38,7 +38,7 @@ use stellar_private_payments::{
     blocking::{Account, Client, PrivatePool},
     chain::LocalSigner as StellarSigner,
     types::{
-        AssetDescriptor, ContractConfig, GvkAuthoritySetting, GvkMode, NoteAmount,
+        AssetDescriptor, ContractConfig, Curve, GvkAuthoritySetting, GvkMode, NoteAmount,
         NoteOwnerAddress, PoolConfigEntry, ProverArtifacts, SignerAddress,
     },
 };
@@ -488,7 +488,10 @@ pub fn select_gvk_pool(config: &ContractConfig) -> Result<&PoolConfigEntry, Stri
 /// Load the operator GVK authority key from the wallet, generating and
 /// persisting a new one when missing. Set `SPP_GVK_REGENERATE=1` to replace an
 /// existing key.
-pub fn load_or_create_gvk_authority(storage: &LocalStorage) -> Result<GvkAuthoritySetting, String> {
+pub fn load_or_create_gvk_authority(
+    storage: &LocalStorage,
+    curve: Curve,
+) -> Result<GvkAuthoritySetting, String> {
     let regenerate = env_or("SPP_GVK_REGENERATE", "") == "1";
     if !regenerate
         && let Some(setting) = storage
@@ -498,11 +501,14 @@ pub fn load_or_create_gvk_authority(storage: &LocalStorage) -> Result<GvkAuthori
         setting
             .validate_consistency()
             .map_err(|e| format!("invalid stored GVK authority key: {e}"))?;
+        setting
+            .ensure_curve(curve)
+            .map_err(|e| format!("{e}; set SPP_GVK_REGENERATE=1"))?;
         return Ok(setting);
     }
 
-    let setting =
-        GvkAuthoritySetting::generate().map_err(|e| format!("generate GVK authority key: {e}"))?;
+    let setting = GvkAuthoritySetting::generate(curve)
+        .map_err(|e| format!("generate GVK authority key: {e}"))?;
     storage
         .set_gvk_authority_setting(&setting)
         .map_err(|e| format!("save GVK authority setting: {e}"))?;

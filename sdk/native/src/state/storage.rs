@@ -4010,7 +4010,7 @@ mod tests {
     #[tokio::test]
     async fn gvk_ciphertext_persists_and_audits() -> Result<()> {
         use crate::{
-            types::BabyJubJubPoint,
+            types::{Curve, EdwardsPoint},
             zk::gvk::{GvkNote, generate_gvk_nonce},
         };
 
@@ -4024,14 +4024,14 @@ mod tests {
         ));
         let mut storage = crate::state::test_storage(&path)?;
         let d_priv = Field(crate::types::U256::from(0xAD00));
-        let admin = BabyJubJubPoint::from_priv_scalar(&d_priv).expect("valid admin key");
+        let admin = EdwardsPoint::from_priv_scalar(Curve::Bn254, &d_priv).expect("valid admin key");
         let note = GvkNote::new(
             Field(crate::types::U256::from(0xBEEF)),
             NoteAmount::from(99u128),
             Field(crate::types::U256::from(0x1234)),
             Field(crate::types::U256::from(5)),
         );
-        let ct = note.encrypt(&admin, &generate_gvk_nonce()?, 0)?;
+        let ct = note.encrypt(Curve::Bn254, &admin, &generate_gvk_nonce(Curve::Bn254)?, 0)?;
 
         let commitment_le = crypto::compute_commitment(
             Curve::Bn254,
@@ -4097,8 +4097,12 @@ mod tests {
 
         let local = crate::state::test_local_storage(path.to_str().expect("temp path utf-8"))
             .map_err(|e| anyhow::anyhow!("{e}"))?;
-        let mut audit =
-            crate::gvk::GvkAudit::new(crate::StorageHandle::from(local), "CPOOL", d_priv);
+        let mut audit = crate::gvk::GvkAudit::new(
+            crate::StorageHandle::from(local),
+            Curve::Bn254,
+            "CPOOL",
+            d_priv,
+        );
         let tx = audit.next_tx().await?.expect("one tx");
         assert_eq!(tx.outputs.len(), 1);
         assert_eq!(tx.outputs[0].commitment, commitment);
