@@ -1,24 +1,9 @@
 use ark_ff::{BigInteger, PrimeField};
 use num_bigint::{BigInt, BigUint};
-use std::{ops::AddAssign, path::PathBuf};
+use std::path::PathBuf;
 use zk_primitives::ProvingCurve;
 
-/// Poseidon2 hash of two field elements using optimized compression mode
-///
-/// # Arguments
-///
-/// * `left` - First field element to hash
-/// * `right` - Second field element to hash
-///
-/// # Returns
-///
-/// Returns the first element of the permutation result after adding the inputs.
-pub fn poseidon2_compression<C: ProvingCurve>(left: C::Fr, right: C::Fr) -> C::Fr {
-    let mut perm = C::poseidon2_t2(&[left, right]);
-    perm[0].add_assign(&left);
-    perm[1].add_assign(&right);
-    perm[0] // By default, we truncate to one element
-}
+pub use crate::core::merkle::poseidon2_compression;
 
 /// Poseidon2 hash of 2 field elements (t = 3, r=2, c=1)
 ///

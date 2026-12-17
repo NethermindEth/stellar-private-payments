@@ -159,10 +159,13 @@ pub fn parse_token_amount(value: &str, decimals: u32) -> Result<u128, JsError> {
 /// Why a deployment on `curve` should not be used, if its curve is deprecated.
 #[wasm_bindgen(js_name = curveWarning)]
 pub fn curve_warning(curve: &str) -> Result<Option<String>, JsError> {
-    let curve: stellar_private_payments::types::Curve = curve
+    Ok(parse_curve(curve)?.warning().map(str::to_owned))
+}
+
+pub(crate) fn parse_curve(curve: &str) -> Result<stellar_private_payments::types::Curve, JsError> {
+    curve
         .parse()
-        .map_err(|e| JsError::new(&format!("{e}: {curve}")))?;
-    Ok(curve.warning().map(str::to_owned))
+        .map_err(|e| JsError::new(&format!("{e}: {curve:?}")))
 }
 
 /// Read token precision without opening a wallet session.

@@ -7,7 +7,6 @@ use crate::{
     zk::serialization::{bytes_to_scalar, scalar_to_bytes, scalar_to_field},
 };
 use anyhow::{Result, anyhow};
-use core::ops::Add;
 use std::vec::Vec;
 use zk_primitives::{ProvingCurve, with_curve};
 
@@ -35,15 +34,6 @@ pub(crate) fn poseidon2_hash3_internal<C: ProvingCurve>(
 ) -> C::Fr {
     let perm = C::poseidon2_t4(&[a, b, c, domain.unwrap_or_else(|| C::Fr::from(0u64))]);
     perm[0]
-}
-
-/// Poseidon2 compression (2 inputs, no domain separation)
-///
-/// Used for internal nodes in merkle trees.
-pub(crate) fn poseidon2_compression<C: ProvingCurve>(left: C::Fr, right: C::Fr) -> C::Fr {
-    let perm = C::poseidon2_t2(&[left, right]);
-    // Feed-forward: add inputs back to permutation output
-    perm[0].add(left)
 }
 
 /// Poseidon2 hash with 2 inputs and domain separation

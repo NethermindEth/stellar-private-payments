@@ -3,7 +3,7 @@
 use crate::poseidon2::ZERO_HASH_LEVELS;
 
 /// Round constants for t = 2, one row per round.
-pub(crate) const ROUND_CONSTANTS_T2: &[&[[u8; 32]]] = &[
+pub(crate) const ROUND_CONSTANTS_T2: &[&[[u8; 32]]; super::ROUNDS] = &[
     &[
         [
             98, 103, 245, 85, 108, 136, 37, 115, 36, 193, 200, 176, 13, 88, 113, 178, 235, 161, 60,
@@ -647,7 +647,7 @@ pub(crate) const ROUND_CONSTANTS_T2: &[&[[u8; 32]]] = &[
 ];
 
 /// Round constants for t = 3, one row per round.
-pub(crate) const ROUND_CONSTANTS_T3: &[&[[u8; 32]]] = &[
+pub(crate) const ROUND_CONSTANTS_T3: &[&[[u8; 32]]; super::ROUNDS] = &[
     &[
         [
             111, 0, 122, 85, 17, 86, 179, 164, 73, 228, 73, 54, 183, 192, 147, 100, 74, 14, 211,

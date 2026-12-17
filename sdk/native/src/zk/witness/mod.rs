@@ -16,7 +16,9 @@ use std::{
 };
 use zk_primitives::{
     Curve, ProvingCurve, with_curve,
-    witness::{BlackBoxFunction, Graph, WitnessField, calculate_witness, init_graph, modulus},
+    witness::{
+        BlackBoxFunction, Graph, WitnessField, calculate_witness, fnv1a, init_graph, modulus,
+    },
 };
 
 /// Witness calculator backed by a `circom-witness-rs` operation graph.
@@ -304,15 +306,6 @@ fn parse_inputs(inputs_json: &str, modulus: U256) -> Result<HashMap<String, Vec<
 
 /// FNV-1a hash of a signal name, matching `circom-witness-rs`'s input mapping
 /// (`init_graph`/`get_input_mapping`).
-fn fnv1a(s: &str) -> u64 {
-    let mut hash: u64 = 0xCBF2_9CE4_8422_2325;
-    for byte in s.bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
-    }
-    hash
-}
-
 /// Parse one field element from a decimal or `0x`-prefixed hex string,
 /// rejecting anything not below `modulus`.
 fn parse_field(s: &str, modulus: U256) -> Result<U256> {

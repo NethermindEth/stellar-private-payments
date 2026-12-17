@@ -12,7 +12,7 @@ use crate::{
 };
 use ark_bn254::{Bn254, Fr as ArkFr};
 use ark_ff::{BigInteger, Field, MontFp, PrimeField};
-use ark_groth16::{Groth16, Proof as ArkProof};
+use ark_groth16::{Groth16, Proof as ArkProof, VerifyingKey};
 use ark_relations::gr1cs::{ConstraintSynthesizer, ConstraintSystemRef, SynthesisError, Variable};
 use ark_std::rand::{SeedableRng, rngs::StdRng};
 use asp_membership::{ASPMembership, ASPMembershipClient};
@@ -41,7 +41,10 @@ use soroban_utils::{
     constants::scalar_modulus,
     utils::{AcceptingVerifier, MockToken},
 };
-use zk_primitives::edwards::{BabyJubJub, EdwardsParams, Jubjub, Point};
+use zk_primitives::{
+    edwards::{BabyJubJub, EdwardsParams, Jubjub, Point},
+    soroban::{g1_bytes, g2_bytes},
+};
 
 /// Number of levels for the ASP Membership Merkle tree in tests
 const ASP_MEMBERSHIP_LEVELS: u32 = 8;
@@ -2902,9 +2905,37 @@ fn seeded_rng() -> StdRng {
 
 fn groth16_proof_from_ark(env: &Env, proof: &ArkProof<Bn254>) -> Groth16Proof {
     Groth16Proof {
-        a: Bytes::from_array(env, &soroban_utils::g1_bytes_from_ark(proof.a)),
-        b: Bytes::from_array(env, &soroban_utils::g2_bytes_from_ark(proof.b)),
-        c: Bytes::from_array(env, &soroban_utils::g1_bytes_from_ark(proof.c)),
+        a: Bytes::from_slice(env, &g1_bytes::<zk_primitives::Bn254>(&proof.a)),
+        b: Bytes::from_slice(env, &g2_bytes::<zk_primitives::Bn254>(&proof.b)),
+        c: Bytes::from_slice(env, &g1_bytes::<zk_primitives::Bn254>(&proof.c)),
+    }
+}
+
+fn vk_bytes_from_ark(env: &Env, vk: &VerifyingKey<Bn254>) -> VerificationKeyBytes {
+    let g1 = |p| {
+        let bytes = g1_bytes::<zk_primitives::Bn254>(p);
+        BytesN::from_array(
+            env,
+            &bytes.try_into().expect("a BN254 G1 point is 64 bytes"),
+        )
+    };
+    let g2 = |p| {
+        let bytes = g2_bytes::<zk_primitives::Bn254>(p);
+        BytesN::from_array(
+            env,
+            &bytes.try_into().expect("a BN254 G2 point is 128 bytes"),
+        )
+    };
+    let mut ic = Vec::new(env);
+    for point in &vk.gamma_abc_g1 {
+        ic.push_back(g1(point));
+    }
+    VerificationKeyBytes {
+        alpha: g1(&vk.alpha_g1),
+        beta: g2(&vk.beta_g2),
+        gamma: g2(&vk.gamma_g2),
+        delta: g2(&vk.delta_g2),
+        ic,
     }
 }
 
@@ -2925,7 +2956,7 @@ fn groth16_fixture_for(env: &Env, values: &[ArkFr]) -> (VerificationKeyBytes, Gr
         circuit, &params, &mut rng,
     )
     .expect("toy circuit proof failed to generate");
-    let vk_bytes = soroban_utils::vk_bytes_from_ark(env, &params.vk);
+    let vk_bytes = vk_bytes_from_ark(env, &params.vk);
     (vk_bytes, groth16_proof_from_ark(env, &proof))
 }
 

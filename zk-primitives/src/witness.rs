@@ -175,7 +175,8 @@ fn inputs_size<F>(graph: &Graph<F>) -> Result<usize, WitnessError> {
         .ok_or(WitnessError::InvalidGraph("input index overflows"))
 }
 
-fn fnv1a(s: &str) -> u64 {
+/// The 64-bit FNV-1a hash circom keys input names by.
+pub fn fnv1a(s: &str) -> u64 {
     let mut hash: u64 = 0xCBF2_9CE4_8422_2325;
     for byte in s.bytes() {
         hash ^= u64::from(byte);

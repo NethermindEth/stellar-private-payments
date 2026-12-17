@@ -17,7 +17,8 @@ use zk_primitives::{ProvingCurve, with_curve};
 use crate::{
     types::{Curve, Field},
     zk::{
-        crypto::{poseidon2_compression, poseidon2_hash2_internal},
+        crypto::poseidon2_hash2_internal,
+        merkle::poseidon2_compression,
         serialization::{field_to_scalar, scalar_to_field},
     },
 };

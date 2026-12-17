@@ -33,6 +33,11 @@ impl Curve {
         }
     }
 
+    /// The curve circom names `prime`.
+    pub fn from_circom_prime(prime: &str) -> Option<Curve> {
+        Curve::ALL.into_iter().find(|c| c.circom_prime() == prime)
+    }
+
     /// Why a deployment should not use this curve, if it is deprecated.
     pub const fn warning(self) -> Option<&'static str> {
         match self {
@@ -40,13 +45,6 @@ impl Curve {
                 "BN254 is deprecated: tower number field sieve attacks put its security below 100 bits, short of the 128 it was designed for. Use BLS12-381 unless you need BN254.",
             ),
             Curve::Bls12_381 => None,
-        }
-    }
-
-    /// Bytes of a canonical scalar-field element.
-    pub const fn fr_bytes(self) -> usize {
-        match self {
-            Curve::Bn254 | Curve::Bls12_381 => 32,
         }
     }
 
@@ -189,7 +187,6 @@ mod tests {
     fn sizes_match_arkworks<C: ProvingCurve>() {
         let curve = C::ID;
         let fr = <C::Fr as PrimeField>::MODULUS.to_bytes_be();
-        assert_eq!(fr.len(), curve.fr_bytes());
         assert_eq!(fr.as_slice(), curve.fr_modulus_be().as_slice());
 
         let fq = <<C::Engine as Pairing>::BaseField as PrimeField>::MODULUS.to_bytes_be();
