@@ -21,6 +21,7 @@
 //! Authorization should be handled by the calling main contract before invoking
 //! these functions.
 
+use contract_types::Curve;
 use soroban_sdk::{Env, U256, Vec, contracttype};
 use soroban_utils::{extend_persistent, poseidon2_compress, zero_hash};
 
@@ -97,6 +98,7 @@ impl MerkleTreeWithHistory {
     /// # Arguments
     ///
     /// * `env` - The Soroban environment
+    /// * `curve` - The curve whose zero hashes fill the empty tree
     /// * `levels` - Number of levels in the Merkle tree (must be in range
     ///   [1..32])
     ///
@@ -106,7 +108,7 @@ impl MerkleTreeWithHistory {
     /// [`Error::AlreadyInitialized`] if the tree state entry exists, and
     /// [`Error::NotInitialized`] if the zero-hash table has no entry for a
     /// level the tree needs.
-    pub fn init(env: &Env, levels: u32) -> Result<(), Error> {
+    pub fn init(env: &Env, curve: Curve, levels: u32) -> Result<(), Error> {
         if levels == 0 || levels > 32 {
             return Err(Error::WrongLevels);
         }
@@ -126,13 +128,13 @@ impl MerkleTreeWithHistory {
         // hashed from the two leaves and the top level is the root itself.
         let mut filled_subtrees = Vec::new(env);
         for i in 1..levels {
-            filled_subtrees.push_back(zero_hash(env, i).ok_or(Error::NotInitialized)?);
+            filled_subtrees.push_back(zero_hash(env, curve, i).ok_or(Error::NotInitialized)?);
         }
 
         // Filling every slot fixes the entry's size before the first
         // insertion. The empty root is evicted at the ninetieth insertion
         // either way, since that insertion overwrites slot zero.
-        let root_0 = zero_hash(env, levels).ok_or(Error::NotInitialized)?;
+        let root_0 = zero_hash(env, curve, levels).ok_or(Error::NotInitialized)?;
         let mut roots = Vec::new(env);
         for _ in 0..ROOT_HISTORY_SIZE {
             roots.push_back(root_0.clone());
@@ -165,13 +167,19 @@ impl MerkleTreeWithHistory {
     /// # Arguments
     ///
     /// * `env` - The Soroban environment
+    /// * `curve` - The curve the tree hashes over
     /// * `leaf_1` - The left leaf value to insert (at even index)
     /// * `leaf_2` - The right leaf value to insert (at odd index)
     ///
     /// # Returns
     ///
     /// Returns the indexes where leaves were inserted
-    pub fn insert_two_leaves(env: &Env, leaf_1: U256, leaf_2: U256) -> Result<(u32, u32), Error> {
+    pub fn insert_two_leaves(
+        env: &Env,
+        curve: Curve,
+        leaf_1: U256,
+        leaf_2: U256,
+    ) -> Result<(u32, u32), Error> {
         let storage = env.storage().persistent();
 
         let levels: u32 = env
@@ -195,7 +203,7 @@ impl MerkleTreeWithHistory {
         }
 
         // Hash the two leaves to form their parent node at level 1
-        let mut current_hash = poseidon2_compress(env, leaf_1, leaf_2);
+        let mut current_hash = poseidon2_compress(env, curve, leaf_1, leaf_2);
 
         // Calculate the parent index at level 1 (since we already hashed the
         // two leaves)
@@ -213,12 +221,12 @@ impl MerkleTreeWithHistory {
                     .filled_subtrees
                     .get(slot)
                     .ok_or(Error::NotInitialized)?;
-                current_hash = poseidon2_compress(env, left, current_hash);
+                current_hash = poseidon2_compress(env, curve, left, current_hash);
             } else {
                 // Leaf is left child, store it and pair with zero hash
                 state.filled_subtrees.set(slot, current_hash.clone());
-                let zero_val = zero_hash(env, lvl).ok_or(Error::NotInitialized)?;
-                current_hash = poseidon2_compress(env, current_hash, zero_val);
+                let zero_val = zero_hash(env, curve, lvl).ok_or(Error::NotInitialized)?;
+                current_hash = poseidon2_compress(env, curve, current_hash, zero_val);
             }
             current_index >>= 1;
         }
@@ -301,22 +309,6 @@ impl MerkleTreeWithHistory {
             .roots
             .get(root_index_for(state.next_index)?)
             .ok_or(Error::NotInitialized)
-    }
-
-    /// Hash two U256 values using Poseidon2 compression
-    ///
-    /// Computes the Poseidon2 hash of two field elements in compression mode.
-    /// This is the core hashing function used for Merkle tree operations.
-    ///
-    /// # Arguments
-    /// * `env` - The Soroban environment
-    /// * `left` - Left input value
-    /// * `right` - Right input value
-    ///
-    /// # Returns
-    /// The Poseidon2 hash result as U256
-    pub fn hash_pair(env: &Env, left: U256, right: U256) -> U256 {
-        poseidon2_compress(env, left, right)
     }
 
     /// Returns the tree state entry.

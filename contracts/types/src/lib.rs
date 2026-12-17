@@ -1,9 +1,14 @@
 #![no_std]
 
-use soroban_sdk::{
-    Bytes, BytesN, Vec, contracterror, contracttype,
-    crypto::bn254::{Bn254G1Affine, Bn254G2Affine},
-};
+use soroban_sdk::{Bytes, BytesN, Vec, contracterror, contracttype};
+
+/// Pairing-friendly curve a deployment proves over. Mirrors
+/// `zk_primitives::Curve`.
+#[contracttype]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum Curve {
+    Bn254,
+}
 
 /// Errors that can occur during Groth16 proof verification.
 #[contracterror]
@@ -35,58 +40,16 @@ pub struct VerificationKeyBytes {
     pub ic: Vec<BytesN<64>>,
 }
 
-/// Groth16 proof composed of points A, B, and C.
-/// G2 point B uses Soroban's c1||c0 (imaginary||real) ordering.
+/// Groth16 proof composed of points A, B, and C, each in Soroban's
+/// uncompressed encoding for the verifier's curve. G2 point B uses Soroban's
+/// c1||c0 (imaginary||real) ordering.
 #[derive(Clone)]
 #[contracttype]
 pub struct Groth16Proof {
-    /// Point A
-    pub a: Bn254G1Affine,
-    /// Point B
-    pub b: Bn254G2Affine,
-    /// Point C
-    pub c: Bn254G1Affine,
-}
-
-/// Size of a single BN254 field element in bytes.
-pub const FIELD_ELEMENT_SIZE: u32 = 32;
-
-/// Size of a G1 point
-pub const G1_SIZE: u32 = FIELD_ELEMENT_SIZE * 2;
-
-/// Size of a G2 point
-pub const G2_SIZE: u32 = FIELD_ELEMENT_SIZE * 4;
-
-/// Total proof size: A (G1) || B (G2) || C (G1) = 64 + 128 + 64 = 256 bytes.
-pub const PROOF_SIZE: u32 = G1_SIZE + G2_SIZE + G1_SIZE;
-
-impl TryFrom<Bytes> for Groth16Proof {
-    type Error = Groth16Error;
-
-    fn try_from(value: Bytes) -> Result<Self, Self::Error> {
-        if value.len() != PROOF_SIZE {
-            return Err(Groth16Error::MalformedProof);
-        }
-
-        let a = Bn254G1Affine::from_bytes(
-            value
-                .slice(0..G1_SIZE)
-                .try_into()
-                .map_err(|_| Groth16Error::MalformedProof)?,
-        );
-        let b = Bn254G2Affine::from_bytes(
-            value
-                .slice(G1_SIZE..G1_SIZE + G2_SIZE)
-                .try_into()
-                .map_err(|_| Groth16Error::MalformedProof)?,
-        );
-        let c = Bn254G1Affine::from_bytes(
-            value
-                .slice(G1_SIZE + G2_SIZE..)
-                .try_into()
-                .map_err(|_| Groth16Error::MalformedProof)?,
-        );
-
-        Ok(Self { a, b, c })
-    }
+    /// Point A (G1)
+    pub a: Bytes,
+    /// Point B (G2)
+    pub b: Bytes,
+    /// Point C (G1)
+    pub c: Bytes,
 }

@@ -3,10 +3,8 @@
 //! `#[contractclient]` generates a caller-side struct and exports nothing, so
 //! these are safe to share (see the crate docs for what is not).
 
-use contract_types::{Groth16Error, Groth16Proof};
-use soroban_sdk::{
-    Address, BytesN, Env, Executable, U256, Vec, contractclient, crypto::bn254::Bn254Fr,
-};
+use contract_types::{Curve, Groth16Error, Groth16Proof};
+use soroban_sdk::{Address, BytesN, Env, Executable, U256, Vec, contractclient};
 
 /// Reports whether `contract` runs the Wasm whose hash is `wasm_hash`.
 ///
@@ -35,6 +33,19 @@ pub trait CircomGroth16VerifierInterface {
     fn verify(
         env: Env,
         proof: Groth16Proof,
-        public_inputs: Vec<Bn254Fr>,
+        public_inputs: Vec<U256>,
     ) -> Result<bool, Groth16Error>;
+}
+
+/// The view every curve-aware contract exposes: verifiers, trees, pools and
+/// the key registry.
+#[contractclient(name = "CurveClient")]
+pub trait CurveInterface {
+    fn get_curve(env: Env) -> Curve;
+}
+
+/// Reports whether `contract` answers `get_curve` with `curve`. A contract
+/// without the view, or whose view fails, does not.
+pub fn on_curve(env: &Env, contract: &Address, curve: Curve) -> bool {
+    matches!(CurveClient::new(env, contract).try_get_curve(), Ok(Ok(c)) if c == curve)
 }

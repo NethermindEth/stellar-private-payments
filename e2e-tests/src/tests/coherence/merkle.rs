@@ -148,7 +148,8 @@ fn contract_zero_hashes_match_circuits() {
 
     let mut expected = xlm;
     for level in 0..ZERO_HASH_LEVELS {
-        let stored = zero_hash(&env, level).expect("zero hash within the table");
+        let stored = zero_hash(&env, contract_types::Curve::Bn254, level)
+            .expect("zero hash within the table");
         assert_eq!(
             u256_to_scalar(&stored),
             expected,

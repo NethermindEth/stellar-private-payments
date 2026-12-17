@@ -2,10 +2,10 @@ use ark_bn254::{G1Affine as ArkG1Affine, G2Affine as ArkG2Affine};
 use ark_ff::{BigInteger, fields::PrimeField};
 use contract_types::VerificationKeyBytes;
 #[cfg(any(test, feature = "testutils"))]
-use contract_types::{Groth16Error, Groth16Proof};
+use contract_types::{Curve, Groth16Error, Groth16Proof};
 use soroban_sdk::{Address, BytesN, Env, IntoVal, Val, Vec, contractevent};
 #[cfg(any(test, feature = "testutils"))]
-use soroban_sdk::{contract, contractimpl, crypto::bn254::Bn254Fr};
+use soroban_sdk::{U256, contract, contractimpl};
 
 use crate::ttl::LIFETIME_LEDGERS;
 
@@ -220,10 +220,14 @@ pub struct AcceptingVerifier;
 #[cfg(any(test, feature = "testutils"))]
 #[contractimpl]
 impl AcceptingVerifier {
+    pub fn get_curve(_env: Env) -> Curve {
+        Curve::Bn254
+    }
+
     pub fn verify(
         _env: Env,
         _proof: Groth16Proof,
-        _public_inputs: Vec<Bn254Fr>,
+        _public_inputs: Vec<U256>,
     ) -> Result<bool, Groth16Error> {
         Ok(true)
     }

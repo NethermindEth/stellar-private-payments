@@ -13,12 +13,12 @@
 //! for cross-pool-variant SDK/indexer compatibility. `pool-core` declares no
 //! `#[contract]`/`#[contractimpl]`, so it carries no exports to collide.
 #![allow(clippy::too_many_arguments)]
-use crate::gvk::{self, BabyJubJubPoint, GvkCiphertext};
-use contract_types::Groth16Proof;
+use crate::gvk::{self, EdwardsPoint, GvkCiphertext};
+use contract_types::{Curve, Groth16Proof};
 use pool_core::{
     ASPMembershipClient, ASPNonMembershipClient, CircomGroth16VerifierClient, N_INPUT_NULLIFIERS,
     amounts,
-    clients::runs_wasm,
+    clients::{on_curve, runs_wasm},
     events::{
         AspMembershipUpdated, AspNonMembershipUpdated, DepositPauseChanged, DepositPauseRepeated,
         FeesClaimed,
@@ -29,9 +29,11 @@ use pool_core::{
 };
 use soroban_sdk::{
     Address, Bytes, BytesN, Env, I256, String, U256, Vec, contract, contracterror, contractevent,
-    contractimpl, contracttype, crypto::bn254::Bn254Fr, token::TokenClient,
+    contractimpl, contracttype, token::TokenClient,
 };
-use soroban_utils::{AdminError, EventChain, constants::bn256_modulus, event_chain, publish_event};
+use soroban_utils::{
+    AdminError, EventChain, constants::scalar_modulus, event_chain, publish_event,
+};
 
 // Re-exported rather than merely imported so `pool_gvk::ExtData` and
 // `pool_gvk::hash_ext_data` stay part of this crate's surface, mirroring
@@ -73,7 +75,7 @@ pub enum Error {
     NotInitialized = 11,
     /// Arithmetic overflow occurred
     Overflow = 12,
-    /// Public input is not canonical in the BN254 scalar field
+    /// Public input is not canonical in the scalar field
     NonCanonicalPublicInput = 13,
     /// Unsupported policy flag bits.
     InvalidPolicyFlags = 14,
@@ -97,6 +99,8 @@ pub enum Error {
     InvalidPayee = 24,
     /// The proof's nullifier count differs from the circuit's input count
     WrongNullifierCount = 25,
+    /// The verifier or an association set is over another curve
+    CurveMismatch = 26,
 }
 
 impl From<MerkleError> for Error {
@@ -168,6 +172,8 @@ pub(crate) enum DataKey {
     PolicyFlags,
     /// Privacy key derivation domain. Immutable.
     KdfDomain,
+    /// Curve of the pool's proofs and hashes
+    Curve,
     /// Admin's Global View Key public point `D`, fixed at construction.
     ///
     /// No setter. An admin transfer moves only the admin address, so a former
@@ -263,6 +269,8 @@ impl PoolGvkContract {
     ///
     /// Returns [`Error::InvalidPolicyFlags`] for an unsupported bit,
     /// [`Error::TreeCodeMismatch`] if a tree runs other code,
+    /// [`Error::CurveMismatch`] if the verifier or a tree is over another
+    /// curve than `curve`,
     /// [`Error::WrongExtAmount`] for a negative fee or minimum, or for a fee
     /// and minimum that together exceed the maximum,
     /// [`Error::InvalidGvkMode`] for an unsupported mode,
@@ -272,6 +280,7 @@ impl PoolGvkContract {
         env: Env,
         admin: Address,
         token: Address,
+        curve: Curve,
         verifier: Address,
         asp_membership: Address,
         asp_non_membership: Address,
@@ -283,7 +292,7 @@ impl PoolGvkContract {
         levels: u32,
         policy_flags: u32,
         kdf_domain: String,
-        admin_view_key: BabyJubJubPoint,
+        admin_view_key: EdwardsPoint,
         gvk_mode: u32,
     ) -> Result<(), Error> {
         if !policy::is_valid(policy_flags) {
@@ -293,6 +302,12 @@ impl PoolGvkContract {
             || !runs_wasm(&asp_non_membership, &asp_non_membership_wasm_hash)
         {
             return Err(Error::TreeCodeMismatch);
+        }
+        if ![&verifier, &asp_membership, &asp_non_membership]
+            .into_iter()
+            .all(|c| on_curve(&env, c, curve))
+        {
+            return Err(Error::CurveMismatch);
         }
         if fee < 0 || minimum_deposit_amount < 0 {
             return Err(Error::WrongExtAmount);
@@ -307,10 +322,11 @@ impl PoolGvkContract {
         if !gvk::is_valid(gvk_mode) {
             return Err(Error::InvalidGvkMode);
         }
-        Self::validate_admin_view_key(&env, &admin_view_key)?;
+        Self::validate_admin_view_key(&env, curve, &admin_view_key)?;
         env.storage().persistent().set(&DataKey::Admin, &admin);
         let instance = env.storage().instance();
         instance.set(&DataKey::Token, &token);
+        instance.set(&DataKey::Curve, &curve);
         instance.set(&DataKey::Verifier, &verifier);
         instance.set(&DataKey::ASPMembership, &asp_membership);
         instance.set(&DataKey::ASPNonMembership, &asp_non_membership);
@@ -329,7 +345,7 @@ impl PoolGvkContract {
         instance.set(&DataKey::DepositsPaused, &false);
         totals::init(&env);
 
-        MerkleTreeWithHistory::init(&env, levels)?;
+        MerkleTreeWithHistory::init(&env, curve, levels)?;
 
         Ok(())
     }
@@ -341,12 +357,12 @@ impl PoolGvkContract {
     ///
     /// Requires canonical coordinates, a point on the curve, and `8·D` not the
     /// identity: the same conditions the circuit enforces on every proof.
-    fn validate_admin_view_key(env: &Env, key: &BabyJubJubPoint) -> Result<(), Error> {
-        let modulus = bn256_modulus(env);
+    fn validate_admin_view_key(env: &Env, curve: Curve, key: &EdwardsPoint) -> Result<(), Error> {
+        let modulus = scalar_modulus(env, curve);
         if key.x >= modulus || key.y >= modulus {
             return Err(Error::InvalidAdminViewKey);
         }
-        if !key.is_on_curve() || key.has_small_order() {
+        if !key.is_on_curve(curve) || key.has_small_order(curve) {
             return Err(Error::InvalidAdminViewKey);
         }
         Ok(())
@@ -357,7 +373,7 @@ impl PoolGvkContract {
     /// Read-only and unauthenticated on purpose: `D` is a circuit public
     /// input and is published in every proof, so it is not secret. There is
     /// no corresponding setter — see [`DataKey::AdminViewKey`].
-    pub fn get_admin_view_key(env: &Env) -> Result<BabyJubJubPoint, Error> {
+    pub fn get_admin_view_key(env: &Env) -> Result<EdwardsPoint, Error> {
         env.storage()
             .instance()
             .get(&DataKey::AdminViewKey)
@@ -383,6 +399,18 @@ impl PoolGvkContract {
     /// Get the pool's ASP policy flags.
     pub fn get_policy_flags(env: &Env) -> Result<u32, Error> {
         Self::load_policy_flags(env)
+    }
+
+    /// Returns the curve of the pool's proofs and hashes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NotInitialized`] if the constructor has not run.
+    pub fn get_curve(env: &Env) -> Result<Curve, Error> {
+        env.storage()
+            .instance()
+            .get(&DataKey::Curve)
+            .ok_or(Error::NotInitialized)
     }
 
     fn load_policy_flags(env: &Env) -> Result<u32, Error> {
@@ -620,8 +648,9 @@ impl PoolGvkContract {
     /// # Errors
     ///
     /// Returns [`Error::TreeCodeMismatch`] if the tree does not run the Wasm
-    /// fixed at construction, and [`Error::NotInitialized`] if the admin,
-    /// the hash, or the current tree is not stored.
+    /// fixed at construction, [`Error::CurveMismatch`] if it is over another
+    /// curve than the pool, and [`Error::NotInitialized`] if the admin, the
+    /// hash, the curve, or the current tree is not stored.
     ///
     /// # Panics
     ///
@@ -631,6 +660,9 @@ impl PoolGvkContract {
         let (wasm_hash, _) = Self::get_asp_wasm_hashes(env)?;
         if !runs_wasm(&new_asp_membership, &wasm_hash) {
             return Err(Error::TreeCodeMismatch);
+        }
+        if !on_curve(env, &new_asp_membership, Self::get_curve(env)?) {
+            return Err(Error::CurveMismatch);
         }
         let old_tree = Self::get_asp_membership(env)?;
         env.storage()
@@ -652,8 +684,9 @@ impl PoolGvkContract {
     /// # Errors
     ///
     /// Returns [`Error::TreeCodeMismatch`] if the tree does not run the Wasm
-    /// fixed at construction, and [`Error::NotInitialized`] if the admin,
-    /// the hash, or the current tree is not stored.
+    /// fixed at construction, [`Error::CurveMismatch`] if it is over another
+    /// curve than the pool, and [`Error::NotInitialized`] if the admin, the
+    /// hash, the curve, or the current tree is not stored.
     ///
     /// # Panics
     ///
@@ -666,6 +699,9 @@ impl PoolGvkContract {
         let (_, wasm_hash) = Self::get_asp_wasm_hashes(env)?;
         if !runs_wasm(&new_asp_non_membership, &wasm_hash) {
             return Err(Error::TreeCodeMismatch);
+        }
+        if !on_curve(env, &new_asp_non_membership, Self::get_curve(env)?) {
+            return Err(Error::CurveMismatch);
         }
         let old_tree = Self::get_asp_non_membership(env)?;
         env.storage()
@@ -776,10 +812,10 @@ impl PoolGvkContract {
     }
 
     /// Calculate the public amount from external amount:
-    /// `public_amount = ext_amount` in the BN256 field, wrapping negative
-    /// values to `FIELD_SIZE - |ext_amount|`.
-    fn calculate_public_amount(env: &Env, ext_amount: I256) -> Result<U256, Error> {
-        amounts::calculate_public_amount(env, ext_amount).ok_or(Error::WrongExtAmount)
+    /// `public_amount = ext_amount` in the scalar field, wrapping negative
+    /// values to `r - |ext_amount|`.
+    fn calculate_public_amount(env: &Env, curve: Curve, ext_amount: I256) -> Result<U256, Error> {
+        amounts::calculate_public_amount(env, curve, ext_amount).ok_or(Error::WrongExtAmount)
     }
 
     /// Mark a nullifier as spent. Presence of the key is the spent flag.
@@ -789,9 +825,9 @@ impl PoolGvkContract {
         Ok(())
     }
 
-    /// Reject values outside the canonical BN254 scalar-field range.
-    fn validate_bn256_public_input(value: &U256, modulus: &U256) -> Result<(), Error> {
-        if amounts::is_canonical_bn256_public_input(value, modulus) {
+    /// Reject values outside the canonical scalar-field range.
+    fn validate_public_input(value: &U256, modulus: &U256) -> Result<(), Error> {
+        if amounts::is_canonical_public_input(value, modulus) {
             Ok(())
         } else {
             Err(Error::NonCanonicalPublicInput)
@@ -800,11 +836,11 @@ impl PoolGvkContract {
 
     /// Validate a ciphertext's `r.x`, `r.y`, `c1`, `c2`, `c3` fields.
     fn validate_gvk_ciphertext(ct: &GvkCiphertext, modulus: &U256) -> Result<(), Error> {
-        Self::validate_bn256_public_input(&ct.r.x, modulus)?;
-        Self::validate_bn256_public_input(&ct.r.y, modulus)?;
-        Self::validate_bn256_public_input(&ct.c1, modulus)?;
-        Self::validate_bn256_public_input(&ct.c2, modulus)?;
-        Self::validate_bn256_public_input(&ct.c3, modulus)?;
+        Self::validate_public_input(&ct.r.x, modulus)?;
+        Self::validate_public_input(&ct.r.y, modulus)?;
+        Self::validate_public_input(&ct.c1, modulus)?;
+        Self::validate_public_input(&ct.c2, modulus)?;
+        Self::validate_public_input(&ct.c3, modulus)?;
         Ok(())
     }
 
@@ -813,13 +849,13 @@ impl PoolGvkContract {
     /// The transaction path checks `ext_data_hash` against `hash_ext_data`
     /// before proof verification, so this covers the remaining public-input
     /// values.
-    fn validate_bn256_public_inputs(
+    fn validate_public_inputs(
         _env: &Env,
         proof: &Proof,
         policy_flags: u32,
         modulus: &U256,
     ) -> Result<(), Error> {
-        if !amounts::is_canonical_common_bn256_public_inputs(
+        if !amounts::is_canonical_common_public_inputs(
             &proof.root,
             &proof.public_amount,
             &proof.input_nullifiers,
@@ -874,7 +910,7 @@ impl PoolGvkContract {
     /// `D` always comes from this contract's own immutably-stored
     /// `AdminViewKey`, never from caller-supplied data — there is no `D`
     /// field on `Proof` at all, so a caller cannot influence it.
-    fn verify_proof(env: &Env, proof: &Proof) -> Result<bool, Error> {
+    fn verify_proof(env: &Env, curve: Curve, proof: &Proof) -> Result<bool, Error> {
         let policy_flags = Self::load_policy_flags(env)?;
         let gvk_mode = Self::load_gvk_mode(env)?;
         let admin_view_key = Self::get_admin_view_key(env)?;
@@ -882,9 +918,10 @@ impl PoolGvkContract {
         soroban_utils::extend_contract(env, &verifier);
         let client = CircomGroth16VerifierClient::new(env, &verifier);
         Self::validate_gvk_ciphertext_counts(proof, gvk_mode)?;
-        Self::validate_bn256_public_inputs(env, proof, policy_flags, &bn256_modulus(env))?;
+        Self::validate_public_inputs(env, proof, policy_flags, &scalar_modulus(env, curve))?;
 
-        let mut public_inputs: Vec<Bn254Fr> = Vec::new(env);
+        let ext_data_hash = U256::from_be_bytes(env, proof.ext_data_hash.as_ref());
+        let mut public_inputs: Vec<U256> = Vec::new(env);
 
         // Ciphertext tail: input ciphertexts (traceable only) then output
         // ciphertexts, field-major (all R pairs, then all c1s, c2s, c3s).
@@ -896,65 +933,41 @@ impl PoolGvkContract {
             ciphertexts.push_back(ct);
         }
         for ct in ciphertexts.iter() {
-            public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(env, &ct.r.x)));
-            public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(env, &ct.r.y)));
+            public_inputs.push_back(ct.r.x.clone());
+            public_inputs.push_back(ct.r.y.clone());
         }
         for ct in ciphertexts.iter() {
-            public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(env, &ct.c1)));
+            public_inputs.push_back(ct.c1.clone());
         }
         for ct in ciphertexts.iter() {
-            public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(env, &ct.c2)));
+            public_inputs.push_back(ct.c2.clone());
         }
         for ct in ciphertexts.iter() {
-            public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(env, &ct.c3)));
+            public_inputs.push_back(ct.c3.clone());
         }
 
         // Declared public inputs: D, nonce, root, publicAmount, extDataHash,
         // inputNullifier[], outputCommitment[]. `nonce` reuses
         // `ext_data_hash` (already checked equal by `internal_transact`).
-        public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(
-            env,
-            &admin_view_key.x,
-        )));
-        public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(
-            env,
-            &admin_view_key.y,
-        )));
-        public_inputs.push_back(Bn254Fr::from_bytes(proof.ext_data_hash.clone()));
-        public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(
-            env,
-            &proof.root,
-        )));
-        public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(
-            env,
-            &proof.public_amount,
-        )));
-        public_inputs.push_back(Bn254Fr::from_bytes(proof.ext_data_hash.clone()));
+        public_inputs.push_back(admin_view_key.x.clone());
+        public_inputs.push_back(admin_view_key.y.clone());
+        public_inputs.push_back(ext_data_hash.clone());
+        public_inputs.push_back(proof.root.clone());
+        public_inputs.push_back(proof.public_amount.clone());
+        public_inputs.push_back(ext_data_hash.clone());
         for nullifier in proof.input_nullifiers.iter() {
-            public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(env, &nullifier)));
+            public_inputs.push_back(nullifier);
         }
-        public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(
-            env,
-            &proof.output_commitment0,
-        )));
-        public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(
-            env,
-            &proof.output_commitment1,
-        )));
+        public_inputs.push_back(proof.output_commitment0.clone());
+        public_inputs.push_back(proof.output_commitment1.clone());
         if policy::requires_membership_proofs(policy_flags) {
             for _ in 0..proof.input_nullifiers.len() {
-                public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(
-                    env,
-                    &proof.asp_membership_root,
-                )));
+                public_inputs.push_back(proof.asp_membership_root.clone());
             }
         }
         if policy::requires_non_membership_proofs(policy_flags) {
             for _ in 0..proof.input_nullifiers.len() {
-                public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(
-                    env,
-                    &proof.asp_non_membership_root,
-                )));
+                public_inputs.push_back(proof.asp_non_membership_root.clone());
             }
         }
 
@@ -1025,6 +1038,7 @@ impl PoolGvkContract {
         ext_data: ExtData,
         sender: &Address,
     ) -> Result<(), Error> {
+        let curve = Self::get_curve(env)?;
         let zero = I256::from_i32(env, 0);
 
         // 1. Deposit pause, cap, minimum, and i128 range check
@@ -1071,7 +1085,7 @@ impl PoolGvkContract {
         // `ExtData` on the same pool share a nonce. The per-note salt keeps the
         // ephemeral scalar distinct.
         let token = Self::get_token(env)?;
-        let ext_hash = hash_ext_data(env, &ext_data, &token);
+        let ext_hash = hash_ext_data(env, curve, &ext_data, &token);
         if ext_hash != proof.ext_data_hash {
             return Err(Error::WrongExtHash);
         }
@@ -1083,7 +1097,8 @@ impl PoolGvkContract {
             .to_i128()
             .and_then(|amount| amount.checked_sub(fee))
             .ok_or(Error::WrongExtAmount)?;
-        let expected_public_amount = Self::calculate_public_amount(env, I256::from_i128(env, net))?;
+        let expected_public_amount =
+            Self::calculate_public_amount(env, curve, I256::from_i128(env, net))?;
         if proof.public_amount != expected_public_amount {
             return Err(Error::WrongExtAmount);
         }
@@ -1124,7 +1139,7 @@ impl PoolGvkContract {
 
         // 7. ZK proof verification (includes the GVK ciphertext-count and
         // canonical-range checks)
-        if !Self::verify_proof(env, &proof)? {
+        if !Self::verify_proof(env, curve, &proof)? {
             return Err(Error::InvalidProof);
         }
 
@@ -1140,6 +1155,7 @@ impl PoolGvkContract {
         // 9. Insert new commitments into Merkle tree
         let (idx_0, idx_1) = MerkleTreeWithHistory::insert_two_leaves(
             env,
+            curve,
             proof.output_commitment0.clone(),
             proof.output_commitment1.clone(),
         )?;

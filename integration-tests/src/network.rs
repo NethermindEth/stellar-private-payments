@@ -71,6 +71,9 @@ impl ClassicAsset {
 pub struct LocalNetwork {
     rpc_url: String,
     admin: TestKeypair,
+    /// Curve of every contract this network deploys, and of its GVK
+    /// authority key.
+    curve: Curve,
     gvk_authority: GvkAuthoritySetting,
 }
 
@@ -92,10 +95,12 @@ impl LocalNetwork {
     /// Connect to the local network, waiting until it reports healthy, and
     /// fund a fresh account for this instance's own bootstrap needs.
     pub async fn start() -> Result<Self> {
+        let curve = Curve::default();
         let network = Self {
             rpc_url: format!("http://localhost:{RPC_PORT}/rpc"),
             admin: TestKeypair::generate(),
-            gvk_authority: GvkAuthoritySetting::generate(Curve::Bn254)?,
+            curve,
+            gvk_authority: GvkAuthoritySetting::generate(curve)?,
         };
         network.wait_healthy().await?;
         network.fund(&network.admin.address()).await?;
@@ -196,7 +201,8 @@ impl LocalNetwork {
             .collect();
 
         let mut key = format!(
-            "{max_deposit}-{fee}-{min_deposit}-{asp_levels}-{pool_levels}-{}",
+            "{}-{max_deposit}-{fee}-{min_deposit}-{asp_levels}-{pool_levels}-{}",
+            self.curve,
             pool_specs.join(",")
         );
         if let Some(scope) = scope {
@@ -226,6 +232,7 @@ impl LocalNetwork {
             .args(["--min-deposit", &min_deposit.to_string()])
             .args(["--max-deposit", &max_deposit.to_string()])
             .args(["--kdf-domain", KDF_DOMAIN])
+            .args(["--curve", self.curve.name()])
             .current_dir(&root);
         for spec in &pool_specs {
             command.args(["--pool", spec]);
@@ -363,6 +370,7 @@ impl LocalNetwork {
             .await?
             .sequence;
         let id = deploy_tree(
+            self.curve,
             deployer_secret,
             "asp_membership",
             &["--levels", &levels.to_string()],
@@ -374,7 +382,7 @@ impl LocalNetwork {
     /// Deploys an ASP non-membership contract that the deployer administers,
     /// and returns the contract id.
     pub async fn deploy_asp_non_membership(&self, deployer_secret: &str) -> Result<String> {
-        deploy_tree(deployer_secret, "asp_non_membership", &[]).await
+        deploy_tree(self.curve, deployer_secret, "asp_non_membership", &[]).await
     }
 
     pub async fn update_asp_membership(
@@ -606,9 +614,14 @@ async fn deploy_asset_contract(issuer: &TestKeypair, code: &str) -> Result<Strin
         .context("parse contract id from stellar contract asset deploy output")
 }
 
-/// Deploys `target/stellar/<name>.wasm` with the deployer as its admin and
-/// `args` after the admin, and returns the contract id.
-async fn deploy_tree(deployer_secret: &str, name: &str, args: &[&str]) -> Result<String> {
+/// Deploys `target/stellar/<name>.wasm` on `curve` with the deployer as its
+/// admin and `args` after the curve, and returns the contract id.
+async fn deploy_tree(
+    curve: Curve,
+    deployer_secret: &str,
+    name: &str,
+    args: &[&str],
+) -> Result<String> {
     let admin =
         TestKeypair::from_seed(ed25519::PrivateKey::from_string(deployer_secret)?.0).address();
     let output = Command::new("stellar")
@@ -616,7 +629,7 @@ async fn deploy_tree(deployer_secret: &str, name: &str, args: &[&str]) -> Result
         .arg(repo_root().join(format!("target/stellar/{name}.wasm")))
         .args(["--source-account", deployer_secret])
         .args(["--network", STELLAR_CLI_NETWORK])
-        .args(["--", "--admin", &admin])
+        .args(["--", "--admin", &admin, "--curve", contract_curve(curve)])
         .args(args)
         .output()
         .await
@@ -630,6 +643,13 @@ async fn deploy_tree(deployer_secret: &str, name: &str, args: &[&str]) -> Result
     }
     extract_contract_id(&String::from_utf8_lossy(&output.stdout))
         .context("parse contract id from stellar contract deploy output")
+}
+
+/// The contracts' `Curve` variant for `curve`.
+fn contract_curve(curve: Curve) -> &'static str {
+    match curve {
+        Curve::Bn254 => "Bn254",
+    }
 }
 
 /// A fresh `--local` network never instantiates the native XLM SAC (unlike

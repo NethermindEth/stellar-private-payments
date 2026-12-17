@@ -4,7 +4,7 @@ extern crate alloc;
 
 use crate::{
     Error, ExtData, PoolGvkContract, PoolGvkContractClient, Proof,
-    gvk::{self, BabyJubJubPoint, GvkCiphertext, TRACEABLE, VIEW_ONLY},
+    gvk::{self, EdwardsPoint, GvkCiphertext, TRACEABLE, VIEW_ONLY},
     hash_ext_data,
     merkle_with_history::{MerkleDataKey, MerkleTreeWithHistory, TreeState},
     policy,
@@ -19,7 +19,7 @@ use asp_membership::{ASPMembership, ASPMembershipClient};
 use asp_non_membership::{ASPNonMembership, ASPNonMembershipClient};
 use circom_groth16_verifier::{CircomGroth16Verifier, Groth16Proof};
 use circuits::circom_compat::CircomReduction;
-use contract_types::VerificationKeyBytes;
+use contract_types::{Curve, VerificationKeyBytes};
 use pool_core::{
     events::{
         AspMembershipUpdated, AspNonMembershipUpdated, DepositPauseChanged, DepositPauseRepeated,
@@ -29,9 +29,8 @@ use pool_core::{
 };
 use soroban_sdk::{
     Address, Bytes, BytesN, ConstructorArgs, ContractExecutable, ContractExecutableRef, Env,
-    Executable, I256, IntoVal, InvokeError, String, Symbol, U256, Val, Vec, contract,
-    contracterror, contractimpl, contracttype,
-    crypto::bn254::{Bn254G1Affine as G1Affine, Bn254G2Affine as G2Affine},
+    Executable, I256, IntoVal, String, Symbol, U256, Val, Vec, contract, contracterror,
+    contractimpl, contracttype,
     testutils::{
         Address as _, Deployer as _, Events, MockAuth, MockAuthInvoke, storage::Persistent as _,
     },
@@ -39,9 +38,10 @@ use soroban_sdk::{
 };
 use soroban_utils::{
     MAX_EXTENSION_LEDGERS,
-    constants::bn256_modulus,
+    constants::scalar_modulus,
     utils::{AcceptingVerifier, MockToken},
 };
+use zk_primitives::edwards::{BabyJubJub, EdwardsParams};
 
 /// Number of levels for the ASP Membership Merkle tree in tests
 const ASP_MEMBERSHIP_LEVELS: u32 = 8;
@@ -60,8 +60,8 @@ fn test_env() -> Env {
     }
 }
 
-fn mk_point(env: &Env, x: u32, y: u32) -> BabyJubJubPoint {
-    BabyJubJubPoint {
+fn mk_point(env: &Env, x: u32, y: u32) -> EdwardsPoint {
+    EdwardsPoint {
         x: U256::from_u32(env, x),
         y: U256::from_u32(env, y),
     }
@@ -77,20 +77,20 @@ fn u256_from_ark(env: &Env, v: ArkFr) -> U256 {
     U256::from_be_bytes(env, &Bytes::from_slice(env, &v.into_bigint().to_bytes_be()))
 }
 
-fn ark_point(env: &Env, x: ArkFr, y: ArkFr) -> BabyJubJubPoint {
-    BabyJubJubPoint {
+fn ark_point(env: &Env, x: ArkFr, y: ArkFr) -> EdwardsPoint {
+    EdwardsPoint {
         x: u256_from_ark(env, x),
         y: u256_from_ark(env, y),
     }
 }
 
 /// A valid admin view key.
-fn base8_key(env: &Env) -> BabyJubJubPoint {
+fn base8_key(env: &Env) -> EdwardsPoint {
     ark_point(env, BASE8_X, BASE8_Y)
 }
 
 /// A valid admin view key distinct from [`base8_key`].
-fn neg_base8_key(env: &Env) -> BabyJubJubPoint {
+fn neg_base8_key(env: &Env) -> EdwardsPoint {
     ark_point(env, -BASE8_X, BASE8_Y)
 }
 
@@ -111,11 +111,13 @@ struct TestSetup {
 fn setup_test_contracts(env: &Env) -> TestSetup {
     let admin = Address::generate(env);
 
-    let asp_membership_address =
-        env.register(ASPMembership, (admin.clone(), ASP_MEMBERSHIP_LEVELS));
+    let asp_membership_address = env.register(
+        ASPMembership,
+        (admin.clone(), Curve::Bn254, ASP_MEMBERSHIP_LEVELS),
+    );
     let asp_membership_client = ASPMembershipClient::new(env, &asp_membership_address);
 
-    let asp_non_membership_address = env.register(ASPNonMembership, (admin.clone(),));
+    let asp_non_membership_address = env.register(ASPNonMembership, (admin.clone(), Curve::Bn254));
     let asp_non_membership_client = ASPNonMembershipClient::new(env, &asp_non_membership_address);
 
     let verifier_address = env.register(CircomGroth16Verifier, ());
@@ -156,7 +158,7 @@ fn register_pool_gvk(
     maximum_deposit_amount: U256,
     levels: u32,
     policy_flags: u32,
-    admin_view_key: BabyJubJubPoint,
+    admin_view_key: EdwardsPoint,
     gvk_mode: u32,
 ) -> Address {
     register_pool_with(
@@ -197,7 +199,7 @@ fn register_pool_with(
     maximum_deposit_amount: U256,
     levels: u32,
     policy_flags: u32,
-    admin_view_key: BabyJubJubPoint,
+    admin_view_key: EdwardsPoint,
     gvk_mode: u32,
 ) -> Address {
     // 15 arguments, past the 13 a `ConstructorArgs` tuple holds.
@@ -205,6 +207,7 @@ fn register_pool_with(
         env,
         setup.admin.into_val(env),
         setup.token.into_val(env),
+        Curve::Bn254.into_val(env),
         setup.verifier.into_val(env),
         setup.asp_membership_address.into_val(env),
         setup.asp_non_membership_address.into_val(env),
@@ -260,6 +263,7 @@ fn pool_gvk_constructor_sets_state() {
     assert_eq!(stored_admin, setup.admin);
     assert_eq!(stored_max, max);
     assert_eq!(root_index, 0);
+    assert_eq!(pool.get_curve(), Curve::Bn254);
     assert_eq!(pool.get_admin_view_key(), admin_view_key);
     assert_eq!(pool.get_gvk_mode(), TRACEABLE);
     assert_eq!(pool.get_kdf_domain(), String::from_str(&env, KDF_DOMAIN));
@@ -352,7 +356,7 @@ fn pool_gvk_constructor_rejects_invalid_gvk_mode() {
     );
 }
 
-fn register_with_admin_view_key(env: &Env, key: BabyJubJubPoint) -> Address {
+fn register_with_admin_view_key(env: &Env, key: EdwardsPoint) -> Address {
     let setup = setup_test_contracts(env);
     register_pool_gvk(
         env,
@@ -367,7 +371,7 @@ fn register_with_admin_view_key(env: &Env, key: BabyJubJubPoint) -> Address {
 
 /// `1/sqrt(a)`: the order-4 points are `(±1/sqrt(a), 0)`.
 fn order_four_x() -> ArkFr {
-    ArkFr::from(gvk::CURVE_A)
+    BabyJubJub::A
         .sqrt()
         .and_then(|s| s.inverse())
         .expect("a is a nonzero square")
@@ -379,7 +383,7 @@ const ORDER_EIGHT_X: ArkFr =
 const ORDER_EIGHT_Y: ArkFr =
     MontFp!("4826523245007015323400664741523384119579596407052839571721035538011798951543");
 
-fn order_eight_point(env: &Env, neg_x: bool, neg_y: bool) -> BabyJubJubPoint {
+fn order_eight_point(env: &Env, neg_x: bool, neg_y: bool) -> EdwardsPoint {
     let x = if neg_x { -ORDER_EIGHT_X } else { ORDER_EIGHT_X };
     let y = if neg_y { -ORDER_EIGHT_Y } else { ORDER_EIGHT_Y };
     ark_point(env, x, y)
@@ -395,8 +399,8 @@ fn order_eight_point(env: &Env, neg_x: bool, neg_y: bool) -> BabyJubJubPoint {
 fn pool_gvk_constructor_rejects_non_canonical_admin_view_key_x() {
     let env = test_env();
     let key = base8_key(&env);
-    let key = BabyJubJubPoint {
-        x: key.x.add(&bn256_modulus(&env)),
+    let key = EdwardsPoint {
+        x: key.x.add(&scalar_modulus(&env, Curve::Bn254)),
         y: key.y,
     };
     register_with_admin_view_key(&env, key);
@@ -407,9 +411,9 @@ fn pool_gvk_constructor_rejects_non_canonical_admin_view_key_x() {
 fn pool_gvk_constructor_rejects_non_canonical_admin_view_key_y() {
     let env = test_env();
     let key = base8_key(&env);
-    let key = BabyJubJubPoint {
+    let key = EdwardsPoint {
         x: key.x,
-        y: key.y.add(&bn256_modulus(&env)),
+        y: key.y.add(&scalar_modulus(&env, Curve::Bn254)),
     };
     register_with_admin_view_key(&env, key);
 }
@@ -500,10 +504,10 @@ fn has_small_order_matches_the_eight_torsion() {
         order_eight_point(&env, true, true),
     ];
     for p in &torsion {
-        assert!(p.is_on_curve() && p.has_small_order());
+        assert!(p.is_on_curve(Curve::Bn254) && p.has_small_order(Curve::Bn254));
     }
-    assert!(!base8_key(&env).has_small_order());
-    assert!(!neg_base8_key(&env).has_small_order());
+    assert!(!base8_key(&env).has_small_order(Curve::Bn254));
+    assert!(!neg_base8_key(&env).has_small_order(Curve::Bn254));
 }
 
 #[test]
@@ -790,7 +794,7 @@ fn pool_gvk_update_asp_membership_transfers_control() {
     let new_asp_membership = deploy_same_code(
         &env,
         &setup.asp_membership_address,
-        (setup.admin.clone(), ASP_MEMBERSHIP_LEVELS),
+        (setup.admin.clone(), Curve::Bn254, ASP_MEMBERSHIP_LEVELS),
     );
     pool.update_asp_membership(&new_asp_membership);
 
@@ -822,7 +826,7 @@ fn pool_gvk_update_asp_non_membership_transfers_control() {
     let new_asp_non_membership = deploy_same_code(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(),),
+        (setup.admin.clone(), Curve::Bn254),
     );
     pool.update_asp_non_membership(&new_asp_non_membership);
 
@@ -894,6 +898,7 @@ fn constructor_refuses_an_allowlist_of_another_code() {
         &env,
         setup.admin.into_val(&env),
         setup.token.into_val(&env),
+        Curve::Bn254.into_val(&env),
         setup.verifier.into_val(&env),
         setup.asp_membership_address.into_val(&env),
         setup.asp_non_membership_address.into_val(&env),
@@ -924,6 +929,7 @@ fn constructor_refuses_a_blocklist_of_another_code() {
         &env,
         setup.admin.into_val(&env),
         setup.token.into_val(&env),
+        Curve::Bn254.into_val(&env),
         setup.verifier.into_val(&env),
         setup.asp_membership_address.into_val(&env),
         setup.asp_non_membership_address.into_val(&env),
@@ -939,6 +945,70 @@ fn constructor_refuses_a_blocklist_of_another_code() {
         VIEW_ONLY.into_val(&env),
     ];
     env.register(PoolGvkContract, args);
+}
+
+/// This test is skipped under Miri because the panic formatting path triggers
+/// undefined behavior in the `ethnum` crate's unsafe formatting code.
+/// See: https://github.com/nlordell/ethnum-rs/issues/34
+#[test]
+#[cfg_attr(miri, ignore)]
+#[should_panic(expected = "Error(Contract, #26)")]
+fn constructor_refuses_a_verifier_without_a_curve() {
+    let env = test_env();
+    let mut setup = setup_test_contracts(&env);
+    setup.verifier = env.register(MockToken, ());
+    register_pool_gvk(
+        &env,
+        &setup,
+        U256::from_u32(&env, 1000),
+        3,
+        0,
+        base8_key(&env),
+        VIEW_ONLY,
+    );
+}
+
+/// This test is skipped under Miri because the panic formatting path triggers
+/// undefined behavior in the `ethnum` crate's unsafe formatting code.
+/// See: https://github.com/nlordell/ethnum-rs/issues/34
+#[test]
+#[cfg_attr(miri, ignore)]
+#[should_panic(expected = "Error(Contract, #26)")]
+fn constructor_refuses_an_allowlist_without_a_curve() {
+    let env = test_env();
+    let mut setup = setup_test_contracts(&env);
+    // Passed with its own hash, `MockToken` passes the code check.
+    setup.asp_membership_address = env.register(MockToken, ());
+    register_pool_gvk(
+        &env,
+        &setup,
+        U256::from_u32(&env, 1000),
+        3,
+        0,
+        base8_key(&env),
+        VIEW_ONLY,
+    );
+}
+
+/// This test is skipped under Miri because the panic formatting path triggers
+/// undefined behavior in the `ethnum` crate's unsafe formatting code.
+/// See: https://github.com/nlordell/ethnum-rs/issues/34
+#[test]
+#[cfg_attr(miri, ignore)]
+#[should_panic(expected = "Error(Contract, #26)")]
+fn constructor_refuses_a_blocklist_without_a_curve() {
+    let env = test_env();
+    let mut setup = setup_test_contracts(&env);
+    setup.asp_non_membership_address = env.register(MockToken, ());
+    register_pool_gvk(
+        &env,
+        &setup,
+        U256::from_u32(&env, 1000),
+        3,
+        0,
+        base8_key(&env),
+        VIEW_ONLY,
+    );
 }
 
 /// This test is skipped under Miri because the panic formatting path triggers
@@ -1105,7 +1175,7 @@ fn update_asp_membership_publishes_the_old_and_new_tree() {
     let new_tree = deploy_same_code(
         &env,
         &setup.asp_membership_address,
-        (setup.admin.clone(), ASP_MEMBERSHIP_LEVELS),
+        (setup.admin.clone(), Curve::Bn254, ASP_MEMBERSHIP_LEVELS),
     );
 
     pool.update_asp_membership(&new_tree);
@@ -1131,7 +1201,7 @@ fn update_asp_non_membership_publishes_the_old_and_new_tree() {
     let new_tree = deploy_same_code(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(),),
+        (setup.admin.clone(), Curve::Bn254),
     );
 
     pool.update_asp_non_membership(&new_tree);
@@ -1163,12 +1233,12 @@ fn update_asp_membership_checks_only_the_membership_hash() {
     let allowlist = deploy_same_code(
         &env,
         &setup.asp_membership_address,
-        (setup.admin.clone(), ASP_MEMBERSHIP_LEVELS),
+        (setup.admin.clone(), Curve::Bn254, ASP_MEMBERSHIP_LEVELS),
     );
     let blocklist = deploy_same_code(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(),),
+        (setup.admin.clone(), Curve::Bn254),
     );
 
     assert_eq!(pool.try_update_asp_membership(&allowlist), Ok(Ok(())));
@@ -1195,12 +1265,12 @@ fn update_asp_non_membership_checks_only_the_non_membership_hash() {
     let allowlist = deploy_same_code(
         &env,
         &setup.asp_membership_address,
-        (setup.admin.clone(), ASP_MEMBERSHIP_LEVELS),
+        (setup.admin.clone(), Curve::Bn254, ASP_MEMBERSHIP_LEVELS),
     );
     let blocklist = deploy_same_code(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(),),
+        (setup.admin.clone(), Curve::Bn254),
     );
 
     assert_eq!(pool.try_update_asp_non_membership(&blocklist), Ok(Ok(())));
@@ -1246,7 +1316,7 @@ fn mk_ext_data(env: &Env, recipient: Address, ext_amount: i32) -> ExtData {
 /// the real `hash_ext_data` inside `pool`'s contract frame rather than
 /// reimplementing the encoding.
 fn compute_ext_hash(env: &Env, pool: &Address, token: &Address, ext: &ExtData) -> BytesN<32> {
-    env.as_contract(pool, || hash_ext_data(env, ext, token))
+    env.as_contract(pool, || hash_ext_data(env, Curve::Bn254, ext, token))
 }
 
 /// Create a mock Groth16 proof for testing: a dummy proof with valid curve
@@ -1271,9 +1341,9 @@ fn mk_mock_groth16_proof(env: &Env) -> Groth16Proof {
     };
 
     Groth16Proof {
-        a: G1Affine::from_array(env, &g1_bytes),
-        b: G2Affine::from_array(env, &g2_bytes),
-        c: G1Affine::from_array(env, &g1_bytes),
+        a: Bytes::from_array(env, &g1_bytes),
+        b: Bytes::from_array(env, &g2_bytes),
+        c: Bytes::from_array(env, &g1_bytes),
     }
 }
 
@@ -1437,7 +1507,7 @@ fn assert_policy_transact_skips_ignored_asp_root_validation(flags: u32, nullifie
     let sender = Address::generate(&env);
 
     let (member_root, non_member_root) = asp_roots(&setup);
-    let non_canonical = bn256_modulus(&env);
+    let non_canonical = scalar_modulus(&env, Curve::Bn254);
     let (asp_membership_root, asp_non_membership_root) = match flags {
         0u32 => (non_canonical.clone(), non_canonical),
         policy::ALLOWLIST_BIT => (member_root, non_canonical),
@@ -1650,7 +1720,7 @@ fn transact_bounds_withdrawals_to_i128() {
     let (member_root, non_member_root) = asp_roots(&setup);
     env.mock_all_auths();
 
-    let r = bn256_modulus(&env);
+    let r = scalar_modulus(&env, Curve::Bn254);
     let cases = [
         (
             I256::from_i128(&env, i128::MIN),
@@ -1714,7 +1784,7 @@ fn transact_rejects_non_canonical_nullifier() {
         root,
         input_nullifiers: {
             let mut v: Vec<U256> = Vec::new(&env);
-            v.push_back(bn256_modulus(&env));
+            v.push_back(scalar_modulus(&env, Curve::Bn254));
             v.push_back(U256::from_u32(&env, 0x07));
             v
         },
@@ -1760,7 +1830,7 @@ fn transact_rejects_non_canonical_output_commitment() {
         proof: mk_mock_groth16_proof(&env),
         root,
         input_nullifiers: mk_nullifiers(&env, 0xEE),
-        output_commitment0: bn256_modulus(&env),
+        output_commitment0: scalar_modulus(&env, Curve::Bn254),
         output_commitment1: U256::from_u32(&env, 0x08),
         public_amount: U256::from_u32(&env, 0),
         ext_data_hash: ext_hash,
@@ -1807,11 +1877,11 @@ fn transact_does_not_reject_boundary_canonical_public_input() {
         root,
         input_nullifiers: {
             let mut v: Vec<U256> = Vec::new(&env);
-            v.push_back(bn256_modulus(&env).sub(&one).sub(&one));
-            v.push_back(bn256_modulus(&env).sub(&one));
+            v.push_back(scalar_modulus(&env, Curve::Bn254).sub(&one).sub(&one));
+            v.push_back(scalar_modulus(&env, Curve::Bn254).sub(&one));
             v
         },
-        output_commitment0: bn256_modulus(&env).sub(&one),
+        output_commitment0: scalar_modulus(&env, Curve::Bn254).sub(&one),
         output_commitment1: U256::from_u32(&env, 0x08),
         public_amount: U256::from_u32(&env, 0),
         ext_data_hash: ext_hash,
@@ -1885,7 +1955,7 @@ fn transact_accepts_a_previous_asp_membership_root() {
         VIEW_ONLY,
     );
     // Checked after the ASP roots, so reaching it means the stale root passed.
-    proof.output_commitment0 = bn256_modulus(&env);
+    proof.output_commitment0 = scalar_modulus(&env, Curve::Bn254);
 
     assert!(matches!(
         pool.try_transact(&proof, &ext, &Address::generate(&env)),
@@ -1925,7 +1995,7 @@ fn transact_rejects_an_evicted_asp_membership_root() {
         0xB9,
         VIEW_ONLY,
     );
-    proof.output_commitment0 = bn256_modulus(&env);
+    proof.output_commitment0 = scalar_modulus(&env, Curve::Bn254);
 
     assert!(matches!(
         pool.try_transact(&proof, &ext, &Address::generate(&env)),
@@ -1966,7 +2036,7 @@ fn transact_rejects_a_blocklist_root_one_insert_old() {
         0xBA,
         VIEW_ONLY,
     );
-    proof.output_commitment0 = bn256_modulus(&env);
+    proof.output_commitment0 = scalar_modulus(&env, Curve::Bn254);
 
     let err = pool
         .try_transact(&proof, &ext, &Address::generate(&env))
@@ -2067,7 +2137,7 @@ fn mk_proof_stopping_after_the_asp_checks(
         nullifier,
         VIEW_ONLY,
     );
-    proof.output_commitment0 = bn256_modulus(env);
+    proof.output_commitment0 = scalar_modulus(env, Curve::Bn254);
     (proof, ext)
 }
 
@@ -2093,7 +2163,7 @@ fn the_pool_refuses_an_allowlist_whose_code_changed() {
     let (allowlist, owner) = deploy_by_reference(
         &env,
         &setup.asp_membership_address,
-        (setup.admin.clone(), ASP_MEMBERSHIP_LEVELS),
+        (setup.admin.clone(), Curve::Bn254, ASP_MEMBERSHIP_LEVELS),
     );
     pool.update_asp_membership(&allowlist);
     let (proof, ext) = mk_proof_stopping_after_the_asp_checks(&env, &setup, &pool, 0xBB);
@@ -2142,7 +2212,7 @@ fn the_pool_refuses_a_blocklist_whose_code_changed() {
     let (blocklist, owner) = deploy_by_reference(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(),),
+        (setup.admin.clone(), Curve::Bn254),
     );
     pool.update_asp_non_membership(&blocklist);
     let (proof, ext) = mk_proof_stopping_after_the_asp_checks(&env, &setup, &pool, 0xBC);
@@ -2191,7 +2261,7 @@ fn transact_ignores_the_code_of_a_tree_the_policy_skips() {
     let (blocklist, owner) = deploy_by_reference(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(),),
+        (setup.admin.clone(), Curve::Bn254),
     );
     pool.update_asp_non_membership(&blocklist);
     ReferenceOwnerClient::new(&env, &owner).point(&wasm_hash(&setup.verifier));
@@ -2225,7 +2295,7 @@ fn a_swap_and_restore_forges_a_root_the_pool_accepts() {
     let (blocklist, owner) = deploy_by_reference(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(),),
+        (setup.admin.clone(), Curve::Bn254),
     );
     pool.update_asp_non_membership(&blocklist);
     let forged = U256::from_u32(&env, 0xF0);
@@ -2249,7 +2319,7 @@ fn a_swap_and_restore_forges_a_root_the_pool_accepts() {
         0xBE,
         VIEW_ONLY,
     );
-    proof.output_commitment0 = bn256_modulus(&env);
+    proof.output_commitment0 = scalar_modulus(&env, Curve::Bn254);
     assert_eq!(
         pool.try_transact(&proof, &ext, &Address::generate(&env)),
         Err(Ok(Error::NonCanonicalPublicInput))
@@ -2452,7 +2522,7 @@ fn transact_rejects_non_canonical_gvk_ciphertext_field() {
             gvk_mode,
         );
         let mut bad_output = proof.output_gvk_ciphertexts.get(0).expect("output ct 0");
-        bad_output.c1 = bn256_modulus(&env);
+        bad_output.c1 = scalar_modulus(&env, Curve::Bn254);
         proof.output_gvk_ciphertexts.set(0, bad_output);
 
         assert!(
@@ -2497,7 +2567,7 @@ fn transact_does_not_reject_boundary_canonical_gvk_ciphertext_field() {
         VIEW_ONLY,
     );
     let mut boundary_output = proof.output_gvk_ciphertexts.get(0).expect("output ct 0");
-    boundary_output.c1 = bn256_modulus(&env).sub(&one);
+    boundary_output.c1 = scalar_modulus(&env, Curve::Bn254).sub(&one);
     proof.output_gvk_ciphertexts.set(0, boundary_output);
 
     assert!(matches!(
@@ -2521,7 +2591,7 @@ fn transact_does_not_reject_boundary_canonical_gvk_ciphertext_field() {
 fn transact_with_admin_view_key(
     env: &Env,
     setup: &TestSetup,
-    admin_view_key: BabyJubJubPoint,
+    admin_view_key: EdwardsPoint,
     member_root: U256,
     non_member_root: U256,
 ) -> bool {
@@ -2715,8 +2785,6 @@ impl ReservedPoolAddress {
 /// (whose VK is embedded at compile time, fixed workspace-wide to an
 /// 11-public-input policy circuit), this lets each test prove against its
 /// own toy circuit sized to match a specific GVK public-input vector.
-/// Test-only scaffolding: the pairing-check logic is a duplicate of
-/// `circom_groth16_verifier::verify_with_vk`, which is private to its crate.
 #[contract]
 struct TestVerifier;
 
@@ -2728,53 +2796,21 @@ impl TestVerifier {
             .set(&soroban_sdk::symbol_short!("vk"), &vk);
     }
 
+    pub fn get_curve(_env: Env) -> Curve {
+        Curve::Bn254
+    }
+
     pub fn verify(
         env: Env,
         proof: Groth16Proof,
-        public_inputs: Vec<soroban_sdk::crypto::bn254::Bn254Fr>,
+        public_inputs: Vec<U256>,
     ) -> Result<bool, contract_types::Groth16Error> {
-        use contract_types::Groth16Error;
-
         let vk: VerificationKeyBytes = env
             .storage()
             .instance()
             .get(&soroban_sdk::symbol_short!("vk"))
             .expect("TestVerifier not initialized");
-        let mut ic: Vec<G1Affine> = Vec::new(&env);
-        for bytes in vk.ic.iter() {
-            ic.push_back(G1Affine::from_bytes(bytes));
-        }
-        let alpha = G1Affine::from_bytes(vk.alpha);
-        let beta = G2Affine::from_bytes(vk.beta);
-        let gamma = G2Affine::from_bytes(vk.gamma);
-        let delta = G2Affine::from_bytes(vk.delta);
-
-        let bn = env.crypto().bn254();
-        if public_inputs.len().checked_add(1) != Some(ic.len()) {
-            return Err(Groth16Error::MalformedPublicInputs);
-        }
-        let mut vk_x = ic.get(0).ok_or(Groth16Error::MalformedPublicInputs)?;
-        for i in 0..public_inputs.len() {
-            let s = public_inputs
-                .get(i)
-                .ok_or(Groth16Error::MalformedPublicInputs)?;
-            let ic_idx = i
-                .checked_add(1)
-                .ok_or(Groth16Error::MalformedPublicInputs)?;
-            let v = ic.get(ic_idx).ok_or(Groth16Error::MalformedPublicInputs)?;
-            let prod = bn.g1_mul(&v, &s);
-            vk_x = bn.g1_add(&vk_x, &prod);
-        }
-
-        #[allow(clippy::arithmetic_side_effects)]
-        let neg_a = -proof.a;
-        let g1_points = soroban_sdk::vec![&env, neg_a, alpha, vk_x, proof.c];
-        let g2_points = soroban_sdk::vec![&env, proof.b, beta, gamma, delta];
-        if bn.pairing_check(g1_points, g2_points) {
-            Ok(true)
-        } else {
-            Err(Groth16Error::InvalidProof)
-        }
+        circom_groth16_verifier::verify_with_key_bytes(&env, &vk, proof, public_inputs)
     }
 }
 
@@ -2808,18 +2844,9 @@ fn seeded_rng() -> StdRng {
 
 fn groth16_proof_from_ark(env: &Env, proof: &ArkProof<Bn254>) -> Groth16Proof {
     Groth16Proof {
-        a: G1Affine::from_bytes(BytesN::from_array(
-            env,
-            &soroban_utils::g1_bytes_from_ark(proof.a),
-        )),
-        b: G2Affine::from_bytes(BytesN::from_array(
-            env,
-            &soroban_utils::g2_bytes_from_ark(proof.b),
-        )),
-        c: G1Affine::from_bytes(BytesN::from_array(
-            env,
-            &soroban_utils::g1_bytes_from_ark(proof.c),
-        )),
+        a: Bytes::from_array(env, &soroban_utils::g1_bytes_from_ark(proof.a)),
+        b: Bytes::from_array(env, &soroban_utils::g2_bytes_from_ark(proof.b)),
+        c: Bytes::from_array(env, &soroban_utils::g1_bytes_from_ark(proof.c)),
     }
 }
 
@@ -2862,7 +2889,7 @@ fn ark_fr_from_bytesn32(v: &BytesN<32>) -> ArkFr {
 /// against the same sequence without one implementation calling the other.
 fn expected_ark_public_inputs(
     proof: &Proof,
-    admin_view_key: &BabyJubJubPoint,
+    admin_view_key: &EdwardsPoint,
 ) -> alloc::vec::Vec<ArkFr> {
     let mut ciphertexts: alloc::vec::Vec<GvkCiphertext> = alloc::vec::Vec::new();
     for ct in proof.input_gvk_ciphertexts.iter() {
@@ -2948,8 +2975,9 @@ fn build_gvk_transact(
 
     let input_nullifiers = mk_nullifiers(&env, nullifier);
 
-    let public_amount = pool_core::amounts::calculate_public_amount(&env, ext.ext_amount.clone())
-        .expect("ext_amount within the 2^248 bound used by these tests");
+    let public_amount =
+        pool_core::amounts::calculate_public_amount(&env, Curve::Bn254, ext.ext_amount.clone())
+            .expect("ext_amount within the 2^248 bound used by these tests");
 
     let mut proof = Proof {
         proof: mk_mock_groth16_proof(&env), // placeholder, replaced below
@@ -2976,6 +3004,7 @@ fn build_gvk_transact(
         &env,
         setup.admin.into_val(&env),
         setup.token.into_val(&env),
+        Curve::Bn254.into_val(&env),
         verifier_id.into_val(&env),
         setup.asp_membership_address.into_val(&env),
         setup.asp_non_membership_address.into_val(&env),
@@ -3578,75 +3607,20 @@ fn transact_reports_verifier_rejection_as_invalid_proof() {
     );
 }
 
-/// `Groth16Proof` with its points as `Bytes`, so a test can send any length.
-#[contracttype]
-struct RawGroth16Proof {
-    a: Bytes,
-    b: Bytes,
-    c: Bytes,
-}
-
-/// `Proof` carrying a [`RawGroth16Proof`].
-#[contracttype]
-struct RawProof {
-    proof: RawGroth16Proof,
-    root: U256,
-    input_nullifiers: Vec<U256>,
-    output_commitment0: U256,
-    output_commitment1: U256,
-    public_amount: U256,
-    ext_data_hash: BytesN<32>,
-    asp_membership_root: U256,
-    asp_non_membership_root: U256,
-    output_gvk_ciphertexts: Vec<GvkCiphertext>,
-    input_gvk_ciphertexts: Vec<GvkCiphertext>,
-}
-
-/// Empty points do not decode as `Groth16Proof`, so the call aborts before
-/// `transact` runs. The control differs only in the point lengths.
+/// Points of the wrong length are the verifier's `MalformedProof`, which the
+/// pool reports as its own `InvalidProof`.
 #[test]
-fn transact_refuses_a_proof_with_empty_points_before_the_pool_runs() {
-    let nullifier = 0xE7;
-    let (env, pool, proof, ext, sender) = build_gvk_transact(VIEW_ONLY, nullifier, 0, 1000);
-    let mut raw = RawProof {
-        proof: RawGroth16Proof {
-            a: Bytes::new(&env),
-            b: Bytes::new(&env),
-            c: Bytes::new(&env),
-        },
-        root: proof.root,
-        input_nullifiers: proof.input_nullifiers,
-        output_commitment0: proof.output_commitment0,
-        output_commitment1: proof.output_commitment1,
-        public_amount: proof.public_amount,
-        ext_data_hash: proof.ext_data_hash,
-        asp_membership_root: proof.asp_membership_root,
-        asp_non_membership_root: proof.asp_non_membership_root,
-        output_gvk_ciphertexts: proof.output_gvk_ciphertexts,
-        input_gvk_ciphertexts: proof.input_gvk_ciphertexts,
-    };
-    let transact = |raw: &RawProof| {
-        env.try_invoke_contract::<(), Error>(
-            &pool.address,
-            &Symbol::new(&env, "transact"),
-            soroban_sdk::vec![
-                &env,
-                raw.into_val(&env),
-                ext.into_val(&env),
-                sender.into_val(&env)
-            ],
-        )
+fn transact_refuses_a_proof_with_empty_points() {
+    let (env, pool, mut proof, ext, sender) = build_gvk_transact(VIEW_ONLY, 0xE7, 0, 1000);
+    proof.proof = Groth16Proof {
+        a: Bytes::new(&env),
+        b: Bytes::new(&env),
+        c: Bytes::new(&env),
     };
 
-    let err = transact(&raw).expect_err("empty points must not decode");
-    assert_eq!(err, Err(InvokeError::Abort));
-
-    raw.proof = RawGroth16Proof {
-        a: Bytes::from_array(&env, &[0u8; 64]),
-        b: Bytes::from_array(&env, &[0u8; 128]),
-        c: Bytes::from_array(&env, &[0u8; 64]),
-    };
-    let err = transact(&raw).expect_err("zeroed points must fail verification");
+    let err = pool
+        .try_transact(&proof, &ext, &sender)
+        .expect_err("empty points must be refused");
     assert_eq!(err, Ok(Error::InvalidProof));
 }
 
@@ -3658,12 +3632,16 @@ enum TreeError {
     NotInitialized = 4,
 }
 
-/// An association set whose root reads all fail with code 4.
+/// An association set on BN254 whose root reads all fail with code 4.
 #[contract]
 struct FailingTree;
 
 #[contractimpl]
 impl FailingTree {
+    pub fn get_curve() -> Curve {
+        Curve::Bn254
+    }
+
     pub fn get_root() -> Result<U256, TreeError> {
         Err(TreeError::NotInitialized)
     }
@@ -3710,7 +3688,7 @@ fn assert_transact_reports_a_failing_tree(field: PolicyAspRootField, nullifier: 
         nullifier,
         VIEW_ONLY,
     );
-    proof.output_commitment0 = bn256_modulus(&env);
+    proof.output_commitment0 = scalar_modulus(&env, Curve::Bn254);
 
     assert_eq!(
         pool.try_transact(&proof, &ext, &Address::generate(&env)),
@@ -4134,8 +4112,9 @@ fn mk_moving_transact_proof(
         mk_transact_proof(env, pool, token, zero.clone(), zero, nullifier, VIEW_ONLY);
     let ext = mk_ext_data(env, Address::generate(env), ext_amount);
     proof.ext_data_hash = compute_ext_hash(env, &pool.address, token, &ext);
-    proof.public_amount = pool_core::amounts::calculate_public_amount(env, ext.ext_amount.clone())
-        .expect("the amount must fit the field");
+    proof.public_amount =
+        pool_core::amounts::calculate_public_amount(env, Curve::Bn254, ext.ext_amount.clone())
+            .expect("the amount must fit the field");
     (proof, ext)
 }
 
@@ -4491,9 +4470,12 @@ fn mk_paying_proof(
     nullifier: u32,
 ) -> (Proof, ExtData) {
     let (mut proof, ext) = mk_moving_transact_proof(env, pool, token, ext_amount, nullifier);
-    proof.public_amount =
-        pool_core::amounts::calculate_public_amount(env, I256::from_i128(env, public_amount))
-            .expect("the amount must fit the field");
+    proof.public_amount = pool_core::amounts::calculate_public_amount(
+        env,
+        Curve::Bn254,
+        I256::from_i128(env, public_amount),
+    )
+    .expect("the amount must fit the field");
     (proof, ext)
 }
 
@@ -4986,14 +4968,14 @@ fn the_event_chain_covers_every_event_the_pool_publishes() {
     let membership = deploy_same_code(
         &env,
         &setup.asp_membership_address,
-        (setup.admin.clone(), ASP_MEMBERSHIP_LEVELS),
+        (setup.admin.clone(), Curve::Bn254, ASP_MEMBERSHIP_LEVELS),
     );
     pool.update_asp_membership(&membership);
     chain = follow_chain(&env, &pool, &chain, 1);
     let non_membership = deploy_same_code(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(),),
+        (setup.admin.clone(), Curve::Bn254),
     );
     pool.update_asp_non_membership(&non_membership);
     chain = follow_chain(&env, &pool, &chain, 1);

@@ -81,6 +81,24 @@ impl Curve {
             ],
         }
     }
+
+    /// Coefficients `a` and `d`, big-endian, of the twisted Edwards curve
+    /// embedded in the scalar field: Baby JubJub on BN254.
+    pub const fn embedded_coefficients_be(self) -> ([u8; 32], [u8; 32]) {
+        match self {
+            Curve::Bn254 => (be_u32(168_700), be_u32(168_696)),
+        }
+    }
+}
+
+const fn be_u32(v: u32) -> [u8; 32] {
+    let [b0, b1, b2, b3] = v.to_be_bytes();
+    let mut out = [0u8; 32];
+    out[28] = b0;
+    out[29] = b1;
+    out[30] = b2;
+    out[31] = b3;
+    out
 }
 
 impl fmt::Display for Curve {
@@ -115,7 +133,7 @@ impl FromStr for Curve {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ProvingCurve, with_curve};
+    use crate::{ProvingCurve, edwards::EdwardsParams, with_curve};
     use ark_ec::pairing::Pairing;
     use ark_ff::{BigInteger, PrimeField};
     use ark_groth16::Proof;
@@ -135,10 +153,21 @@ mod tests {
         assert_eq!(proof.compressed_size(), curve.compressed_proof_bytes());
         assert_eq!(proof.a.uncompressed_size(), curve.g1_bytes());
         assert_eq!(proof.b.uncompressed_size(), curve.g2_bytes());
+
+        let (a, d) = curve.embedded_coefficients_be();
+        let be = |f: C::Fr| f.into_bigint().to_bytes_be();
+        assert_eq!(
+            be(<C::Embedded as EdwardsParams>::A).as_slice(),
+            a.as_slice()
+        );
+        assert_eq!(
+            be(<C::Embedded as EdwardsParams>::D).as_slice(),
+            d.as_slice()
+        );
     }
 
     #[test]
-    fn sizes_and_modulus_match_arkworks() {
+    fn sizes_and_constants_match_arkworks() {
         for curve in Curve::ALL {
             with_curve!(curve, C => sizes_match_arkworks::<C>());
         }

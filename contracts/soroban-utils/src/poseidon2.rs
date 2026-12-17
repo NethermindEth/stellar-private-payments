@@ -1,98 +1,79 @@
 //! Poseidon2 hash functions for Soroban contracts
 
-use crate::constants::{bn256_modulus, get_round_constants_t2, get_round_constants_t3};
-use soroban_sdk::{Bytes, Env, U256, Vec, symbol_short, vec};
+use crate::constants::{bn254_round_constants_t2, bn254_round_constants_t3, scalar_modulus};
+use contract_types::Curve;
+use soroban_sdk::{Bytes, Env, Symbol, U256, Vec, symbol_short, vec};
 
-/// Hash a pair of U256 values using Poseidon2 compression mode
-///
-/// This function performs Poseidon2 compression on two field elements.
-/// The inputs must be within the BN256 field range [0, p-1).
-///
-/// # Arguments
-/// * `env` - The Soroban environment
-/// * `left` - Left input value (must be < BN256 modulus)
-/// * `right` - Right input value (must be < BN256 modulus)
-///
-/// # Returns
-/// The compressed hash result as U256
-///
+/// Field name the host's Poseidon2 permutation takes for `curve`.
+fn host_field(curve: Curve) -> Symbol {
+    match curve {
+        Curve::Bn254 => symbol_short!("BN254"),
+    }
+}
+
+fn round_constants_t2(env: &Env, curve: Curve) -> Vec<Vec<U256>> {
+    match curve {
+        Curve::Bn254 => bn254_round_constants_t2(env),
+    }
+}
+
+fn round_constants_t3(env: &Env, curve: Curve) -> Vec<Vec<U256>> {
+    match curve {
+        Curve::Bn254 => bn254_round_constants_t3(env),
+    }
+}
+
+/// Poseidon2 compression of two field elements of `curve`.
 ///
 /// # Panics
-/// Panics if either input is >= BN256 modulus
+/// Panics if an input is not below `curve`'s scalar modulus.
 // SAFETY: The Soroban SDK's poseidon2_permutation function is guaranteed to return exactly 't'
 // elements. Therefore, out.get(0) is statically guaranteed to succeed.
 #[allow(clippy::unwrap_used)]
-pub fn poseidon2_compress(env: &Env, left: U256, right: U256) -> U256 {
-    // Check inputs are within field range
-    let bn256_mod = bn256_modulus(env);
-    if left >= bn256_mod || right >= bn256_mod {
-        panic!("Hash inputs must be within the BN256 range [0.p-1)");
+pub fn poseidon2_compress(env: &Env, curve: Curve, left: U256, right: U256) -> U256 {
+    let modulus = scalar_modulus(env, curve);
+    if left >= modulus || right >= modulus {
+        panic!("Hash inputs must be below the scalar modulus");
     }
 
-    // Get round constants
-    let round_constants = get_round_constants_t2(env);
-    let crypto_hazmat = env.crypto_hazmat();
-
-    // Permutation and compression
-    let out = crypto_hazmat.poseidon2_permutation(
+    let out = env.crypto_hazmat().poseidon2_permutation(
         &vec![env, left.clone(), right.clone()],
-        symbol_short!("BN254"),
+        host_field(curve),
         2,
         5,
         8,
         56,
         &vec![env, U256::from_u32(env, 1u32), U256::from_u32(env, 2u32)],
-        &round_constants,
+        &round_constants_t2(env, curve),
     );
 
-    // Compression step: we get elements from the output vector and add the
-    // inputs
-    let out_0 = out.get(0).unwrap();
-    let mut compressed_0 = out_0.add(&left);
-    if compressed_0 >= bn256_mod {
-        compressed_0 = compressed_0.rem_euclid(&bn256_mod);
+    // Feed-forward of the first lane only: the output is truncated to it.
+    let compressed = out.get(0).unwrap().add(&left);
+    if compressed >= modulus {
+        compressed.rem_euclid(&modulus)
+    } else {
+        compressed
     }
-    // Note we do not consider the second element of the output vector as we
-    // truncate to the first element
-    compressed_0
 }
 
-/// Hash a pair of U256 values and a domain separation tag using Poseidon2
-///
-/// This function performs Poseidon2 hash on three field elements.
-/// The inputs must be within the BN256 field range [0, p-1).
-///
-/// # Arguments
-/// * `env` - The Soroban environment
-/// * `a` - First input value (must be < BN256 modulus)
-/// * `b` - Second input value (must be < BN256 modulus)
-/// * `sep` - Domain separation value (must be < BN256 modulus)
-/// # Returns
-/// The hash result as U256
-///
+/// Poseidon2 hash of two field elements of `curve` and a domain separation
+/// tag (0 when `None`).
 ///
 /// # Panics
-/// Panics if either input is >= BN256 modulus
+/// Panics if an input is not below `curve`'s scalar modulus.
 // SAFETY: The Soroban SDK's poseidon2_permutation function is guaranteed to return exactly 't'
 // elements. Therefore, out.get(0) is statically guaranteed to succeed.
 #[allow(clippy::unwrap_used)]
-pub fn poseidon2_hash2(env: &Env, a: U256, b: U256, sep: Option<U256>) -> U256 {
-    // Check inputs are within field range
-    let bn256_mod = bn256_modulus(env);
-    // If not provided, we use 0 as domain separation
+pub fn poseidon2_hash2(env: &Env, curve: Curve, a: U256, b: U256, sep: Option<U256>) -> U256 {
+    let modulus = scalar_modulus(env, curve);
     let sep = sep.unwrap_or_else(|| U256::from_u32(env, 0u32));
-    if a >= bn256_mod || b >= bn256_mod || sep >= bn256_mod {
-        panic!("Hash inputs must be within the BN256 range [0.p-1)");
+    if a >= modulus || b >= modulus || sep >= modulus {
+        panic!("Hash inputs must be below the scalar modulus");
     }
 
-    // Get round constants
-    let round_constants = get_round_constants_t3(env);
-    let crypto_hazmat = env.crypto_hazmat();
-
-    // Permutation and compression
-    let out = crypto_hazmat.poseidon2_permutation(
-        &vec![env, a.clone(), b.clone(), sep.clone()],
-        symbol_short!("BN254"),
+    let out = env.crypto_hazmat().poseidon2_permutation(
+        &vec![env, a, b, sep],
+        host_field(curve),
         3,
         5,
         8,
@@ -103,21 +84,20 @@ pub fn poseidon2_hash2(env: &Env, a: U256, b: U256, sep: Option<U256>) -> U256 {
             U256::from_u32(env, 1u32),
             U256::from_u32(env, 2u32),
         ],
-        &round_constants,
+        &round_constants_t3(env, curve),
     );
 
-    // We get the first element as output
     out.get(0).unwrap()
 }
 
-/// Zero hash of every Merkle tree level, lowest level first.
+/// BN254 zero hash of every Merkle tree level, lowest level first.
 ///
 /// The leaf-level value is the Poseidon2 hash of "XLM" encoded as ASCII. More
 /// specifically, t=4, r=3, domain_sep=0, poseidon2(88, 76, 77) =
 /// poseidon2("XLM"). Each level above it is the Poseidon2 compression of the
 /// level below with itself, so the last element is the root of an empty tree of
 /// 32 levels.
-const ZERO_HASHES: [[u8; 32]; 33] = [
+const BN254_ZERO_HASHES: [[u8; 32]; ZERO_HASH_LEVELS as usize] = [
     [
         37, 48, 34, 136, 219, 153, 53, 3, 68, 151, 65, 131, 206, 49, 13, 99, 181, 58, 187, 158,
         240, 248, 87, 87, 83, 238, 211, 110, 1, 24, 249, 206,
@@ -252,26 +232,20 @@ const ZERO_HASHES: [[u8; 32]; 33] = [
     ], // 32
 ];
 
-/// Number of levels the compiled zero hash table covers.
+/// Number of levels the compiled zero hash tables cover.
 pub const ZERO_HASH_LEVELS: u32 = 33;
 
-/// Returns the zero hash at `level`, or `None` at or above
-/// [`ZERO_HASH_LEVELS`].
-pub fn zero_hash(env: &Env, level: u32) -> Option<U256> {
-    let bytes = ZERO_HASHES.get(usize::try_from(level).ok()?)?;
-    Some(U256::from_be_bytes(env, &Bytes::from_array(env, bytes)))
+fn zero_hashes(curve: Curve) -> &'static [[u8; 32]; ZERO_HASH_LEVELS as usize] {
+    match curve {
+        Curve::Bn254 => &BN254_ZERO_HASHES,
+    }
 }
 
-/// Returns the zero hash for each level of a Merkle tree, lowest level first.
-///
-/// Prefer [`zero_hash`] when a single level is needed; this allocates the whole
-/// table.
-pub fn get_zeroes(env: &Env) -> Vec<U256> {
-    let mut zeroes = Vec::new(env);
-    for bytes in &ZERO_HASHES {
-        zeroes.push_back(U256::from_be_bytes(env, &Bytes::from_array(env, bytes)));
-    }
-    zeroes
+/// Returns `curve`'s zero hash at `level`, or `None` at or above
+/// [`ZERO_HASH_LEVELS`].
+pub fn zero_hash(env: &Env, curve: Curve, level: u32) -> Option<U256> {
+    let bytes = zero_hashes(curve).get(usize::try_from(level).ok()?)?;
+    Some(U256::from_be_bytes(env, &Bytes::from_array(env, bytes)))
 }
 
 #[cfg(test)]
@@ -279,27 +253,19 @@ mod test {
     use super::*;
 
     #[test]
-    fn zero_hash_matches_get_zeroes_at_every_level() {
-        let env = Env::default();
-        let zeroes = get_zeroes(&env);
-
-        for level in 0..ZERO_HASH_LEVELS {
-            assert_eq!(zero_hash(&env, level), zeroes.get(level));
-        }
-    }
-
-    /// The table's own construction rule, checked against the hash function
-    /// rather than against another reader of the same constants.
-    #[test]
     fn each_zero_hash_is_the_level_below_compressed_with_itself() {
         let env = Env::default();
 
         for level in 1..ZERO_HASH_LEVELS {
-            let below = zero_hash(&env, level.saturating_sub(1))
+            let below = zero_hash(&env, Curve::Bn254, level.saturating_sub(1))
                 .unwrap_or_else(|| panic!("expected a zero hash below level {level}"));
-            let derived = poseidon2_compress(&env, below.clone(), below);
+            let derived = poseidon2_compress(&env, Curve::Bn254, below.clone(), below);
 
-            assert_eq!(zero_hash(&env, level), Some(derived), "level {level}");
+            assert_eq!(
+                zero_hash(&env, Curve::Bn254, level),
+                Some(derived),
+                "level {level}"
+            );
         }
     }
 
@@ -307,6 +273,6 @@ mod test {
     fn zero_hash_is_none_above_the_table() {
         let env = Env::default();
 
-        assert_eq!(zero_hash(&env, ZERO_HASH_LEVELS), None);
+        assert_eq!(zero_hash(&env, Curve::Bn254, ZERO_HASH_LEVELS), None);
     }
 }

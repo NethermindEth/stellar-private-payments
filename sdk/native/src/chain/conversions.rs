@@ -205,7 +205,7 @@ pub(crate) fn scval_to_policy_flags(val: &xdr::ScVal) -> Result<crate::types::Po
     Err(Error::UnexpectedScVal(format!("{val:?}")))
 }
 
-/// Decode a `pool-gvk::gvk::BabyJubJubPoint` (`{ x: U256, y: U256 }`) from
+/// Decode a `pool-gvk::gvk::EdwardsPoint` (`{ x: U256, y: U256 }`) from
 /// contract storage. Soroban encodes a plain-field `#[contracttype]` struct
 /// as `ScVal::Map` with `ScVal::Symbol` field names.
 pub(crate) fn scval_to_edwards_point(val: &xdr::ScVal) -> Result<EdwardsPoint, Error> {

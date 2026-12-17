@@ -42,11 +42,13 @@ impl StateFetcher {
             .token_contract_id
             .parse()
             .map_err(|e| anyhow!("invalid token contract id: {e}"))?;
+        let curve = self.contract_config().curve;
         let proof_scval = if let Some(output_gvk_ciphertexts) = &input.public.output_gvk_ciphertexts
         {
             let input_gvk_ciphertexts =
                 input.public.input_gvk_ciphertexts.as_deref().unwrap_or(&[]);
             pool_gvk_proof_to_scval(
+                curve,
                 &input.proof_uncompressed,
                 input.public.root,
                 &input.public.input_nullifiers,
@@ -61,6 +63,7 @@ impl StateFetcher {
             )?
         } else {
             pool_proof_to_scval(
+                curve,
                 &input.proof_uncompressed,
                 input.public.root,
                 &input.public.input_nullifiers,
@@ -132,7 +135,7 @@ impl StateFetcher {
     ) -> Result<PreparedSorobanTx> {
         let account_scval =
             register_account_to_scval(owner.as_str(), encryption_key.as_ref(), note_key)?;
-        let proof_scval = registration_proof_to_scval(proof)?;
+        let proof_scval = registration_proof_to_scval(self.contract_config().curve, proof)?;
         let args = vec![account_scval, proof_scval];
         let registry = &self.contract_config().public_key_registry;
         let owner: xdr::ScAddress = owner
@@ -306,7 +309,7 @@ mod tests {
             rpc::{Error as RpcError, SimulateHostFunctionResult, SimulateTransactionResponse},
             tx_assemble::test_fixtures::{empty_envelope, empty_soroban_data},
         },
-        types::{ContractConfig, NoteOwnerAddress, SignerAddress},
+        types::{ContractConfig, Curve, NoteOwnerAddress, SignerAddress},
     };
     use futures::executor::block_on;
     use serde_json::json;
@@ -496,7 +499,7 @@ mod tests {
         let args = vec![
             register_account_to_scval(owner.as_str(), &ENCRYPTION_KEY, NOTE_KEY)
                 .expect("account scval"),
-            registration_proof_to_scval(&registration_proof()).expect("proof scval"),
+            registration_proof_to_scval(config.curve, &registration_proof()).expect("proof scval"),
         ];
         let register = invoke_contract_args(address(&config.public_key_registry), "register", args)
             .expect("register args");
@@ -634,7 +637,7 @@ mod tests {
         );
         assert_eq!(
             args.args[1],
-            registration_proof_to_scval(&proof).expect("proof scval")
+            registration_proof_to_scval(Curve::Bn254, &proof).expect("proof scval")
         );
     }
 
@@ -791,6 +794,7 @@ mod tests {
         let public = public_inputs();
 
         let proof_scval = pool_proof_to_scval(
+            Curve::Bn254,
             &proof_uncompressed,
             public.root,
             &public.input_nullifiers,

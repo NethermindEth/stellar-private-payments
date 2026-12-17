@@ -385,8 +385,9 @@ Once the transfer completes, update `admin` in the manifest and sign pause files
 A pool reads one allowlist and one blocklist. `update_asp_membership` and
 `update_asp_non_membership` switch it to another tree at once, which is called a re-point. The
 pool refuses a tree whose code differs from the code fixed at its construction with
-`TreeCodeMismatch` (#21), so a new tree comes from the same release as the pools. The pool
-checks the code again before every tree call, in `transact` and in its two root getters.
+`TreeCodeMismatch` (#21), so a new tree comes from the same release as the pools, and a tree on
+another curve with `CurveMismatch` (#26). The pool checks the code again before every tree call,
+in `transact` and in its two root getters.
 
 That check does not make a tree deployed as an executable reference safe, and the pool cannot tell
 one from a tree deployed from the Wasm itself. Such a tree passes a re-point. While its owner
@@ -405,14 +406,17 @@ with your file from its events, so for an allowlist finish these steps while the
 than the RPC's event retention, about seven days on the public testnet RPC:
 
 1. For an allowlist, read the latest ledger with `stellar ledger latest --network testnet` and
-   keep it as the tree's deployment ledger. Read the tree code the pool accepts and deploy the tree
-   from that code, with the deployer as its admin so the deployer can load it without the signers:
+   keep it as the tree's deployment ledger. Read the tree code and the curve the pool accepts and
+   deploy the tree from them, with the deployer as its admin so the deployer can load it without
+   the signers:
 
    ```bash
    stellar contract invoke --id POOL --source-account DEPLOYER --network testnet --send=no \
      -- get_asp_wasm_hashes
-   stellar contract deploy --wasm-hash HASH \
-     --source-account DEPLOYER --network testnet -- --admin DEPLOYER_ADDRESS --levels LEVELS
+   stellar contract invoke --id POOL --source-account DEPLOYER --network testnet --send=no \
+     -- get_curve
+   stellar contract deploy --wasm-hash HASH --source-account DEPLOYER --network testnet \
+     -- --admin DEPLOYER_ADDRESS --curve CURVE --levels LEVELS
    ```
 
    Replace the following:
@@ -421,11 +425,12 @@ than the RPC's event retention, about seven days on the public testnet RPC:
    - `HASH`: the first hash `get_asp_wasm_hashes` prints for an allowlist, or the second for a
      blocklist.
    - `DEPLOYER_ADDRESS`: the deployer's address.
+   - `CURVE`: the curve `get_curve` prints, such as `Bn254`.
    - `LEVELS`: the levels of the allowlist the pool reads, the value given to
      `deploy.sh --asp-levels`.
 
    The deploy builds nothing, so the tree runs the exact code the pool accepts. A blocklist takes
-   only `--admin`, so drop `--levels LEVELS` for one.
+   only `--admin` and `--curve`, so drop `--levels LEVELS` for one.
 2. Write the entries the tree should hold to a records file, one per line, and load them from the
    deployer's account.
 

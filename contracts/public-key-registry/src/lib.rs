@@ -1,12 +1,12 @@
 #![no_std]
 
-use contract_types::Groth16Proof;
-use pool_core::CircomGroth16VerifierClient;
+use contract_types::{Curve, Groth16Proof};
+use pool_core::{CircomGroth16VerifierClient, clients::on_curve};
 use soroban_sdk::{
     Address, Bytes, BytesN, Env, String, U256, address_payload::AddressPayload, contract,
-    contracterror, contractevent, contractimpl, contracttype, crypto::bn254::Bn254Fr, vec,
+    contracterror, contractevent, contractimpl, contracttype, vec,
 };
-use soroban_utils::{EventChain, constants::bn256_modulus, event_chain, publish_event};
+use soroban_utils::{EventChain, constants::scalar_modulus, event_chain, publish_event};
 
 /// User account registration data
 ///
@@ -20,7 +20,8 @@ pub struct Account {
     pub owner: Address,
     /// Public key notes are encrypted to, [`ENCRYPTION_KEY_LEN`] bytes
     pub encryption_key: Bytes,
-    /// BN254 note public key for creating commitments (32 bytes)
+    /// Note public key for creating commitments, a scalar-field element
+    /// (32 bytes)
     pub note_key: Bytes,
 }
 
@@ -43,7 +44,7 @@ pub struct KeyOwnershipProof {
 /// This event allows other users to discover keys for sending private
 /// transfers. Two key types are required:
 /// - encryption_key: key for encrypting note data (amount, blinding)
-/// - note_key: BN254 key for creating commitments in the ZK circuit
+/// - note_key: key for creating commitments in the ZK circuit
 #[contractevent]
 #[derive(Clone)]
 pub struct PublicKeyEvent {
@@ -52,7 +53,7 @@ pub struct PublicKeyEvent {
     pub owner: Address,
     /// Public key notes are encrypted to
     pub encryption_key: Bytes,
-    /// BN254 note public key
+    /// Note public key
     pub note_key: Bytes,
     /// SEP-53 signature by the owner's master key over the registration
     /// message, so clients can verify the event without trusting its source.
@@ -69,12 +70,14 @@ pub enum Error {
     InvalidKeyLength = 1,
     /// The owner is a contract address, which has no master key
     OwnerNotAccount = 2,
-    /// The note key is not a canonical BN254 scalar field element
+    /// The note key is not a canonical scalar field element
     NonCanonicalNoteKey = 3,
     /// The owner already registered different keys
     AlreadyRegistered = 5,
     /// The verifier refused the note key ownership proof
     InvalidProof = 6,
+    /// The verifier is over another curve than the registry
+    CurveMismatch = 7,
 }
 
 #[contracttype]
@@ -83,6 +86,8 @@ enum DataKey {
     Registration(Address),
     /// Privacy key derivation domain. Immutable.
     KdfDomain,
+    /// Curve note keys are scalar-field elements of. Immutable.
+    Curve,
     /// Groth16 verifier for the `keyOwnership` circuit. Immutable.
     Verifier,
 }
@@ -172,10 +177,26 @@ pub struct PublicKeyRegistry;
 
 #[contractimpl]
 impl PublicKeyRegistry {
-    pub fn __constructor(env: Env, kdf_domain: String, verifier: Address) {
+    /// Initializes the registry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::CurveMismatch`] if `verifier` is over another curve
+    /// than `curve`.
+    pub fn __constructor(
+        env: Env,
+        curve: Curve,
+        kdf_domain: String,
+        verifier: Address,
+    ) -> Result<(), Error> {
+        if !on_curve(&env, &verifier, curve) {
+            return Err(Error::CurveMismatch);
+        }
         let instance = env.storage().instance();
+        instance.set(&DataKey::Curve, &curve);
         instance.set(&DataKey::KdfDomain, &kdf_domain);
         instance.set(&DataKey::Verifier, &verifier);
+        Ok(())
     }
 
     /// Get the deployment's privacy key derivation domain.
@@ -192,6 +213,14 @@ impl PublicKeyRegistry {
             .instance()
             .get(&DataKey::Verifier)
             .expect("constructor sets the verifier")
+    }
+
+    /// Get the curve note keys are scalar-field elements of.
+    pub fn get_curve(env: &Env) -> Curve {
+        env.storage()
+            .instance()
+            .get(&DataKey::Curve)
+            .expect("constructor sets the curve")
     }
 
     /// Returns the running hash over every event the registry has published,
@@ -223,7 +252,7 @@ impl PublicKeyRegistry {
 
         // One single canonical encoding per note key to prevent re-writes
         let note_key_value = le_bytes_to_u256(&env, &note_key);
-        if note_key_value >= bn256_modulus(&env) {
+        if note_key_value >= scalar_modulus(&env, Self::get_curve(&env)) {
             return Err(Error::NonCanonicalNoteKey);
         }
 
@@ -256,8 +285,8 @@ impl PublicKeyRegistry {
         Self::verify_note_key_proof(
             &env,
             &proof.note_key_proof,
-            Bn254Fr::from_u256(note_key_value),
-            Bn254Fr::from_bytes(digest),
+            note_key_value,
+            U256::from_be_bytes(&env, digest.as_ref()),
         )?;
 
         env.storage().persistent().set(&key, &next);
@@ -277,8 +306,8 @@ impl PublicKeyRegistry {
     fn verify_note_key_proof(
         env: &Env,
         proof: &Groth16Proof,
-        note_key: Bn254Fr,
-        registration_hash: Bn254Fr,
+        note_key: U256,
+        registration_hash: U256,
     ) -> Result<(), Error> {
         let verifier = Self::get_verifier(env.clone());
         soroban_utils::extend_contract(env, &verifier);

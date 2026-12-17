@@ -1,21 +1,26 @@
-//! Constants used in Poseidon2 hash operations
+//! Per-curve constants: the scalar-field modulus and the Poseidon2 round
+//! constants.
 
+use contract_types::Curve;
 use soroban_sdk::{Bytes, Env, U256, Vec, vec};
 
-/// BN256 field modulus
-pub const BN256_MOD_BYTES: [u8; 32] = [
-    48, 100, 78, 114, 225, 49, 160, 41, 184, 80, 69, 182, 129, 129, 88, 93, 40, 51, 232, 72, 121,
-    185, 112, 145, 67, 225, 245, 147, 240, 0, 0, 1,
-];
-
-/// Get the BN256 modulus as U256
-pub fn bn256_modulus(env: &Env) -> U256 {
-    U256::from_be_bytes(env, &Bytes::from_array(env, &BN256_MOD_BYTES))
+/// The `zk_primitives` curve `curve` names.
+pub fn zk_curve(curve: Curve) -> zk_primitives::Curve {
+    match curve {
+        Curve::Bn254 => zk_primitives::Curve::Bn254,
+    }
 }
 
-/// Poseidon2 round constants for BN256 field
-/// These are the constants used in the Poseidon2 permutation for T=2
-pub fn get_round_constants_t2(env: &Env) -> Vec<Vec<U256>> {
+/// The scalar-field modulus of `curve`.
+pub fn scalar_modulus(env: &Env, curve: Curve) -> U256 {
+    U256::from_be_bytes(
+        env,
+        &Bytes::from_array(env, &zk_curve(curve).fr_modulus_be()),
+    )
+}
+
+/// BN254 Poseidon2 round constants for t = 2.
+pub(crate) fn bn254_round_constants_t2(env: &Env) -> Vec<Vec<U256>> {
     vec![
         env,
         vec![
@@ -992,9 +997,8 @@ pub fn get_round_constants_t2(env: &Env) -> Vec<Vec<U256>> {
         ],
     ]
 }
-/// Poseidon2 round constants for BN256 field with T=3
-/// These are the constants used in the Poseidon2 permutation for T=3
-pub fn get_round_constants_t3(env: &Env) -> Vec<Vec<U256>> {
+/// BN254 Poseidon2 round constants for t = 3.
+pub(crate) fn bn254_round_constants_t3(env: &Env) -> Vec<Vec<U256>> {
     vec![
         env,
         vec![
@@ -3113,4 +3117,28 @@ pub fn get_round_constants_t3(env: &Env) -> Vec<Vec<U256>> {
             ),
         ],
     ]
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn curve_mirrors_zk_primitives() {
+        for zk in zk_primitives::Curve::ALL {
+            let curve = match zk {
+                zk_primitives::Curve::Bn254 => Curve::Bn254,
+            };
+            assert_eq!(zk_curve(curve), zk);
+        }
+    }
+
+    #[test]
+    fn scalar_modulus_is_the_zk_primitives_modulus() {
+        let env = Env::default();
+        let modulus = scalar_modulus(&env, Curve::Bn254);
+        let mut be = [0u8; 32];
+        modulus.to_be_bytes().copy_into_slice(&mut be);
+        assert_eq!(be, zk_primitives::Curve::Bn254.fr_modulus_be());
+    }
 }

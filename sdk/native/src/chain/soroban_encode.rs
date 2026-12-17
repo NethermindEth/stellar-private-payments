@@ -2,7 +2,7 @@
 
 use crate::{
     registration::RegistrationProof,
-    types::{EdwardsPoint, ExtData, Field, GlobalViewKeyCiphertext},
+    types::{Curve, EdwardsPoint, ExtData, Field, GlobalViewKeyCiphertext},
 };
 use anyhow::{Result, anyhow};
 use stellar_xdr::{self as xdr, ScAddress, ScMap, ScMapEntry, ScSymbol, ScVal};
@@ -35,25 +35,29 @@ fn sorted_map(entries: Vec<ScMapEntry>) -> Result<ScVal> {
     Ok(ScVal::Map(Some(ScMap(entries.try_into()?))))
 }
 
-/// Encodes an uncompressed Groth16 proof (256 bytes) as a contract
-/// `Groth16Proof` map.
-pub fn groth16_proof_to_scval(proof_uncompressed: &[u8]) -> Result<ScVal> {
-    if proof_uncompressed.len() != 256 {
+/// Encodes an uncompressed Groth16 proof over `curve` (`A || B || C`) as a
+/// contract `Groth16Proof` map.
+pub fn groth16_proof_to_scval(curve: Curve, proof_uncompressed: &[u8]) -> Result<ScVal> {
+    if proof_uncompressed.len() != curve.proof_bytes() {
         return Err(anyhow!(
-            "proof_uncompressed must be 256 bytes, got {}",
+            "proof_uncompressed must be {} bytes on {curve}, got {}",
+            curve.proof_bytes(),
             proof_uncompressed.len()
         ));
     }
+    let (a, rest) = proof_uncompressed.split_at(curve.g1_bytes());
+    let (b, c) = rest.split_at(curve.g2_bytes());
     sorted_map(vec![
-        map_entry("a", bytes_to_scval(&proof_uncompressed[0..64])?)?,
-        map_entry("b", bytes_to_scval(&proof_uncompressed[64..192])?)?,
-        map_entry("c", bytes_to_scval(&proof_uncompressed[192..256])?)?,
+        map_entry("a", bytes_to_scval(a)?)?,
+        map_entry("b", bytes_to_scval(b)?)?,
+        map_entry("c", bytes_to_scval(c)?)?,
     ])
 }
 
 /// Encodes pool `Proof` public inputs + embedded proof for `transact`.
 #[allow(clippy::too_many_arguments)]
 pub fn pool_proof_to_scval(
+    curve: Curve,
     proof_uncompressed: &[u8],
     root: Field,
     input_nullifiers: &[Field],
@@ -91,7 +95,7 @@ pub fn pool_proof_to_scval(
             "output_commitment1",
             field_to_scval_u256(output_commitment1),
         )?,
-        map_entry("proof", groth16_proof_to_scval(proof_uncompressed)?)?,
+        map_entry("proof", groth16_proof_to_scval(curve, proof_uncompressed)?)?,
         map_entry("public_amount", field_to_scval_u256(public_amount))?,
         map_entry("root", field_to_scval_u256(root))?,
     ])
@@ -124,6 +128,7 @@ fn gvk_ciphertext_vec_to_scval(ciphertexts: &[GlobalViewKeyCiphertext]) -> Resul
 /// Encodes `pool-gvk::Proof` public inputs + embedded proof for `transact`.
 #[allow(clippy::too_many_arguments)]
 pub fn pool_gvk_proof_to_scval(
+    curve: Curve,
     proof_uncompressed: &[u8],
     root: Field,
     input_nullifiers: &[Field],
@@ -171,7 +176,7 @@ pub fn pool_gvk_proof_to_scval(
             "output_gvk_ciphertexts",
             gvk_ciphertext_vec_to_scval(output_gvk_ciphertexts)?,
         )?,
-        map_entry("proof", groth16_proof_to_scval(proof_uncompressed)?)?,
+        map_entry("proof", groth16_proof_to_scval(curve, proof_uncompressed)?)?,
         map_entry("public_amount", field_to_scval_u256(public_amount))?,
         map_entry("root", field_to_scval_u256(root))?,
     ])
@@ -190,12 +195,13 @@ pub fn pool_ext_data_to_scval(ext: &ExtData) -> Result<ScVal> {
     ])
 }
 
-/// Encodes the registry's `KeyOwnershipProof` for `register`.
-pub fn registration_proof_to_scval(proof: &RegistrationProof) -> Result<ScVal> {
+/// Encodes the registry's `KeyOwnershipProof`, proved over `curve`, for
+/// `register`.
+pub fn registration_proof_to_scval(curve: Curve, proof: &RegistrationProof) -> Result<ScVal> {
     sorted_map(vec![
         map_entry(
             "note_key_proof",
-            groth16_proof_to_scval(&proof.note_key_proof)?,
+            groth16_proof_to_scval(curve, &proof.note_key_proof)?,
         )?,
         map_entry("owner_signature", bytes_to_scval(proof.owner_signature)?)?,
     ])
@@ -223,12 +229,8 @@ mod tests {
     use contract_types::Groth16Proof;
     use pool::{ExtData as PoolExtData, Proof, hash_ext_data};
     use pool_gvk::{Proof as PoolGvkProof, gvk::GvkCiphertext};
-    use public_key_registry::{Account, KeyOwnershipProof, PublicKeyRegistry};
-    use soroban_sdk::{
-        Address, Bytes, BytesN, Env, I256, U256 as SorobanU256, Vec,
-        crypto::bn254::{Bn254G1Affine as G1Affine, Bn254G2Affine as G2Affine},
-        xdr::ToXdr,
-    };
+    use public_key_registry::{Account, KeyOwnershipProof};
+    use soroban_sdk::{Address, Bytes, BytesN, Env, I256, U256 as SorobanU256, Vec, xdr::ToXdr};
 
     const TEST_ACCOUNT: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
     use crate::types::{Curve, EdwardsPoint, ExtAmount, GlobalViewKeyCiphertext, U256};
@@ -246,14 +248,11 @@ mod tests {
         bytes.to_alloc_vec().try_into().expect("32 bytes")
     }
 
-    /// Registers a trivial contract just to obtain a registered contract
+    /// Registers a Stellar asset contract just to obtain a registered contract
     /// `Address` to stand in for a pool or token.
     fn register_dummy_contract(env: &Env) -> Address {
-        let verifier = <Address as soroban_sdk::testutils::Address>::generate(env);
-        env.register(
-            PublicKeyRegistry,
-            (soroban_sdk::String::from_str(env, "tests"), verifier),
-        )
+        let admin = <Address as soroban_sdk::testutils::Address>::generate(env);
+        env.register_stellar_asset_contract_v2(admin).address()
     }
 
     /// Converts a Soroban `Address` to the strkey string form
@@ -281,17 +280,17 @@ mod tests {
             bytes
         };
         Groth16Proof {
-            a: G1Affine::from_array(env, &g1_bytes),
-            b: G2Affine::from_array(env, &g2_bytes),
-            c: G1Affine::from_array(env, &g1_bytes),
+            a: Bytes::from_array(env, &g1_bytes),
+            b: Bytes::from_array(env, &g2_bytes),
+            c: Bytes::from_array(env, &g1_bytes),
         }
     }
 
     fn proof_uncompressed_from_contract(proof: &Groth16Proof) -> std::vec::Vec<u8> {
         let mut out = std::vec::Vec::with_capacity(256);
-        out.extend_from_slice(&proof.a.to_bytes().to_array());
-        out.extend_from_slice(&proof.b.to_bytes().to_array());
-        out.extend_from_slice(&proof.c.to_bytes().to_array());
+        out.extend(proof.a.iter());
+        out.extend(proof.b.iter());
+        out.extend(proof.c.iter());
         out
     }
 
@@ -319,17 +318,18 @@ mod tests {
         let on_chain = mk_mock_groth16_proof(&env);
         let uncompressed = proof_uncompressed_from_contract(&on_chain);
         let expected = on_chain.to_xdr(&env);
-        let ours = scval_xdr(&groth16_proof_to_scval(&uncompressed).expect("encode"));
+        let ours = scval_xdr(&groth16_proof_to_scval(Curve::Bn254, &uncompressed).expect("encode"));
         assert_eq!(ours, soroban_xdr_to_vec(expected));
     }
 
     #[test]
     fn proof_of_the_wrong_length_is_refused() {
         for len in [0, 255, 257] {
-            let err = groth16_proof_to_scval(&vec![0u8; len]).expect_err("not 256 bytes");
+            let err =
+                groth16_proof_to_scval(Curve::Bn254, &vec![0u8; len]).expect_err("not 256 bytes");
             assert_eq!(
                 err.to_string(),
-                format!("proof_uncompressed must be 256 bytes, got {len}")
+                format!("proof_uncompressed must be 256 bytes on bn254, got {len}")
             );
         }
     }
@@ -378,7 +378,12 @@ mod tests {
         // Run inside the pool's contract frame, as `internal_transact` does,
         // so `env.current_contract_address()` resolves to `pool_address`.
         let on_chain_hash = env.as_contract(&pool_address, || {
-            hash_ext_data(&env, &on_chain_ext, &token_address)
+            hash_ext_data(
+                &env,
+                contract_types::Curve::Bn254,
+                &on_chain_ext,
+                &token_address,
+            )
         });
 
         let app = ExtData {
@@ -415,7 +420,12 @@ mod tests {
             encrypted_output1: Bytes::new(&env),
         };
         let on_chain_hash = env.as_contract(&pool_address, || {
-            hash_ext_data(&env, &on_chain_ext, &token_address)
+            hash_ext_data(
+                &env,
+                contract_types::Curve::Bn254,
+                &on_chain_ext,
+                &token_address,
+            )
         });
 
         let app = ExtData {
@@ -465,10 +475,13 @@ mod tests {
         let expected = on_chain.to_xdr(&env);
 
         let ours = scval_xdr(
-            &registration_proof_to_scval(&RegistrationProof {
-                note_key_proof: proof_uncompressed_from_contract(&note_key_proof),
-                owner_signature: [0x03; 64],
-            })
+            &registration_proof_to_scval(
+                Curve::Bn254,
+                &RegistrationProof {
+                    note_key_proof: proof_uncompressed_from_contract(&note_key_proof),
+                    owner_signature: [0x03; 64],
+                },
+            )
             .expect("encode"),
         );
         assert_eq!(ours, soroban_xdr_to_vec(expected));
@@ -497,6 +510,7 @@ mod tests {
         let expected = on_chain.to_xdr(&env);
         let ours = scval_xdr(
             &pool_proof_to_scval(
+                Curve::Bn254,
                 &proof_uncompressed,
                 field_from_u32(1),
                 &[field_from_u32(0xAA), field_from_u32(0xBB)],
@@ -516,6 +530,7 @@ mod tests {
     fn pool_proof_map_keys_are_sorted() {
         let proof_uncompressed = vec![0u8; 256];
         let sc = pool_proof_to_scval(
+            Curve::Bn254,
             &proof_uncompressed,
             Field::ZERO,
             &[Field::ZERO, Field::ZERO],
@@ -554,7 +569,7 @@ mod tests {
         c3: u32,
     ) -> GvkCiphertext {
         GvkCiphertext {
-            r: pool_gvk::gvk::BabyJubJubPoint {
+            r: pool_gvk::gvk::EdwardsPoint {
                 x: SorobanU256::from_u32(env, x),
                 y: SorobanU256::from_u32(env, y),
             },
@@ -604,6 +619,7 @@ mod tests {
 
         let ours = scval_xdr(
             &pool_gvk_proof_to_scval(
+                Curve::Bn254,
                 &proof_uncompressed,
                 field_from_u32(1),
                 &[field_from_u32(0xAA), field_from_u32(0xBB)],

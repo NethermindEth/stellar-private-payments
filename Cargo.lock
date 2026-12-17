@@ -681,6 +681,7 @@ version = "0.1.0"
 dependencies = [
  "ark-bn254 0.6.0",
  "ark-ff 0.6.0",
+ "contract-types",
  "num-bigint",
  "soroban-sdk",
  "soroban-utils",
@@ -691,6 +692,7 @@ dependencies = [
 name = "asp-non-membership"
 version = "0.1.0"
 dependencies = [
+ "contract-types",
  "soroban-sdk",
  "soroban-utils",
 ]
@@ -3969,6 +3971,7 @@ dependencies = [
  "pool-core",
  "soroban-sdk",
  "soroban-utils",
+ "stellar-private-payments-zk",
 ]
 
 [[package]]
@@ -5255,6 +5258,7 @@ dependencies = [
  "ark-groth16",
  "contract-types",
  "soroban-sdk",
+ "stellar-private-payments-zk",
 ]
 
 [[package]]

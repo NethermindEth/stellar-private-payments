@@ -210,7 +210,12 @@ fn run_step(
     let asp_non_membership = ASPNonMembershipClient::new(env, &contracts.asp_non_membership);
     let pool_client = PoolContractClient::new(env, &contracts.pool);
     let ext_data_hash_bytes = env.as_contract(&contracts.pool, || {
-        hash_ext_data(env, ext_data, &contracts.token)
+        hash_ext_data(
+            env,
+            contract_types::Curve::Bn254,
+            ext_data,
+            &contracts.token,
+        )
     });
 
     let mut membership_trees =
@@ -282,7 +287,10 @@ fn run_step(
             let leaf_2 = scalar_to_u256(env, pair[1]);
             env.as_contract(&contracts.pool, || {
                 let _ = pool::merkle_with_history::MerkleTreeWithHistory::insert_two_leaves(
-                    env, leaf_1, leaf_2,
+                    env,
+                    contract_types::Curve::Bn254,
+                    leaf_1,
+                    leaf_2,
                 );
             });
         }

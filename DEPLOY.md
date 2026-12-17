@@ -53,6 +53,7 @@ Changing either level is possible but requires changing the circuits' `component
 
 | Option | Meaning |
 |---|---|
+| `--curve <NAME>` | Proving curve of every contract: `bn254` (the default). Every verification key, and the GVK public key's embedded curve, must match it |
 | `--admin <ADDRESS>` | Admin address (`G...` or `C...`); defaults to the deployer's. For the multisig admin account a shared deployment needs, see the [governance runbook](https://github.com/NethermindEth/stellar-private-payments/blob/main/docs/src/governance.md) |
 | `--gvk-authority-pubkey <JSON>` / `--gvk-authority-pubkey-file <PATH>` | Admin Baby JubJub public key (`{"x":"0x..","y":"0x.."}`), required by any pool using `gvk-viewonly` or `gvk-traceable` |
 | `--vk-json <JSON>` / `--vk-file <PATH>` | Verification key for allowlist-blocklist (AB) ceremony builds only — other VKs load automatically from `deployments/<network>/circuit_keys/` |
@@ -105,6 +106,9 @@ generated key is. To check a key from elsewhere:
 ```sh
 cargo run -p gvkey-gen -- validate --file admin-pub.json
 ```
+
+`gvkey-gen generate` and `validate` take `--curve` like `deploy.sh`, with the
+same default; a key made for one curve is not valid on another.
 
 **Back up `admin-d.json` — the private key cannot be recovered.** `gvkey-gen
 generate` can also save the key into an encrypted client SDK wallet database via

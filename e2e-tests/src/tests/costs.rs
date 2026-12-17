@@ -55,7 +55,7 @@ use pool::{ExtData, PoolContract, PoolContractClient, hash_ext_data, policy};
 use pool_core::merkle_with_history::MerkleDataKey;
 use pool_gvk::{
     PoolGvkContract, PoolGvkContractClient,
-    gvk::{self, BabyJubJubPoint, GvkCiphertext},
+    gvk::{self, EdwardsPoint, GvkCiphertext},
 };
 use public_key_registry::{
     Account, ENCRYPTION_KEY_LEN, KeyOwnershipProof, PublicKeyRegistry, PublicKeyRegistryClient,
@@ -65,7 +65,6 @@ use soroban_env_host::{InvocationResources, fees::FeeConfiguration};
 use soroban_sdk::{
     Address, Bytes, BytesN, Env, I256, IntoVal, U256, Val, Vec,
     address_payload::AddressPayload,
-    crypto::bn254::{Bn254G1Affine as G1Affine, Bn254G2Affine as G2Affine},
     testutils::{Address as _, Deployer as _, Ledger as _, storage::Persistent as _},
     token::StellarAssetClient,
 };
@@ -175,9 +174,9 @@ fn placeholder_groth16_proof(env: &Env) -> Groth16Proof {
     g2[95] = 1;
     g2[127] = 1;
     Groth16Proof {
-        a: G1Affine::from_array(env, &g1),
-        b: G2Affine::from_array(env, &g2),
-        c: G1Affine::from_array(env, &g1),
+        a: Bytes::from_array(env, &g1),
+        b: Bytes::from_array(env, &g2),
+        c: Bytes::from_array(env, &g1),
     }
 }
 
@@ -223,24 +222,38 @@ impl PoolFixture {
         // The pairing check this verifier skips is the one host cost a real
         // verifier adds; the real-proof row measures that separately.
         let verifier = env.register(AcceptingVerifier, ());
-        let asp_membership = env.register(ASPMembership, (admin.clone(), MEMBERSHIP_LEVELS));
-        let asp_non_membership = env.register(ASPNonMembership, (admin.clone(),));
-        let pool = env.register(
-            PoolContract,
+        let asp_membership = env.register(
+            ASPMembership,
             (
                 admin.clone(),
-                token.clone(),
-                verifier.clone(),
-                asp_membership.clone(),
-                asp_non_membership.clone(),
-                wasm_hash(&asp_membership),
-                wasm_hash(&asp_non_membership),
-                0i128,
-                0i128,
-                U256::from_u32(&env, 1_000_000),
-                POOL_LEVELS,
-                policy_flags,
-                soroban_sdk::String::from_str(&env, "tests"),
+                contract_types::Curve::Bn254,
+                MEMBERSHIP_LEVELS,
+            ),
+        );
+        let asp_non_membership = env.register(
+            ASPNonMembership,
+            (admin.clone(), contract_types::Curve::Bn254),
+        );
+        let pool = env.register(
+            PoolContract,
+            Vec::<Val>::from_array(
+                &env,
+                [
+                    admin.into_val(&env),
+                    token.into_val(&env),
+                    contract_types::Curve::Bn254.into_val(&env),
+                    verifier.into_val(&env),
+                    asp_membership.into_val(&env),
+                    asp_non_membership.into_val(&env),
+                    wasm_hash(&asp_membership).into_val(&env),
+                    wasm_hash(&asp_non_membership).into_val(&env),
+                    0i128.into_val(&env),
+                    0i128.into_val(&env),
+                    U256::from_u32(&env, 1_000_000).into_val(&env),
+                    POOL_LEVELS.into_val(&env),
+                    policy_flags.into_val(&env),
+                    soroban_sdk::String::from_str(&env, "tests").into_val(&env),
+                ],
             ),
         );
         let mint = StellarAssetClient::new(&env, &token);
@@ -285,12 +298,13 @@ impl PoolFixture {
             output_commitment1: U256::from_u32(&self.env, seed.saturating_add(11)),
             public_amount: pool_core::amounts::calculate_public_amount(
                 &self.env,
+                contract_types::Curve::Bn254,
                 I256::from_i32(&self.env, ext_amount),
             )
             .expect("amount within range"),
-            ext_data_hash: self
-                .env
-                .as_contract(&self.pool, || hash_ext_data(&self.env, &ext, &self.token)),
+            ext_data_hash: self.env.as_contract(&self.pool, || {
+                hash_ext_data(&self.env, contract_types::Curve::Bn254, &ext, &self.token)
+            }),
             asp_membership_root: membership_root,
             asp_non_membership_root: non_membership_root,
         };
@@ -311,7 +325,7 @@ fn gvk_transact_row() -> Row {
     let env = &base.env;
     let coord =
         |v: Fr| U256::from_be_bytes(env, &Bytes::from_slice(env, &v.into_bigint().to_bytes_be()));
-    let view_key = BabyJubJubPoint {
+    let view_key = EdwardsPoint {
         x: coord(MontFp!(
             "5299619240641551281634865583518297030282874472190772894086521144482721001553"
         )),
@@ -323,6 +337,7 @@ fn gvk_transact_row() -> Row {
         env,
         base.admin.into_val(env),
         base.token.into_val(env),
+        contract_types::Curve::Bn254.into_val(env),
         base.verifier.into_val(env),
         base.asp_membership.into_val(env),
         base.asp_non_membership.into_val(env),
@@ -342,7 +357,7 @@ fn gvk_transact_row() -> Row {
     let ext = ext_data(env, &base.sender, 0);
     let (membership_root, non_membership_root) = base.roots();
     let ciphertext = |seed: u32| GvkCiphertext {
-        r: BabyJubJubPoint {
+        r: EdwardsPoint {
             x: U256::from_u32(env, seed),
             y: U256::from_u32(env, seed.saturating_add(1)),
         },
@@ -357,7 +372,9 @@ fn gvk_transact_row() -> Row {
         output_commitment0: U256::from_u32(env, 11),
         output_commitment1: U256::from_u32(env, 12),
         public_amount: U256::from_u32(env, 0),
-        ext_data_hash: env.as_contract(&pool, || hash_ext_data(env, &ext, &base.token)),
+        ext_data_hash: env.as_contract(&pool, || {
+            hash_ext_data(env, contract_types::Curve::Bn254, &ext, &base.token)
+        }),
         asp_membership_root: membership_root,
         asp_non_membership_root: non_membership_root,
         output_gvk_ciphertexts: soroban_sdk::vec![env, ciphertext(20), ciphertext(30)],
@@ -370,7 +387,10 @@ fn gvk_transact_row() -> Row {
 fn membership_insert_row() -> Row {
     let env = mainnet_env();
     let admin = Address::generate(&env);
-    let id = env.register(ASPMembership, (admin, MEMBERSHIP_LEVELS));
+    let id = env.register(
+        ASPMembership,
+        (admin, contract_types::Curve::Bn254, MEMBERSHIP_LEVELS),
+    );
     ASPMembershipClient::new(&env, &id).insert_leaf(&U256::from_u32(&env, 7));
     measure(&env, "asp-membership insert_leaf, first leaf")
 }
@@ -380,7 +400,7 @@ fn membership_insert_row() -> Row {
 fn non_membership_rows() -> [Row; 3] {
     let env = mainnet_env();
     let admin = Address::generate(&env);
-    let id = env.register(ASPNonMembership, (admin,));
+    let id = env.register(ASPNonMembership, (admin, contract_types::Curve::Bn254));
     let client = ASPNonMembershipClient::new(&env, &id);
     for key in 1..=8u32 {
         client.insert_leaf(&U256::from_u32(&env, key), &U256::from_u32(&env, 1));
@@ -404,7 +424,11 @@ fn registry_row() -> Row {
     let verifier = env.register(AcceptingVerifier, ());
     let id = env.register(
         PublicKeyRegistry,
-        (soroban_sdk::String::from_str(&env, "tests"), verifier),
+        (
+            contract_types::Curve::Bn254,
+            soroban_sdk::String::from_str(&env, "tests"),
+            verifier,
+        ),
     );
     let owner_key = SigningKey::from_bytes(&[1u8; 32]);
     let owner_payload = AddressPayload::AccountIdPublicKeyEd25519(BytesN::from_array(
@@ -461,19 +485,19 @@ macro_rules! expected {
 }
 
 const EXPECTED: &[Pinned] = expected! {
-    "pool transact, deposit, blocklist, fresh tree" => 14, 7, 6032, 3, 787_967_620;
-    "pool transact, transfer, blocklist, fresh tree" => 11, 5, 5584, 3, 787_967_620;
-    "pool transact, withdrawal, blocklist, fresh tree" => 14, 7, 6032, 3, 787_967_620;
-    "pool transact, transfer, root one transaction old" => 11, 5, 5584, 2, 530_841_344;
-    "pool transact, transfer, allowlist and blocklist, fresh tree" => 14, 5, 5584, 3, 787_967_620;
-    "pool transact, transfer, membership root one insert old" => 14, 5, 5584, 3, 787_967_620;
+    "pool transact, deposit, blocklist, fresh tree" => 14, 7, 6088, 3, 787_967_620;
+    "pool transact, transfer, blocklist, fresh tree" => 11, 5, 5640, 3, 787_967_620;
+    "pool transact, withdrawal, blocklist, fresh tree" => 14, 7, 6088, 3, 787_967_620;
+    "pool transact, transfer, root one transaction old" => 11, 5, 5640, 2, 530_841_344;
+    "pool transact, transfer, allowlist and blocklist, fresh tree" => 14, 5, 5640, 3, 787_967_620;
+    "pool transact, transfer, membership root one insert old" => 14, 5, 5640, 3, 787_967_620;
     "pool get_root" => 2, 0, 0, 0, 0;
-    "pool-gvk transact, transfer, view-only" => 11, 5, 5760, 3, 787_967_620;
-    "asp-membership insert_leaf, first leaf" => 6, 4, 4136, 0, 0;
-    "asp-non-membership insert_leaf, ninth key" => 13, 10, 1276, 5, 2_148_248_564;
-    "asp-non-membership delete_leaf, one of nine" => 11, 8, 640, 2, 829_439_600;
-    "asp-non-membership insert_leaves, three keys into nine" => 28, 23, 2748, 12, 5_200_586_292;
-    "public-key-registry register, first registration" => 6, 3, 628, 2, 680_140_472;
+    "pool-gvk transact, transfer, view-only" => 11, 5, 5816, 3, 787_967_620;
+    "asp-membership insert_leaf, first leaf" => 6, 4, 4192, 0, 0;
+    "asp-non-membership insert_leaf, ninth key" => 13, 10, 1332, 5, 2_148_248_564;
+    "asp-non-membership delete_leaf, one of nine" => 11, 8, 696, 2, 829_439_600;
+    "asp-non-membership insert_leaves, three keys into nine" => 28, 23, 2804, 12, 5_200_586_292;
+    "public-key-registry register, first registration" => 6, 3, 684, 2, 680_140_472;
 };
 
 /// Rows that read entries from disk, and how many. An account authorizer's
@@ -751,8 +775,12 @@ fn a_withdrawal_encodes_the_public_amount_the_contract_computes() -> Result<()> 
 
     assert_eq!(
         proof.public_amount,
-        pool_core::amounts::calculate_public_amount(&env, I256::from_i32(&env, WITHDRAWAL))
-            .expect("amount within range"),
+        pool_core::amounts::calculate_public_amount(
+            &env,
+            contract_types::Curve::Bn254,
+            I256::from_i32(&env, WITHDRAWAL)
+        )
+        .expect("amount within range"),
         "the proof and the contract must agree on a withdrawal's public amount"
     );
     Ok(())

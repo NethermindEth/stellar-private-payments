@@ -19,10 +19,8 @@ use circuits::test::utils::{
 use num_bigint::{BigInt, BigUint};
 use pool::{ExtData, PoolContract, PoolContractClient, Proof, hash_ext_data};
 use soroban_sdk::{
-    Address, Bytes, BytesN, ConstructorArgs, ContractExecutable, Env, Executable, I256, U256,
-    Vec as SorobanVec,
-    crypto::bn254::{Bn254G1Affine as G1Affine, Bn254G2Affine as G2Affine},
-    testutils::Address as _,
+    Address, Bytes, BytesN, ConstructorArgs, ContractExecutable, Env, Executable, I256, IntoVal,
+    U256, Vec as SorobanVec, testutils::Address as _,
 };
 use stellar_private_payments::{
     types::{PolicyFlags, SMT_DEPTH},
@@ -253,29 +251,41 @@ pub fn deploy_contracts_with_fee(env: &Env, fee: i128, minimum: i128) -> Deploye
         ASPMembership,
         (
             admin.clone(),
+            contract_types::Curve::Bn254,
             u32::try_from(ASP_MEMBERSHIP_LEVELS).expect("ASP_MEMBERSHIP_LEVELS fits in u32"),
         ),
     );
 
-    let asp_non_membership = env.register(ASPNonMembership, (admin.clone(),));
+    let asp_non_membership = env.register(
+        ASPNonMembership,
+        (admin.clone(), contract_types::Curve::Bn254),
+    );
 
     let max_deposit = U256::from_u32(env, MAX_DEPOSIT);
     let pool = env.register(
         PoolContract,
-        (
-            admin,
-            token_address.clone(),
-            verifier_address.clone(),
-            asp_membership.clone(),
-            asp_non_membership.clone(),
-            wasm_hash(&asp_membership),
-            wasm_hash(&asp_non_membership),
-            fee,
-            minimum,
-            max_deposit,
-            u32::try_from(LEVELS).expect("Failed to convert LEVELS to u32"),
-            (PolicyFlags::ALLOWLIST | PolicyFlags::BLOCKLIST).bits(),
-            soroban_sdk::String::from_str(env, "tests"),
+        SorobanVec::<soroban_sdk::Val>::from_array(
+            env,
+            [
+                admin.into_val(env),
+                token_address.into_val(env),
+                contract_types::Curve::Bn254.into_val(env),
+                verifier_address.into_val(env),
+                asp_membership.into_val(env),
+                asp_non_membership.into_val(env),
+                wasm_hash(&asp_membership).into_val(env),
+                wasm_hash(&asp_non_membership).into_val(env),
+                fee.into_val(env),
+                minimum.into_val(env),
+                max_deposit.into_val(env),
+                u32::try_from(LEVELS)
+                    .expect("Failed to convert LEVELS to u32")
+                    .into_val(env),
+                (PolicyFlags::ALLOWLIST | PolicyFlags::BLOCKLIST)
+                    .bits()
+                    .into_val(env),
+                soroban_sdk::String::from_str(env, "tests").into_val(env),
+            ],
         ),
     );
 
@@ -729,7 +739,12 @@ pub fn prove_transaction(
         encrypted_output1: Bytes::new(env),
     };
     let ext_data_hash = env.as_contract(&contracts.pool, || {
-        hash_ext_data(env, &ext_data, &contracts.token)
+        hash_ext_data(
+            env,
+            contract_types::Curve::Bn254,
+            &ext_data,
+            &contracts.token,
+        )
     });
 
     let case = TxCase::new(
@@ -875,7 +890,10 @@ pub fn sync_contract_state(
         let leaf_2 = scalar_to_u256(env, pair[1]);
         env.as_contract(&contracts.pool, || {
             let _ = pool::merkle_with_history::MerkleTreeWithHistory::insert_two_leaves(
-                env, leaf_1, leaf_2,
+                env,
+                contract_types::Curve::Bn254,
+                leaf_1,
+                leaf_2,
             );
         });
     }
@@ -957,7 +975,8 @@ pub fn fast_forward_pool_tree(env: &Env, pool: &Address, leaves: &[Scalar], next
             let left = if index & 1 == 1 {
                 tree_node(env, &leaves, level, index ^ 1)
             } else {
-                soroban_utils::zero_hash(env, level).expect("a zero hash for every level")
+                soroban_utils::zero_hash(env, contract_types::Curve::Bn254, level)
+                    .expect("a zero hash for every level")
             };
             let slot = level.checked_sub(1).expect("levels start at 1");
             state.filled_subtrees.set(slot, left);
@@ -980,7 +999,8 @@ pub fn fast_forward_pool_tree(env: &Env, pool: &Address, leaves: &[Scalar], next
 fn tree_node(env: &Env, leaves: &[U256], level: u32, index: u64) -> U256 {
     let first = usize::try_from(index << level).unwrap_or(usize::MAX);
     if first >= leaves.len() {
-        return soroban_utils::zero_hash(env, level).expect("a zero hash for every level");
+        return soroban_utils::zero_hash(env, contract_types::Curve::Bn254, level)
+            .expect("a zero hash for every level");
     }
     if level == 0 {
         return leaves[first].clone();
@@ -989,6 +1009,7 @@ fn tree_node(env: &Env, leaves: &[U256], level: u32, index: u64) -> U256 {
     let left = index << 1;
     soroban_utils::poseidon2_compress(
         env,
+        contract_types::Curve::Bn254,
         tree_node(env, leaves, below, left),
         tree_node(env, leaves, below, left | 1),
     )
@@ -1045,8 +1066,8 @@ pub fn wrap_groth16_proof(env: &Env, result: ProofResult) -> Groth16Proof {
     let c_bytes: [u8; 64] = bytes[192..].try_into().expect("proof C is 64 bytes");
 
     Groth16Proof {
-        a: G1Affine::from_array(env, &a_bytes),
-        b: G2Affine::from_array(env, &b_bytes),
-        c: G1Affine::from_array(env, &c_bytes),
+        a: Bytes::from_array(env, &a_bytes),
+        b: Bytes::from_array(env, &b_bytes),
+        c: Bytes::from_array(env, &c_bytes),
     }
 }

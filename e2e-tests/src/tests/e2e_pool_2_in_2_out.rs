@@ -25,7 +25,7 @@ use contract_types::Groth16Error;
 use pool::{Error, ExtData, PoolContractClient, Proof};
 use pool_core::totals::TotalsDataKey;
 use soroban_sdk::{Address, Env, InvokeError, U256, Vec as SorobanVec, testutils::Address as _};
-use soroban_utils::constants::bn256_modulus;
+use soroban_utils::constants::scalar_modulus;
 use stellar_private_payments::types::PolicyFlags;
 
 /// A pool transaction that is ready for `transact`, with its proof made from
@@ -115,6 +115,7 @@ fn deploy_allowlist(env: &Env, allowlist: &Address) -> Address {
         allowlist,
         (
             Address::generate(env),
+            contract_types::Curve::Bn254,
             u32::try_from(ASP_MEMBERSHIP_LEVELS).expect("ASP_MEMBERSHIP_LEVELS fits in u32"),
         ),
     )
@@ -306,7 +307,7 @@ fn transact_rejects_a_settled_proof_and_its_field_aliases() -> Result<()> {
     assert_eq!(err, Ok(Error::AlreadySpentNullifier));
 
     // An unaliased nullifier would answer `AlreadySpentNullifier` first.
-    let r = bn256_modulus(&fixture.env);
+    let r = scalar_modulus(&fixture.env, contract_types::Curve::Bn254);
     fixture.proof.input_nullifiers = SorobanVec::from_iter(
         &fixture.env,
         fixture.proof.input_nullifiers.iter().map(|n| n.add(&r)),

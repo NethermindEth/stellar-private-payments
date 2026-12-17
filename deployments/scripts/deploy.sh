@@ -50,9 +50,11 @@ Options:
                         <TOKEN_CONTRACT_ID> must be the asset's own Stellar asset contract.
                         The script warns about each power a classic issuer's
                         flags give it over the pool's balance.
+  --curve NAME          Proving curve of every contract: bn254 (default bn254). Each
+                        verification key must be over it
   --gvk-authority-pubkey JSON
-                        Admin Baby JubJub public key {"x":"0x..","y":"0x.."} for
-                        every pool with gvk-viewonly or gvk-traceable
+                        Admin public key {"x":"0x..","y":"0x.."} on the curve embedded
+                        in --curve, for every pool with gvk-viewonly or gvk-traceable
   --gvk-authority-pubkey-file PATH
                         File containing the same JSON object
   --asp-levels N        Levels of the allowlist (asp-membership); must match the circuits
@@ -241,6 +243,15 @@ gvk_mode_constructor_arg() {
     traceable) echo 2 ;;
     *) die "internal error: gvk_mode_constructor_arg called with '$1'" ;;
   esac
+}
+
+# Dies unless verification key file $1 is over $CURVE.
+check_vk_curve() {
+  local got
+  got="$(jq -r '.curve // "no curve"' "$1" 2>/dev/null || echo unreadable)"
+  [[ "$got" == "$CURVE_PRIME" ]] \
+    || die "$1 is over $got, not $CURVE ($CURVE_PRIME); pass --curve for its curve or" \
+      "use keys made for $CURVE"
 }
 
 policy_flags_constructor_arg() {
@@ -518,8 +529,10 @@ load_gvk_authority_pub_key() {
 
   need cargo
   printf '%s' "$raw" \
-    | cargo run --manifest-path "$ROOT_DIR/Cargo.toml" -p gvkey-gen --quiet -- validate >/dev/null \
-    || die "gvk authority pub key is not a valid Baby JubJub subgroup point (see gvkey-gen error above)"
+    | cargo run --manifest-path "$ROOT_DIR/Cargo.toml" -p gvkey-gen --quiet -- validate --curve "$CURVE" \
+      >/dev/null \
+    || die "gvk authority pub key is not a valid subgroup point of the curve embedded in $CURVE" \
+      "(see gvkey-gen error above)"
 
   GVK_AUTHORITY_PUB_KEY_COMPACT="$(jq -c . <<<"$raw")"
 }
@@ -535,6 +548,7 @@ while [[ $# -gt 0 ]]; do
     --min-deposit) MIN_DEPOSIT="$2"; shift 2 ;;
     --max-deposit) MAX_DEPOSIT="$2"; shift 2 ;;
     --kdf-domain) KDF_DOMAIN="$(trim "$2")"; shift 2 ;;
+    --curve) CURVE="$2"; shift 2 ;;
     --policy-flags) POLICY_FLAGS_SUFFIX="$(parse_policy_flags_spec "$2")"; POLICY_FLAGS_EXPLICIT=true; shift 2 ;;
     --gvk-authority-pubkey) GVK_AUTHORITY_PUB_KEY_JSON="$2"; shift 2 ;;
     --gvk-authority-pubkey-file) GVK_AUTHORITY_PUB_KEY_FILE="$2"; shift 2 ;;
@@ -580,6 +594,11 @@ and circuit-levels.sh, generating new keys, and redeploying the verifiers"
 [[ "$MIN_DEPOSIT" =~ ^[0-9]+$ ]] || die "--min-deposit must be a whole number in the token's smallest unit"
 [[ "$MAX_DEPOSIT" =~ ^[0-9]+$ ]] || die "--max-deposit must be a whole number in the token's smallest unit"
 [[ -n "$KDF_DOMAIN" ]] || die "--kdf-domain is required"
+# The contracts' `Curve` variant, and the `curve` a snarkjs verification key names.
+case "$CURVE" in
+  bn254) CURVE_VARIANT=Bn254; CURVE_PRIME=bn128 ;;
+  *) die "unknown --curve '$CURVE' (use bn254)" ;;
+esac
 
 if [[ -n "$VK_JSON" && -n "$VK_FILE" ]]; then
   die "use only one of --vk-json or --vk-file"
@@ -737,6 +756,7 @@ build_verifier_wasm_for_key() {
     vk_path="$(default_vk_file "$NETWORK" "$key")"
     [[ -f "$vk_path" ]] || die "VK not found for verifier key '$key': $vk_path (pass --vk-file for AB or AB_gvk_*)"
   fi
+  check_vk_curve "$vk_path"
 
   step "building verifier WASM for $(policy_suffix_label "$key") from $vk_path"
   "$SCRIPT_DIR/../../scripts/build-verifier-with-vk.sh" \
@@ -844,6 +864,7 @@ if [[ -n "$RELEASE_DIR" ]]; then
       vk="$(default_vk_file "$NETWORK" "$key")"
     fi
     [[ -f "$vk" ]] || die "no key file for key name $(policy_suffix_label "$key"): $vk"
+    check_vk_curve "$vk"
     # Two networks can share a key file; prefer this network's build of it.
     entry="$(jq -c --arg h "$(wasm_hash "$vk")" --arg n "$NETWORK" '
       [.contracts[] | select(.package == "circom-groth16-verifier" and .vk_sha256 == $h)]
@@ -893,6 +914,7 @@ else
     done
 
     [[ -f "$REGISTRY_VK" ]] || die "VK not found for the registry verifier: $REGISTRY_VK"
+    check_vk_curve "$REGISTRY_VK"
     step "building verifier WASM for the public key registry from $REGISTRY_VK"
     "$SCRIPT_DIR/../../scripts/build-verifier-with-vk.sh" \
       "$REGISTRY_VK" --out-dir "$WASM_DIR" --wasm-name "$(basename "$REGISTRY_VERIFIER_WASM")"
@@ -948,14 +970,16 @@ verify_deployed_gvk() {
 
 step "deploy asp-membership"
 if [[ "$SKIP_INIT" != "true" ]]; then
-  ASP_MEMBERSHIP_ID="$(deploy_contract asp-membership "$ASP_MEMBERSHIP_WASM" --admin "$ADMIN_ADDR" --levels "$ASP_LEVELS")"
+  ASP_MEMBERSHIP_ID="$(deploy_contract asp-membership "$ASP_MEMBERSHIP_WASM" --admin "$ADMIN_ADDR" \
+    --curve "$CURVE_VARIANT" --levels "$ASP_LEVELS")"
 else
   ASP_MEMBERSHIP_ID="$(deploy_contract asp-membership "$ASP_MEMBERSHIP_WASM")"
 fi
 
 step "deploy asp-non-membership"
 if [[ "$SKIP_INIT" != "true" ]]; then
-  ASP_NON_MEMBERSHIP_ID="$(deploy_contract asp-non-membership "$ASP_NON_MEMBERSHIP_WASM" --admin "$ADMIN_ADDR")"
+  ASP_NON_MEMBERSHIP_ID="$(deploy_contract asp-non-membership "$ASP_NON_MEMBERSHIP_WASM" --admin "$ADMIN_ADDR" \
+    --curve "$CURVE_VARIANT")"
 else
   ASP_NON_MEMBERSHIP_ID="$(deploy_contract asp-non-membership "$ASP_NON_MEMBERSHIP_WASM")"
 fi
@@ -1001,7 +1025,7 @@ fi
 step "deploy public-key-registry"
 if [[ "$SKIP_INIT" != "true" ]]; then
   PUBLIC_KEY_REGISTRY_ID="$(deploy_contract public-key-registry "$PUBLIC_KEY_REGISTRY_WASM" \
-    --kdf-domain "$KDF_DOMAIN" --verifier "$REGISTRY_VERIFIER_ID")"
+    --curve "$CURVE_VARIANT" --kdf-domain "$KDF_DOMAIN" --verifier "$REGISTRY_VERIFIER_ID")"
 else
   PUBLIC_KEY_REGISTRY_ID="$(deploy_contract public-key-registry "$PUBLIC_KEY_REGISTRY_WASM")"
 fi
@@ -1029,7 +1053,8 @@ while [[ "$_pool_i" -lt "$_pool_len" ]]; do
     [[ -n "$verifier_id" ]] || die "internal error: missing verifier id for key '$verifier_key'"
     if [[ "$gvk_mode" == "off" ]]; then
       pool_id="$(deploy_contract pool "$POOL_WASM" \
-        --admin "$ADMIN_ADDR" --token "$token_id" --verifier "$verifier_id" \
+        --admin "$ADMIN_ADDR" --token "$token_id" --curve "$CURVE_VARIANT" \
+        --verifier "$verifier_id" \
         --asp-membership "$ASP_MEMBERSHIP_ID" --asp-non-membership "$ASP_NON_MEMBERSHIP_ID" \
         --asp-membership-wasm-hash "$ASP_MEMBERSHIP_WASM_HASH" \
         --asp-non-membership-wasm-hash "$ASP_NON_MEMBERSHIP_WASM_HASH" \
@@ -1039,7 +1064,8 @@ while [[ "$_pool_i" -lt "$_pool_len" ]]; do
         --kdf-domain "$KDF_DOMAIN")"
     else
       pool_id="$(deploy_contract pool-gvk "$POOL_GVK_WASM" \
-        --admin "$ADMIN_ADDR" --token "$token_id" --verifier "$verifier_id" \
+        --admin "$ADMIN_ADDR" --token "$token_id" --curve "$CURVE_VARIANT" \
+        --verifier "$verifier_id" \
         --asp-membership "$ASP_MEMBERSHIP_ID" --asp-non-membership "$ASP_NON_MEMBERSHIP_ID" \
         --asp-membership-wasm-hash "$ASP_MEMBERSHIP_WASM_HASH" \
         --asp-non-membership-wasm-hash "$ASP_NON_MEMBERSHIP_WASM_HASH" \

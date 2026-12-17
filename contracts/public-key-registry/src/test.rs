@@ -1,16 +1,14 @@
 extern crate std;
 
 use super::*;
-use contract_types::Groth16Error;
+use contract_types::{Curve, Groth16Error};
 use ed25519_dalek::{Signer, SigningKey};
 use sha2::{Digest, Sha256};
 use soroban_sdk::{
-    Address, Bytes, BytesN, Env, String, Vec,
-    crypto::bn254::{Bn254G1Affine, Bn254G2Affine},
-    symbol_short,
-    testutils::{Deployer as _, Events as _, storage::Persistent as _},
+    Address, Bytes, BytesN, Env, String, U256, Vec, symbol_short,
+    testutils::{Address as _, Deployer as _, Events as _, storage::Persistent as _},
 };
-use soroban_utils::{MAX_EXTENSION_LEDGERS, constants::BN256_MOD_BYTES};
+use soroban_utils::{MAX_EXTENSION_LEDGERS, constants::zk_curve};
 use std::{format, string::String as StdString};
 
 fn test_env() -> Env {
@@ -35,10 +33,14 @@ struct RecordingVerifier;
 
 #[contractimpl]
 impl RecordingVerifier {
+    pub fn get_curve(_env: Env) -> Curve {
+        Curve::Bn254
+    }
+
     pub fn verify(
         env: Env,
         _proof: Groth16Proof,
-        public_inputs: Vec<Bn254Fr>,
+        public_inputs: Vec<U256>,
     ) -> Result<bool, Groth16Error> {
         env.storage()
             .instance()
@@ -53,10 +55,14 @@ struct RejectingVerifier;
 
 #[contractimpl]
 impl RejectingVerifier {
+    pub fn get_curve(_env: Env) -> Curve {
+        Curve::Bn254
+    }
+
     pub fn verify(
         _env: Env,
         _proof: Groth16Proof,
-        _public_inputs: Vec<Bn254Fr>,
+        _public_inputs: Vec<U256>,
     ) -> Result<bool, Groth16Error> {
         Err(Groth16Error::MalformedPublicInputs)
     }
@@ -78,7 +84,11 @@ impl Setup {
     fn with_verifier(env: Env, verifier: Address) -> Self {
         let registry = env.register(
             PublicKeyRegistry,
-            (String::from_str(&env, KDF_DOMAIN), verifier.clone()),
+            (
+                Curve::Bn254,
+                String::from_str(&env, KDF_DOMAIN),
+                verifier.clone(),
+            ),
         );
         env.mock_all_auths();
         Self {
@@ -101,7 +111,7 @@ impl Setup {
         })
     }
 
-    fn verified_inputs(&self) -> Option<Vec<Bn254Fr>> {
+    fn verified_inputs(&self) -> Option<Vec<U256>> {
         self.env.as_contract(&self.verifier, || {
             self.env.storage().instance().get(&symbol_short!("inputs"))
         })
@@ -151,9 +161,9 @@ impl Registrant {
 
 fn placeholder_proof(env: &Env) -> Groth16Proof {
     Groth16Proof {
-        a: Bn254G1Affine::from_array(env, &[0u8; 64]),
-        b: Bn254G2Affine::from_array(env, &[0u8; 128]),
-        c: Bn254G1Affine::from_array(env, &[0u8; 64]),
+        a: Bytes::from_array(env, &[0u8; 64]),
+        b: Bytes::from_array(env, &[0u8; 128]),
+        c: Bytes::from_array(env, &[0u8; 64]),
     }
 }
 
@@ -228,8 +238,8 @@ fn register_passes_note_key_and_registration_hash_to_the_verifier() {
     let expected = Vec::from_array(
         env,
         [
-            Bn254Fr::from_bytes(BytesN::from_array(env, &le(registrant.note_key))),
-            Bn254Fr::from_bytes(BytesN::from_array(env, &digest)),
+            U256::from_be_bytes(env, &Bytes::from_array(env, &le(registrant.note_key))),
+            U256::from_be_bytes(env, &Bytes::from_array(env, &digest)),
         ],
     );
     assert_eq!(setup.verified_inputs(), Some(expected));
@@ -309,7 +319,7 @@ fn register_requires_owner_auth() {
     let verifier = env.register(RecordingVerifier, ());
     let registry = env.register(
         PublicKeyRegistry,
-        (String::from_str(&env, KDF_DOMAIN), verifier),
+        (Curve::Bn254, String::from_str(&env, KDF_DOMAIN), verifier),
     );
     let registrant = Registrant::new(0x11);
     let account = registrant.account(&env);
@@ -370,9 +380,10 @@ fn contract_owner_is_refused() {
 fn note_key_must_be_below_the_field_modulus() {
     let setup = Setup::new();
     let env = &setup.env;
+    let modulus = zk_curve(Curve::Bn254).fr_modulus_be();
 
     let at_modulus = Registrant {
-        note_key: le(BN256_MOD_BYTES),
+        note_key: le(modulus),
         ..Registrant::new(0x11)
     };
     let account = at_modulus.account(env);
@@ -382,7 +393,7 @@ fn note_key_must_be_below_the_field_modulus() {
         Err(Ok(Error::NonCanonicalNoteKey))
     );
 
-    let mut below = BN256_MOD_BYTES;
+    let mut below = modulus;
     below[31] = 0;
     let below_modulus = Registrant {
         note_key: le(below),
@@ -435,7 +446,11 @@ fn signatures_for_another_registry_are_refused() {
     let env = &setup.env;
     let other_registry = env.register(
         PublicKeyRegistry,
-        (String::from_str(env, KDF_DOMAIN), setup.verifier.clone()),
+        (
+            Curve::Bn254,
+            String::from_str(env, KDF_DOMAIN),
+            setup.verifier.clone(),
+        ),
     );
     let registrant = Registrant::new(0x11);
     let account = registrant.account(env);
@@ -516,6 +531,24 @@ fn getters_return_constructor_values() {
         String::from_str(&setup.env, KDF_DOMAIN)
     );
     assert_eq!(setup.client().get_verifier(), setup.verifier);
+    assert_eq!(setup.client().get_curve(), Curve::Bn254);
+}
+
+/// This test is skipped under Miri because the panic formatting path triggers
+/// undefined behavior in the `ethnum` crate's unsafe formatting code.
+/// See: https://github.com/nlordell/ethnum-rs/issues/34
+#[test]
+#[cfg_attr(miri, ignore)]
+#[should_panic(expected = "Error(Contract, #7)")]
+fn constructor_refuses_a_verifier_without_a_curve() {
+    let env = test_env();
+    let verifier = env
+        .register_stellar_asset_contract_v2(Address::generate(&env))
+        .address();
+    env.register(
+        PublicKeyRegistry,
+        (Curve::Bn254, String::from_str(&env, KDF_DOMAIN), verifier),
+    );
 }
 
 #[test]

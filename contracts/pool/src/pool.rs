@@ -13,11 +13,11 @@
 //! - Token integration for deposits and withdrawals
 
 #![allow(clippy::too_many_arguments)]
-use contract_types::Groth16Proof;
+use contract_types::{Curve, Groth16Proof};
 use pool_core::{
     ASPMembershipClient, ASPNonMembershipClient, CircomGroth16VerifierClient, N_INPUT_NULLIFIERS,
     amounts,
-    clients::runs_wasm,
+    clients::{on_curve, runs_wasm},
     events::{
         AspMembershipUpdated, AspNonMembershipUpdated, DepositPauseChanged, DepositPauseRepeated,
         FeesClaimed,
@@ -28,9 +28,11 @@ use pool_core::{
 };
 use soroban_sdk::{
     Address, Bytes, BytesN, Env, I256, String, U256, Vec, contract, contracterror, contractevent,
-    contractimpl, contracttype, crypto::bn254::Bn254Fr, token::TokenClient,
+    contractimpl, contracttype, token::TokenClient,
 };
-use soroban_utils::{AdminError, EventChain, constants::bn256_modulus, event_chain, publish_event};
+use soroban_utils::{
+    AdminError, EventChain, constants::scalar_modulus, event_chain, publish_event,
+};
 
 // Re-exported rather than merely imported so `pool::ExtData` and
 // `pool::hash_ext_data` keep resolving for existing consumers (`e2e-tests`,
@@ -71,7 +73,7 @@ pub enum Error {
     NotInitialized = 11,
     /// Arithmetic overflow occurred
     Overflow = 12,
-    /// Public input is not canonical in the BN254 scalar field
+    /// Public input is not canonical in the scalar field
     NonCanonicalPublicInput = 13,
     /// Unsupported policy flag bits.
     InvalidPolicyFlags = 14,
@@ -89,6 +91,8 @@ pub enum Error {
     InvalidPayee = 24,
     /// The proof's nullifier count differs from the circuit's input count
     WrongNullifierCount = 25,
+    /// The verifier or an association set is over another curve
+    CurveMismatch = 26,
 }
 
 /// Conversion from MerkleTreeWithHistory errors to pool contract errors
@@ -188,6 +192,8 @@ pub(crate) enum DataKey {
     PolicyFlags,
     /// Privacy key derivation domain. Immutable.
     KdfDomain,
+    /// Curve of the pool's proofs and hashes
+    Curve,
     /// Whether `transact` refuses deposits
     DepositsPaused,
 }
@@ -240,6 +246,8 @@ impl PoolContract {
     ///
     /// Returns [`Error::InvalidPolicyFlags`] for an unsupported bit,
     /// [`Error::TreeCodeMismatch`] if a tree runs other code,
+    /// [`Error::CurveMismatch`] if the verifier or a tree is over another
+    /// curve than `curve`,
     /// [`Error::WrongExtAmount`] for a negative fee or minimum, or for a fee
     /// and minimum that together exceed the maximum, and
     /// [`Error::WrongLevels`] if `levels` is outside 1 to 32.
@@ -247,6 +255,7 @@ impl PoolContract {
         env: Env,
         admin: Address,
         token: Address,
+        curve: Curve,
         verifier: Address,
         asp_membership: Address,
         asp_non_membership: Address,
@@ -267,6 +276,12 @@ impl PoolContract {
         {
             return Err(Error::TreeCodeMismatch);
         }
+        if ![&verifier, &asp_membership, &asp_non_membership]
+            .into_iter()
+            .all(|c| on_curve(&env, c, curve))
+        {
+            return Err(Error::CurveMismatch);
+        }
         if fee < 0 || minimum_deposit_amount < 0 {
             return Err(Error::WrongExtAmount);
         }
@@ -280,6 +295,7 @@ impl PoolContract {
         env.storage().persistent().set(&DataKey::Admin, &admin);
         let instance = env.storage().instance();
         instance.set(&DataKey::Token, &token);
+        instance.set(&DataKey::Curve, &curve);
         instance.set(&DataKey::Verifier, &verifier);
         instance.set(&DataKey::ASPMembership, &asp_membership);
         instance.set(&DataKey::ASPNonMembership, &asp_non_membership);
@@ -297,7 +313,7 @@ impl PoolContract {
         totals::init(&env);
 
         // Initialize the Merkle tree for commitment storage
-        MerkleTreeWithHistory::init(&env, levels)?;
+        MerkleTreeWithHistory::init(&env, curve, levels)?;
 
         Ok(())
     }
@@ -319,9 +335,9 @@ impl PoolContract {
 
     /// Calculate the public amount from external amount
     ///
-    /// Computes `public_amount = ext_amount` in the BN256 field.
+    /// Computes `public_amount = ext_amount` in the scalar field.
     /// For positive results, returns the value directly.
-    /// For negative results, returns `FIELD_SIZE - |public_amount|`.
+    /// For negative results, returns `r - |public_amount|`.
     ///
     /// # Arguments
     ///
@@ -331,10 +347,10 @@ impl PoolContract {
     ///
     /// # Returns
     ///
-    /// Returns the public amount as U256 in the BN256 field, or an error
+    /// Returns the public amount as U256 in the scalar field, or an error
     /// if the amounts exceed limits
-    fn calculate_public_amount(env: &Env, ext_amount: I256) -> Result<U256, Error> {
-        amounts::calculate_public_amount(env, ext_amount).ok_or(Error::WrongExtAmount)
+    fn calculate_public_amount(env: &Env, curve: Curve, ext_amount: I256) -> Result<U256, Error> {
+        amounts::calculate_public_amount(env, curve, ext_amount).ok_or(Error::WrongExtAmount)
     }
 
     /// Mark a nullifier as spent
@@ -354,13 +370,13 @@ impl PoolContract {
     /// input vector. The transaction path checks `ext_data_hash` against
     /// `hash_ext_data` before proof verification, so this covers the remaining
     /// public-input values.
-    fn validate_bn256_public_inputs(
+    fn validate_public_inputs(
         _env: &Env,
         proof: &Proof,
         policy_flags: u32,
         modulus: &U256,
     ) -> Result<(), Error> {
-        if !amounts::is_canonical_common_bn256_public_inputs(
+        if !amounts::is_canonical_common_public_inputs(
             &proof.root,
             &proof.public_amount,
             &proof.input_nullifiers,
@@ -390,51 +406,33 @@ impl PoolContract {
     /// the verifier refuses it. The verifier never answers `false`: every
     /// rejection is a `Groth16Error`, so that error is translated here rather
     /// than allowed to cross the contract boundary raw.
-    fn verify_proof(env: &Env, proof: &Proof) -> Result<bool, Error> {
+    fn verify_proof(env: &Env, curve: Curve, proof: &Proof) -> Result<bool, Error> {
         let policy_flags = Self::load_policy_flags(env)?;
         let verifier = Self::get_verifier(env)?;
         soroban_utils::extend_contract(env, &verifier);
         let client = CircomGroth16VerifierClient::new(env, &verifier);
-        Self::validate_bn256_public_inputs(env, proof, policy_flags, &bn256_modulus(env))?;
+        Self::validate_public_inputs(env, proof, policy_flags, &scalar_modulus(env, curve))?;
 
         // Public inputs must match the policy circuit:
         // [root, public_amount, ext_data_hash, input_nullifiers,
         // output_commitments, membership_roots?, non_membership_roots]
-        let mut public_inputs: Vec<Bn254Fr> = Vec::new(env);
-        public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(
-            env,
-            &proof.root,
-        )));
-        public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(
-            env,
-            &proof.public_amount,
-        )));
-        public_inputs.push_back(Bn254Fr::from_bytes(proof.ext_data_hash.clone()));
+        let mut public_inputs: Vec<U256> = Vec::new(env);
+        public_inputs.push_back(proof.root.clone());
+        public_inputs.push_back(proof.public_amount.clone());
+        public_inputs.push_back(U256::from_be_bytes(env, proof.ext_data_hash.as_ref()));
         for nullifier in proof.input_nullifiers.iter() {
-            public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(env, &nullifier)));
+            public_inputs.push_back(nullifier);
         }
-        public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(
-            env,
-            &proof.output_commitment0,
-        )));
-        public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(
-            env,
-            &proof.output_commitment1,
-        )));
+        public_inputs.push_back(proof.output_commitment0.clone());
+        public_inputs.push_back(proof.output_commitment1.clone());
         if policy::requires_membership_proofs(policy_flags) {
             for _ in 0..proof.input_nullifiers.len() {
-                public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(
-                    env,
-                    &proof.asp_membership_root,
-                )));
+                public_inputs.push_back(proof.asp_membership_root.clone());
             }
         }
         if policy::requires_non_membership_proofs(policy_flags) {
             for _ in 0..proof.input_nullifiers.len() {
-                public_inputs.push_back(Bn254Fr::from_bytes(amounts::u256_to_bytes(
-                    env,
-                    &proof.asp_non_membership_root,
-                )));
+                public_inputs.push_back(proof.asp_non_membership_root.clone());
             }
         }
 
@@ -450,25 +448,6 @@ impl PoolContract {
             Ok(Ok(is_valid)) => Ok(is_valid),
             _ => Err(Error::InvalidProof),
         }
-    }
-
-    /// Hash external data using Keccak256, bound to this pool and its token
-    ///
-    /// Serializes the external data together with this contract's address and
-    /// configured token to XDR, hashes with Keccak256, and reduces the result
-    /// modulo the BN256 field size.
-    ///
-    /// # Arguments
-    ///
-    /// * `env` - The Soroban environment
-    /// * `ext` - The external data to hash
-    /// * `token` - This pool's own configured token address
-    ///
-    /// # Returns
-    ///
-    /// Returns the 32-byte hash of the external data
-    fn hash_ext_data(env: &Env, ext: &ExtData, token: &Address) -> BytesN<32> {
-        hash_ext_data(env, ext, token)
     }
 
     /// Executes a shielded transaction.
@@ -534,6 +513,7 @@ impl PoolContract {
         ext_data: ExtData,
         sender: &Address,
     ) -> Result<(), Error> {
+        let curve = Self::get_curve(env)?;
         let zero = I256::from_i32(env, 0);
 
         // 1. Deposit pause, cap, minimum, and i128 range check
@@ -578,7 +558,7 @@ impl PoolContract {
         // own configured token, so a hash computed for another pool or token
         // cannot match here.
         let token = Self::get_token(env)?;
-        let ext_hash = Self::hash_ext_data(env, &ext_data, &token);
+        let ext_hash = hash_ext_data(env, curve, &ext_data, &token);
         if ext_hash != proof.ext_data_hash {
             return Err(Error::WrongExtHash);
         }
@@ -590,7 +570,8 @@ impl PoolContract {
             .to_i128()
             .and_then(|amount| amount.checked_sub(fee))
             .ok_or(Error::WrongExtAmount)?;
-        let expected_public_amount = Self::calculate_public_amount(env, I256::from_i128(env, net))?;
+        let expected_public_amount =
+            Self::calculate_public_amount(env, curve, I256::from_i128(env, net))?;
         if proof.public_amount != expected_public_amount {
             return Err(Error::WrongExtAmount);
         }
@@ -630,7 +611,7 @@ impl PoolContract {
         }
 
         // 7. ZK proof verification
-        if !Self::verify_proof(env, &proof)? {
+        if !Self::verify_proof(env, curve, &proof)? {
             return Err(Error::InvalidProof);
         }
 
@@ -646,6 +627,7 @@ impl PoolContract {
         // 9. Insert new commitments into Merkle tree
         let (idx_0, idx_1) = MerkleTreeWithHistory::insert_two_leaves(
             env,
+            curve,
             proof.output_commitment0.clone(),
             proof.output_commitment1.clone(),
         )?;
@@ -730,6 +712,18 @@ impl PoolContract {
         env.storage()
             .instance()
             .get(&DataKey::KdfDomain)
+            .ok_or(Error::NotInitialized)
+    }
+
+    /// Returns the curve of the pool's proofs and hashes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NotInitialized`] if the constructor has not run.
+    pub fn get_curve(env: &Env) -> Result<Curve, Error> {
+        env.storage()
+            .instance()
+            .get(&DataKey::Curve)
             .ok_or(Error::NotInitialized)
     }
 
@@ -984,8 +978,9 @@ impl PoolContract {
     /// # Errors
     ///
     /// Returns [`Error::TreeCodeMismatch`] if the tree does not run the Wasm
-    /// fixed at construction, and [`Error::NotInitialized`] if the admin,
-    /// the hash, or the current tree is not stored.
+    /// fixed at construction, [`Error::CurveMismatch`] if it is over another
+    /// curve than the pool, and [`Error::NotInitialized`] if the admin, the
+    /// hash, the curve, or the current tree is not stored.
     ///
     /// # Panics
     ///
@@ -995,6 +990,9 @@ impl PoolContract {
         let (wasm_hash, _) = Self::get_asp_wasm_hashes(env)?;
         if !runs_wasm(&new_asp_membership, &wasm_hash) {
             return Err(Error::TreeCodeMismatch);
+        }
+        if !on_curve(env, &new_asp_membership, Self::get_curve(env)?) {
+            return Err(Error::CurveMismatch);
         }
         let old_tree = Self::get_asp_membership(env)?;
         env.storage()
@@ -1016,8 +1014,9 @@ impl PoolContract {
     /// # Errors
     ///
     /// Returns [`Error::TreeCodeMismatch`] if the tree does not run the Wasm
-    /// fixed at construction, and [`Error::NotInitialized`] if the admin,
-    /// the hash, or the current tree is not stored.
+    /// fixed at construction, [`Error::CurveMismatch`] if it is over another
+    /// curve than the pool, and [`Error::NotInitialized`] if the admin, the
+    /// hash, the curve, or the current tree is not stored.
     ///
     /// # Panics
     ///
@@ -1030,6 +1029,9 @@ impl PoolContract {
         let (_, wasm_hash) = Self::get_asp_wasm_hashes(env)?;
         if !runs_wasm(&new_asp_non_membership, &wasm_hash) {
             return Err(Error::TreeCodeMismatch);
+        }
+        if !on_curve(env, &new_asp_non_membership, Self::get_curve(env)?) {
+            return Err(Error::CurveMismatch);
         }
         let old_tree = Self::get_asp_non_membership(env)?;
         env.storage()
