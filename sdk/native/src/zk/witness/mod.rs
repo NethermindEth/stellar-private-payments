@@ -458,14 +458,13 @@ mod tests {
         assert_eq!(bit(&[value, C::Fr::from(3u64)]), zero);
     }
 
-    #[test]
-    fn compute_witness_rejects_unknown_signal() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../deployments/testnet/circuit_keys/bn254/policy_tx_2_2.graph.bin"
-        );
-        let bytes = std::fs::read(path).expect("committed policy_tx_2_2.graph.bin");
-        let calc = WitnessCalculator::from_graph(Curve::Bn254, &bytes).expect("init graph");
+    /// The committed graph `file` of `C`.
+    fn committed_graph<C: ProvingCurve>(file: &str) -> WitnessCalculator {
+        load_graph(C::ID, &crate::zk::test_artifact_dirs(C::ID).0.join(file))
+    }
+
+    fn compute_witness_rejects_unknown_signal<C: ProvingCurve>() {
+        let calc = committed_graph::<C>("policy_tx_2_2.graph.bin");
         let err = calc
             .compute_witness(r#"{"notARealSignal":"0x01"}"#)
             .expect_err("unknown signal must fail");
@@ -481,15 +480,11 @@ mod tests {
 
     /// Smoke: every `.graph.bin` must deserialize and report a
     /// non-trivial witness size.
-    #[test]
-    fn loads_all_committed_graphs() {
-        let dir = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../deployments/testnet/circuit_keys/bn254"
-        );
+    fn loads_all_committed_graphs<C: ProvingCurve>() {
+        let (dir, _) = crate::zk::test_artifact_dirs(C::ID);
 
-        let mut loaded = 0usize;
-        for entry in std::fs::read_dir(dir).expect("circuit_keys") {
+        let mut loaded = false;
+        for entry in std::fs::read_dir(&dir).expect("circuit_keys") {
             let path = entry.expect("dir entry").path();
             if !path
                 .file_name()
@@ -499,15 +494,11 @@ mod tests {
                 continue;
             }
 
-            let calc = WitnessCalculator::from_graph(
-                Curve::Bn254,
-                &std::fs::read(&path).expect("read graph"),
-            )
-            .unwrap_or_else(|e| panic!("init {}: {e}", path.display()));
+            let calc = load_graph(C::ID, &path);
             assert!(calc.witness_size() > 1, "{}: empty witness", path.display());
-            loaded += 1;
+            loaded = true;
         }
-        assert!(loaded > 0, "no *.graph.bin under {dir}");
+        assert!(loaded, "no *.graph.bin under {}", dir.display());
     }
 
     /// Serialize `(name, values)` pairs as the flat JSON object
@@ -530,9 +521,10 @@ mod tests {
         format!("{:#018x}", fnv1a(name))
     }
 
-    fn load_graph(path: &str) -> WitnessCalculator {
-        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
-        WitnessCalculator::from_graph(Curve::Bn254, &bytes).expect("init graph")
+    fn load_graph(curve: Curve, path: &std::path::Path) -> WitnessCalculator {
+        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        WitnessCalculator::from_graph(curve, &bytes)
+            .unwrap_or_else(|e| panic!("init {}: {e}", path.display()))
     }
 
     /// Every input signal of `selectiveDisclosure_1`, sized from the graph
@@ -549,11 +541,8 @@ mod tests {
         "inPathElements",
     ];
 
-    fn disclosure_calculator() -> WitnessCalculator {
-        load_graph(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../deployments/testnet/circuit_keys/bn254/selectiveDisclosure_1.graph.bin"
-        ))
+    fn disclosure_calculator<C: ProvingCurve>() -> WitnessCalculator {
+        committed_graph::<C>("selectiveDisclosure_1.graph.bin")
     }
 
     /// Build a complete, correctly sized input set, optionally dropping one
@@ -582,9 +571,8 @@ mod tests {
         inputs_json(&inputs)
     }
 
-    #[test]
-    fn compute_witness_rejects_missing_signal() {
-        let calc = disclosure_calculator();
+    fn compute_witness_rejects_missing_signal<C: ProvingCurve>() {
+        let calc = disclosure_calculator::<C>();
         let err = calc
             .compute_witness(&disclosure_inputs(&calc, Some("inBlinding"), None))
             .expect_err("a missing signal must fail instead of being zero-padded");
@@ -598,9 +586,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn compute_witness_rejects_short_signal() {
-        let calc = disclosure_calculator();
+    fn compute_witness_rejects_short_signal<C: ProvingCurve>() {
+        let calc = disclosure_calculator::<C>();
         let err = calc
             .compute_witness(&disclosure_inputs(&calc, None, Some("inPathElements")))
             .expect_err("a short signal must fail instead of being zero-padded");
@@ -611,20 +598,18 @@ mod tests {
         );
     }
 
-    #[test]
-    fn compute_witness_accepts_complete_inputs() {
-        let calc = disclosure_calculator();
+    fn compute_witness_accepts_complete_inputs<C: ProvingCurve>() {
+        let calc = disclosure_calculator::<C>();
         let bytes = calc
             .compute_witness(&disclosure_inputs(&calc, None, None))
             .expect("a complete, correctly sized input set still builds a witness");
-        assert_eq!(bytes.len(), calc.witness_size() * 32);
+        assert_eq!(Some(bytes.len()), calc.witness_size().checked_mul(32));
     }
 
-    #[test]
-    fn compute_witness_reports_unknown_and_missing_together() {
+    fn compute_witness_reports_unknown_and_missing_together<C: ProvingCurve>() {
         // The missing check must find the absent signal on its own, not rely
         // on the unknown check having filtered the input first.
-        let calc = disclosure_calculator();
+        let calc = disclosure_calculator::<C>();
         let mut inputs: serde_json::Value =
             serde_json::from_str(&disclosure_inputs(&calc, Some("inAmount"), None))
                 .expect("fixture is JSON");
@@ -647,10 +632,13 @@ mod tests {
     /// input `a`, a bus array `leaves[2][1]` of `Leaf { value, path[2] }` and
     /// a nested bus `pair` of `Pair { left: Leaf, right: Leaf }`.
     fn bus_calculator() -> WitnessCalculator {
-        load_graph(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/zk/witness/testdata/bus_input_test.graph.bin"
-        ))
+        load_graph(
+            Curve::Bn254,
+            std::path::Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/src/zk/witness/testdata/bus_input_test.graph.bin"
+            )),
+        )
     }
 
     /// The bus inputs passed field by field, with values 2..=13 in the
@@ -810,5 +798,11 @@ mod tests {
         parse_inputs_rejects_non_object,
         bbf_inv_matches_circom_semantics,
         bbf_bit_extracts_bits_lsb_first,
+        compute_witness_rejects_unknown_signal,
+        loads_all_committed_graphs,
+        compute_witness_rejects_missing_signal,
+        compute_witness_rejects_short_signal,
+        compute_witness_accepts_complete_inputs,
+        compute_witness_reports_unknown_and_missing_together,
     );
 }

@@ -16,6 +16,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # Curves the proving tests run on: the artifacts are built for these.
+  CURVES: bls12-381
 
 jobs:
   build:
@@ -32,7 +34,7 @@ jobs:
       # compiled under --release for faster run times
       - name: Build circuit artifacts
         run: |
-          for curve in bn254 bls12-381; do
+          for curve in $(echo "$CURVES" | tr , ' '); do
             CURVE="$curve" sh deployments/scripts/circuit-artifacts.sh seed
             make circuits CURVE="$curve" TESTS=1
           done

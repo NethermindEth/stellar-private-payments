@@ -19,9 +19,6 @@ stellar-xdr = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 
-[dev-dependencies]
-zk-primitives = { workspace = true }
-
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rusqlite = { workspace = true }
 stellar-private-payments = { workspace = true, features = ["encrypted-storage", "parallel"] }
@@ -29,6 +26,9 @@ stellar-private-payments = { workspace = true, features = ["encrypted-storage", 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 rusqlite = { workspace = true }
 stellar-private-payments = { workspace = true, features = ["encrypted-storage"] }
+
+[dev-dependencies]
+zk-primitives = { workspace = true }
 
 [lints]
 workspace = true

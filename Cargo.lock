@@ -5470,6 +5470,7 @@ dependencies = [
  "serde",
  "serde_json",
  "stellar-private-payments",
+ "stellar-private-payments-zk",
  "toml",
  "tracing",
  "tracing-log",

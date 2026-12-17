@@ -1193,9 +1193,7 @@ mod tests {
         use ark_groth16::ProvingKey;
         use ark_serialize::{CanonicalDeserialize as _, CanonicalSerialize as _};
 
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../deployments/testnet/circuit_keys")
-            .join(C::ID.name());
+        let (dir, _) = crate::zk::test_artifact_dirs(C::ID);
 
         for circuit in [
             &SELECTIVE_DISCLOSURE_1,

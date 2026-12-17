@@ -963,13 +963,11 @@ mod tests {
     ///
     /// Ignored by default because the `.r1cs` is a build output that a fresh
     /// checkout does not have: `make circuits`, or the CI circuits action,
-    /// puts it in `target/circuits-artifacts/bn254`.
+    /// puts it in `target/circuits-artifacts/<curve>`.
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
-    #[test]
-    #[ignore = "needs target/circuits-artifacts/bn254/keyOwnership.r1cs (make circuits)"]
-    fn chunked_msm_assembly_equals_ark_groth16_on_key_ownership() {
+    fn chunked_msm_assembly_equals_ark_groth16_on_key_ownership<P: ProvingCurve>() {
         use crate::{
-            types::{Curve, Field, NotePrivateKey, NotePublicKey},
+            types::{Field, NotePrivateKey, NotePublicKey},
             zk::{
                 chunked_msm,
                 crypto::derive_public_key,
@@ -980,19 +978,19 @@ mod tests {
         use ark_ff::AdditiveGroup;
         use ark_std::rand::{SeedableRng, rngs::StdRng};
 
-        let read = |path: &str| {
-            let path = format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"));
-            std::fs::read(&path).unwrap_or_else(|e| panic!("read {path}: {e}"))
+        let read = |path: std::path::PathBuf| {
+            std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
         };
-        let prover = Prover::<C>::new(
-            &read("deployments/testnet/circuit_keys/bn254/keyOwnership_proving_key.bin"),
-            &read("target/circuits-artifacts/bn254/keyOwnership.r1cs"),
+        let (keys, circuits) = crate::zk::test_artifact_dirs(P::ID);
+        let prover = Prover::<P>::new(
+            &read(keys.join("keyOwnership_proving_key.bin")),
+            &read(circuits.join("keyOwnership.r1cs")),
         )
         .expect("prover");
 
         let mut note_private_key = [0u8; 32];
         note_private_key[0] = 7;
-        let note_public_key = derive_public_key(Curve::Bn254, &note_private_key)
+        let note_public_key = derive_public_key(P::ID, &note_private_key)
             .expect("derive public key")
             .try_into()
             .expect("32 bytes");
@@ -1000,20 +998,18 @@ mod tests {
             note_private_key: NotePrivateKey(note_private_key),
             note_public_key: NotePublicKey(note_public_key),
             registration_hash: Field::ONE,
-            curve: Curve::Bn254,
+            curve: P::ID,
         })
         .expect("circuit inputs");
-        let witness_bytes = WitnessCalculator::from_graph(
-            C::ID,
-            &read("deployments/testnet/circuit_keys/bn254/keyOwnership.graph.bin"),
-        )
-        .expect("witness graph")
-        .compute_witness(&serde_json::to_string(&inputs).expect("inputs json"))
-        .expect("witness");
+        let witness_bytes =
+            WitnessCalculator::from_graph(P::ID, &read(keys.join("keyOwnership.graph.bin")))
+                .expect("witness graph")
+                .compute_witness(&serde_json::to_string(&inputs).expect("inputs json"))
+                .expect("witness");
         let public_inputs = prover
             .extract_public_inputs(&witness_bytes)
             .expect("public inputs");
-        let witness: Vec<Fr> = witness_bytes
+        let witness: Vec<P::Fr> = witness_bytes
             .as_chunks::<FIELD_SIZE>()
             .0
             .iter()
@@ -1026,18 +1022,18 @@ mod tests {
 
         let mut rng = StdRng::seed_from_u64(777);
         let (r, s) = (
-            <Fr as ark_ff::UniformRand>::rand(&mut rng),
-            <Fr as ark_ff::UniformRand>::rand(&mut rng),
+            <P::Fr as ark_ff::UniformRand>::rand(&mut rng),
+            <P::Fr as ark_ff::UniformRand>::rand(&mut rng),
         );
-        for (r, s) in [(r, s), (Fr::ZERO, s)] {
-            let reference = Groth16::<Engine, CircomReduction>::create_proof_with_reduction(
+        for (r, s) in [(r, s), (P::Fr::ZERO, s)] {
+            let reference = Groth16::<P::Engine, CircomReduction>::create_proof_with_reduction(
                 circuit(),
                 &prover.pk,
                 r,
                 s,
             )
             .expect("reference proof");
-            let chunked = chunked_msm::create_proof::<Engine, CircomReduction, _>(
+            let chunked = chunked_msm::create_proof::<P::Engine, CircomReduction, _>(
                 circuit(),
                 &prover.pk,
                 r,
@@ -1061,4 +1057,10 @@ mod tests {
             );
         }
     }
+
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+    zk_primitives::for_each_selected_curve!(
+        #[ignore = "needs target/circuits-artifacts/<curve>/keyOwnership.r1cs (make circuits)"]
+        chunked_msm_assembly_equals_ark_groth16_on_key_ownership
+    );
 }

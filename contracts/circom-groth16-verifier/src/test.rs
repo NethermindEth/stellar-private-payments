@@ -6,7 +6,6 @@ use ark_relations::gr1cs::{ConstraintSynthesizer, ConstraintSystemRef, Synthesis
 use ark_std::rand::{SeedableRng, rngs::StdRng};
 use backend::{Bls12_381, Bn254};
 use circuits::circom_compat::CircomReduction;
-use contract_types::Curve;
 use soroban_sdk::{Bytes, Env, U256, Vec};
 use soroban_utils::constants::{scalar_modulus, zk_curve};
 use zk_primitives::{
