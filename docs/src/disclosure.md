@@ -17,10 +17,10 @@ A receipt is a JSON object with the following schema:
   "version": 1,
   "circuit": {
     "name": "selectiveDisclosure_2",
-    "curve": "bn254",
+    "curve": "bls12-381",
     "levels": 20,
     "nNotes": 2,
-    "vkHash": "0x937c4ee647d7747f90ec6eff0dcc67f4b00772e8239a87a973267ff15f2dd327"
+    "vkHash": "0x8478a33026deedab2c6e6e877cdee84cef9f8c51bf902624b13fe8c8d53f7ee2"
   },
   "context": {
     "network": "testnet",

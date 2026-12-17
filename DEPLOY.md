@@ -203,7 +203,7 @@ deployments/scripts/deploy.sh <network> \
 ## Examples
 
 Single native XLM pool, blocklist only (uses the committed key at
-`deployments/testnet/circuit_keys/bn254/policy_tx_2_2_B_vk.json`, no `--vk-file`
+`deployments/testnet/circuit_keys/bls12-381/policy_tx_2_2_B_vk.json`, no `--vk-file`
 needed):
 
 ```sh
@@ -361,7 +361,7 @@ A release holds verifiers only for the key files committed when it was made.
 Before a network with keys of its own, such as mainnet, can deploy from a
 release, commit its key files under `deployments/<network>/circuit_keys/<curve>/`,
 add a feature for each one to `contracts/circom-groth16-verifier/Cargo.toml`,
-named as the `vk-testnet-bn254-*` features are, and then bump the contracts version.
+named as the `vk-testnet-<curve>-*` features are, and then bump the contracts version.
 Off mainnet, a network whose key files are copies of testnet's deploys the
 release's testnet verifiers.
 

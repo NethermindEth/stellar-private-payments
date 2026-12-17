@@ -18,7 +18,7 @@ asking users to move.
 | Pool fee | `--fee`, or `fee=` in a `--pool` spec | An amount in the token's smallest unit | What every transaction pays the pool. A deposit sends it on top of what it leaves in notes; a transfer or withdrawal pays it from the notes it spends. `1000000` is 0.1 XLM. To choose it, see [Pool fee and smallest deposit](../deploy.md#pool-fee-and-smallest-deposit). |
 | Smallest deposit | `--min-deposit`, or `min=` in a `--pool` spec | An amount in the token's smallest unit | The least a deposit can leave in notes after the pool fee. `10000000` is 1 XLM. Withdrawals have no minimum. |
 | Maximum deposit | `--max-deposit`, or `max=` in a `--pool` spec | An amount in the token's smallest unit | The most a single deposit sends, pool fee included. `1000000000` is 100 XLM. The limit is per transaction, so a user can split a larger amount. Withdrawals have no limit. |
-| Curve | `--curve` | `bls12-381` (default) or `bn254` | The proving curve of every contract in the run. Each contract stores it, the pools refuse a verifier or tree on another curve, and the verification keys and GVK public key must be made for it. |
+| Curve | `--curve` | `bls12-381` (default) or `bn254` | The proving curve of every contract in the run. Each contract stores it, the pools refuse a verifier or tree on another curve, and the verification keys and GVK public key must be made for it. See [Choose a curve](#choose-a-curve). |
 | KDF domain | `--kdf-domain` | Any string | Part of the message users sign to derive their keys. The same wallet gets different keys under another domain or on another network. |
 | Pool depth | `--pool-levels` | `20` | The committed circuits prove against 20 levels. See [Limits](features-and-limits.md#limits) for the capacity this gives. |
 | Allowlist depth | `--asp-levels` | `10` | The committed circuits prove against 10 levels. |
@@ -76,6 +76,19 @@ cargo run -p gvkey-gen -- generate --out-file gvk-private.json > gvk-public.json
 
 Pass `gvk-public.json` to `deploy.sh` and keep `gvk-private.json` offline. For the encryption
 scheme, see [Global View Key](../global_view_key.md).
+
+## Choose a curve
+
+Use BLS12-381 unless you need BN254. BN254 was designed for 128-bit security, but the special
+tower number field sieve now costs about 2^95 operations on it, against about 2^120 on BLS12-381
+(Botrel, ePrint 2026/2831; [CurveSmash](https://yukon.org/curvesmash) tracks newer results). A
+break would let an attacker forge proofs and take funds from the pools. It would not expose past
+transactions, and GVK memos and note encryption don't depend on this curve. `deploy.sh`, the CLI
+and the app warn on a BN254 deployment.
+
+The BLS12-381 testnet keys are development keys from a single-party setup, so whoever ran it could
+forge proofs. BN254's come from a trusted ceremony. A BN254 deployment also needs a GVK key made
+for it: `gvkey-gen generate --curve bn254`.
 
 ## Client and hosting settings
 

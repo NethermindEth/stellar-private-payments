@@ -425,7 +425,7 @@ than the RPC's event retention, about seven days on the public testnet RPC:
    - `HASH`: the first hash `get_asp_wasm_hashes` prints for an allowlist, or the second for a
      blocklist.
    - `DEPLOYER_ADDRESS`: the deployer's address.
-   - `CURVE`: the curve `get_curve` prints, such as `Bn254`.
+   - `CURVE`: the curve `get_curve` prints, such as `Bls12_381`.
    - `LEVELS`: the levels of the allowlist the pool reads, the value given to
      `deploy.sh --asp-levels`.
 

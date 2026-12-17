@@ -133,7 +133,7 @@ operator's pool:
    - `DEPLOYER`: a funded Stellar CLI identity that pays for the deployment.
    - `HASH`: the first hash printed for an allowlist, or the second for a blocklist.
    - `ASP_ADMIN`: the address of the account that will administer your tree.
-   - `CURVE`: the curve `get_curve` prints, such as `Bn254`.
+   - `CURVE`: the curve `get_curve` prints, such as `Bls12_381`.
 
    A blocklist takes only `--admin` and `--curve`, so drop `--levels 10` for one.
 2. Enter your tree's address in the admin page's Overview tab, and load the entries on the

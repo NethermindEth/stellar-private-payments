@@ -1,6 +1,6 @@
 # ceremony-cli
 
-`ceremony-cli` is a Rust wrapper around [`snarkjs`](https://github.com/iden3/snarkjs) focused on a Groth16 BN254 trusted setup workflow for Stellar deployments.
+`ceremony-cli` is a Rust wrapper around [`snarkjs`](https://github.com/iden3/snarkjs) focused on a Groth16 BN254 trusted setup workflow for Stellar deployments. It does not run BLS12-381 ceremonies; the BLS12-381 keys under `deployments/testnet/circuit_keys/bls12-381/` are development keys from a single-party setup.
 
 It abstracts ceremony complexity into three commands:
 
