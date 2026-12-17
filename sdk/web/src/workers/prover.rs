@@ -591,7 +591,7 @@ pub async fn circuits_to_prepare(
     Ok(missing)
 }
 
-const PROVE_TIMEOUT_MS: u32 = 30_000;
+const PROVE_TIMEOUT_MS: u32 = 60_000;
 const PREPARE_TIMEOUT_MS: u32 = 60_000;
 /// `ConfigureThreads` is the first request a threaded worker answers, so this
 /// also covers downloading and compiling its wasm, and starting its pool (up

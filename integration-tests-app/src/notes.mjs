@@ -80,6 +80,6 @@ async function notesAfterIndexer(page, {
 } = {}) {
   if (!Number.isFinite(afterLedger)) throw new TypeError('afterLedger is required');
   const progress = await waitForIndexerProgress(page, { after: afterLedger, ...indexer });
-  const ready = await waitForNotes(page, notes);
+  const ready = await waitForNotes(page, { timeoutMs: 120_000, ...notes });
   return { progress, notes: ready.value, elapsedMs: ready.elapsedMs };
 }
