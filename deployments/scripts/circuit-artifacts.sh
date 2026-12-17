@@ -10,7 +10,7 @@ case "${SPP_NETWORK:-testnet}" in
   *[!a-zA-Z0-9_-]*) echo "invalid SPP_NETWORK" >&2; exit 1 ;;
 esac
 
-case "${CURVE:=bn254}" in
+case "${CURVE:=bls12-381}" in
   bn254 | bls12-381) ;;
   *) echo "unknown curve: $CURVE" >&2; exit 1 ;;
 esac

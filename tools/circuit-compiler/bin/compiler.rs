@@ -36,7 +36,7 @@ enum Commands {
         #[arg(long)]
         graphs: bool,
         /// Curve to compile over and generate keys for
-        #[arg(long, default_value_t = Curve::Bn254)]
+        #[arg(long, default_value_t = Curve::default())]
         curve: Curve,
     },
 }

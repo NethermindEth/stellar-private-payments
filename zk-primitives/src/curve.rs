@@ -6,9 +6,9 @@ use core::{fmt, str::FromStr};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Curve {
-    #[default]
     #[cfg_attr(feature = "serde", serde(rename = "bn254"))]
     Bn254,
+    #[default]
     #[cfg_attr(feature = "serde", serde(rename = "bls12-381"))]
     Bls12_381,
 }

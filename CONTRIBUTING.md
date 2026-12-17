@@ -167,7 +167,7 @@ because it would pull in the Wasmer WASM runtime.
 
 The native SDK (`stellar-private-payments`) does not depend on Wasmer either; witness generation uses
 committed `circom-witness-rs` graphs (see `make circuits GRAPHS=1`). The per-circuit tests of the `circuits`
-crate (`make circuits CURVE=bls12-381 TESTS=1`, then `cargo test -p circuits -- --ignored`) calculate witnesses with the
+crate (`make circuits TESTS=1`, then `cargo test -p circuits -- --ignored`) calculate witnesses with the
 `generate_witness.js` that the Circom compiler writes next to each compiled circuit, so they need Node.js.
 
 ### Running WASM tests
@@ -188,7 +188,7 @@ cargo test --target wasm32-unknown-unknown -p stellar-private-payments --lib
 To explicitly build them:
 
 ```bash
-# Build circuits → target/circuits-artifacts/<curve>/
+# Build circuits → target/circuits-artifacts/<curve>/, BLS12-381 unless CURVE names another
 make circuits
 ```
 
@@ -203,7 +203,7 @@ Also, for efficiency reasons, some tests are ignored by default. They prove over
 compiled circuits. To run them:
 ```bash
 # Compile test circuits first, then run ignored prove tests
-make circuits CURVE=bls12-381 TESTS=1
+make circuits TESTS=1
 cargo test -p circuits -- --ignored
 
 # The same tests over BN254
