@@ -1,7 +1,8 @@
 #!/usr/bin/env sh
 # Release version helpers for sdk (crates.io), npm, cli, and contracts.
 #
-#   check     — major.minor must match across sdk/native, npm, and cli
+#   check     — major.minor must match across sdk/native, npm, and cli; zk-primitives,
+#               published with the SDK, must have its exact version
 #   plan MODE — emit publish_* outputs without tagging (all for PRs, changed for pushes)
 #   retry PKG — select a current, already-tagged version after orchestration-only fixes
 #   tag       — push sdk-v* / npm-v* / cli-v* for bumped versions; sets publish_* outputs
@@ -63,11 +64,12 @@ major_minor() {
 
 cmd_check() {
   sdk_ver="$(read_cargo_version sdk/native/Cargo.toml)"
+  zk_ver="$(read_cargo_version zk-primitives/Cargo.toml)"
   cli_ver="$(read_cargo_version cli/Cargo.toml)"
   npm_ver="$(read_npm_version)"
 
-  [ -n "$sdk_ver" ] && [ -n "$cli_ver" ] && [ -n "$npm_ver" ] || {
-    echo "error: could not read sdk, cli, or npm version" >&2
+  [ -n "$sdk_ver" ] && [ -n "$zk_ver" ] && [ -n "$cli_ver" ] && [ -n "$npm_ver" ] || {
+    echo "error: could not read sdk, zk-primitives, cli, or npm version" >&2
     exit 1
   }
 
@@ -76,6 +78,10 @@ cmd_check() {
   npm_mm="$(major_minor "$npm_ver")"
   failed=0
 
+  if [ "$zk_ver" != "$sdk_ver" ]; then
+    echo "error: zk-primitives ($zk_ver) != sdk/native ($sdk_ver)" >&2
+    failed=1
+  fi
   if [ "$sdk_mm" != "$cli_mm" ]; then
     echo "error: sdk/native ($sdk_mm) != cli ($cli_mm)" >&2
     failed=1

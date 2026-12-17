@@ -26,6 +26,8 @@ on:
       - "circuit-keys/**"
       - "contracts/**"
       - "tools/circuit-compiler/**"
+      - "zk-primitives/**"
+      - "vendor/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
@@ -179,7 +181,7 @@ jobs:
         if: steps.registry.outputs.publish == 'true'
       - name: Dry-run crates.io publication
         if: steps.registry.outputs.publish == 'true'
-        run: cargo publish --dry-run -p stellar-private-payments --locked
+        run: cargo publish --dry-run -p stellar-private-payments-zk -p stellar-private-payments --locked
 
   npm:
     name: Build and validate npm package
@@ -516,7 +518,7 @@ jobs:
       - uses: ./.github/actions/rust-cache
       - uses: rust-lang/crates-io-auth-action@bbd81622f20ce9e2dd9622e3218b975523e45bbe # v1.0.4
         id: auth
-      - run: cargo publish -p stellar-private-payments --locked
+      - run: cargo publish -p stellar-private-payments-zk -p stellar-private-payments --locked
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 

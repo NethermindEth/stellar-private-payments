@@ -2,7 +2,7 @@ use ark_bn254::Fr as Scalar;
 use ark_ff::{BigInteger, PrimeField};
 use num_bigint::{BigInt, BigUint};
 use std::{ops::AddAssign, path::PathBuf};
-use taceo_poseidon2::bn254::{t2, t3, t4};
+use zk_primitives::{Bn254, ProvingCurve};
 
 /// Poseidon2 hash of two field elements using optimized compression mode
 ///
@@ -15,7 +15,7 @@ use taceo_poseidon2::bn254::{t2, t3, t4};
 ///
 /// Returns the first element of the permutation result after adding the inputs.
 pub fn poseidon2_compression(left: Scalar, right: Scalar) -> Scalar {
-    let mut perm = t2::permutation(&[left, right]);
+    let mut perm = Bn254::poseidon2_t2(&[left, right]);
     perm[0].add_assign(&left);
     perm[1].add_assign(&right);
     perm[0] // By default, we truncate to one element
@@ -36,7 +36,7 @@ pub fn poseidon2_compression(left: Scalar, right: Scalar) -> Scalar {
 ///
 /// Returns the first lane (state\[0\]) of the permutation result.
 pub fn poseidon2_hash2(a: Scalar, b: Scalar, dom_sep: Option<Scalar>) -> Scalar {
-    let perm = t3::permutation(&[a, b, dom_sep.unwrap_or_else(|| Scalar::from(0))]);
+    let perm = Bn254::poseidon2_t3(&[a, b, dom_sep.unwrap_or_else(|| Scalar::from(0))]);
     perm[0]
 }
 
@@ -56,7 +56,7 @@ pub fn poseidon2_hash2(a: Scalar, b: Scalar, dom_sep: Option<Scalar>) -> Scalar 
 ///
 /// Returns the first element (state\[0\]) of the permutation result.
 pub fn poseidon2_hash3(a: Scalar, b: Scalar, c: Scalar, dom_sep: Option<Scalar>) -> Scalar {
-    let perm = t4::permutation(&[a, b, c, dom_sep.unwrap_or_else(|| Scalar::from(0))]);
+    let perm = Bn254::poseidon2_t4(&[a, b, c, dom_sep.unwrap_or_else(|| Scalar::from(0))]);
     perm[0]
 }
 

@@ -10,8 +10,8 @@
 use std::{collections::BTreeMap, vec::Vec};
 
 use anyhow::{Result, anyhow};
-use ark_bn254::Fr as Scalar;
 use ark_ff::PrimeField;
+use zk_primitives::{Bn254, ProvingCurve};
 
 use crate::{
     types::Field,
@@ -25,7 +25,7 @@ use crate::{
 fn poseidon2_hash_leaf(key: Field, value: Field) -> Field {
     let key_s = field_to_scalar(&key);
     let value_s = field_to_scalar(&value);
-    let hashed = poseidon2_hash2_internal(key_s, value_s, Some(Scalar::from(1u64)));
+    let hashed = poseidon2_hash2_internal::<Bn254>(key_s, value_s, Some(1u64.into()));
     scalar_to_field(&hashed)
 }
 
@@ -35,7 +35,7 @@ fn field_to_key(field: &Field) -> [u8; 32] {
 
 /// Split a field element into 256 bits (LSB first)
 fn field_to_bits(field: &Field) -> Vec<bool> {
-    let scalar = field_to_scalar(field);
+    let scalar: <Bn254 as ProvingCurve>::Fr = field_to_scalar(field);
     let bigint = scalar.into_bigint();
     let mut bits = Vec::with_capacity(256);
 
@@ -589,7 +589,7 @@ impl WasmFindResult {
 fn smt_hash_pair_field(left: Field, right: Field) -> Field {
     let left_s = field_to_scalar(&left);
     let right_s = field_to_scalar(&right);
-    let hashed = poseidon2_compression(left_s, right_s);
+    let hashed = poseidon2_compression::<Bn254>(left_s, right_s);
     scalar_to_field(&hashed)
 }
 

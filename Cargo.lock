@@ -204,7 +204,6 @@ checksum = "6bc66f96ebe2a17a499475b4f94791d379817592ef494171586967ffdc6f95db"
 dependencies = [
  "ark-ec 0.6.0",
  "ark-ff 0.6.0",
- "ark-r1cs-std",
  "ark-std 0.6.0",
 ]
 
@@ -685,7 +684,7 @@ dependencies = [
  "num-bigint",
  "soroban-sdk",
  "soroban-utils",
- "taceo-poseidon2",
+ "stellar-private-payments-zk",
 ]
 
 [[package]]
@@ -951,6 +950,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "ark-bn254 0.6.0",
+ "ark-ec 0.6.0",
  "ark-ff 0.6.0",
  "ark-groth16",
  "ark-serialize 0.6.0",
@@ -960,11 +960,11 @@ dependencies = [
  "clap",
  "getrandom 0.2.17",
  "hex",
- "num-traits",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "shlex",
+ "stellar-private-payments-zk",
  "tar",
  "tempfile",
  "zeroize",
@@ -1095,29 +1095,22 @@ dependencies = [
  "serde_json",
  "soroban-sdk",
  "soroban-utils",
+ "stellar-private-payments-zk",
 ]
 
 [[package]]
 name = "circom-witness-rs"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c282d3ae295c07c9bab925c76bae6d1b2726c7b0b4fc6cce5ad0d616152147b"
 dependencies = [
  "ark-bn254 0.6.0",
- "ark-ff 0.6.0",
- "ark-serialize 0.6.0",
  "byteorder",
  "cxx",
  "cxx-build",
  "eyre",
- "hex",
- "num-bigint",
- "num-traits",
  "postcard",
  "rand 0.8.8",
  "ruint",
- "serde",
- "serde_json",
+ "stellar-private-payments-zk",
 ]
 
 [[package]]
@@ -1135,7 +1128,6 @@ name = "circuit-compiler"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "ark-bn254 0.6.0",
  "ark-groth16",
  "ark-snark",
  "ark-std 0.6.0",
@@ -1149,6 +1141,7 @@ dependencies = [
  "parser",
  "program_structure",
  "regex",
+ "stellar-private-payments-zk",
  "type_analysis",
  "wast",
 ]
@@ -1158,12 +1151,13 @@ name = "circuit-keys"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "ark-bn254 0.6.0",
+ "ark-ec 0.6.0",
  "ark-ff 0.6.0",
  "ark-groth16",
  "ark-serialize 0.6.0",
  "num-bigint",
  "serde_json",
+ "stellar-private-payments-zk",
 ]
 
 [[package]]
@@ -1180,12 +1174,11 @@ dependencies = [
  "ark-snark",
  "ark-std 0.6.0",
  "byteorder",
- "hex",
  "num-bigint",
  "num-integer",
  "rayon",
  "serde_json",
- "taceo-poseidon2",
+ "stellar-private-payments-zk",
  "tempfile",
 ]
 
@@ -2005,6 +1998,7 @@ dependencies = [
  "soroban-sdk",
  "soroban-utils",
  "stellar-private-payments",
+ "stellar-private-payments-zk",
  "stellar-xdr",
  "tokio",
  "wiremock",
@@ -2160,7 +2154,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2544,6 +2538,7 @@ dependencies = [
  "clap",
  "serde_json",
  "stellar-private-payments",
+ "stellar-private-payments-zk",
 ]
 
 [[package]]
@@ -3060,7 +3055,7 @@ checksum = "3640c1c38b8e4e43584d8df18be5fc6b0aa314ce6ebf51b53313d4306cca8e46"
 dependencies = [
  "hermit-abi",
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4188,7 +4183,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4589,7 +4584,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4646,7 +4641,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5382,7 +5377,6 @@ dependencies = [
  "base64 0.23.1",
  "bigdecimal",
  "cc",
- "circom-witness-rs",
  "circuit-keys",
  "contract-types",
  "criterion",
@@ -5415,10 +5409,10 @@ dependencies = [
  "soroban-sdk",
  "sqlite-wasm-rs",
  "sqlite3mc-src 205.1.0+sqlite3mc-2.5.1-sqlite-3.53.4",
+ "stellar-private-payments-zk",
  "stellar-strkey 0.0.18",
  "stellar-xdr",
  "subtle",
- "taceo-poseidon2",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -5473,6 +5467,7 @@ dependencies = [
  "sqlite-wasm-rs",
  "sqlite-wasm-vfs",
  "stellar-private-payments",
+ "stellar-private-payments-zk",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -5482,6 +5477,21 @@ dependencies = [
  "wasm-bindgen-test",
  "web-sys",
  "zeroize",
+]
+
+[[package]]
+name = "stellar-private-payments-zk"
+version = "0.5.0"
+dependencies = [
+ "ark-bn254 0.6.0",
+ "ark-ec 0.6.0",
+ "ark-ff 0.6.0",
+ "ark-groth16",
+ "ark-serialize 0.6.0",
+ "postcard",
+ "ruint",
+ "serde",
+ "taceo-poseidon2",
 ]
 
 [[package]]
@@ -5651,7 +5661,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6472,7 +6482,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

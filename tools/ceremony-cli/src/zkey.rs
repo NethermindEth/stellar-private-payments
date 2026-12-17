@@ -6,8 +6,9 @@
 // duplicated sections, malformed headers, missing sections, non-canonical
 // field elements, invalid curve points, identity verifying key points and a
 // delta equal to gamma return errors instead of panicking or being accepted,
-// and the upstream test module (which needs the upstream test vectors and the
-// wasmer witness calculator) is replaced.
+// the upstream test module (which needs the upstream test vectors and the
+// wasmer witness calculator) is replaced, and the reader is generic over the
+// proving curve.
 #![allow(clippy::arithmetic_side_effects)]
 
 //! ZKey Parsing
@@ -37,18 +38,26 @@
 //!  PointsC(8)
 //!  PointsH(9)
 //!  Contributions(10)
-use ark_bn254::{Bn254, Fq, Fq2, Fr, G1Affine, G2Affine};
-use ark_ff::{BigInteger256, PrimeField};
+use ark_ec::{
+    AffineRepr, CurveConfig,
+    short_weierstrass::{Affine, SWCurveConfig},
+};
+use ark_ff::{BigInteger, Field, PrimeField, Zero};
 use ark_groth16::{ProvingKey, VerifyingKey};
 use ark_serialize::{CanonicalDeserialize, SerializationError, Valid};
 use byteorder::{LittleEndian, ReadBytesExt};
-use num_traits::Zero;
 use std::{
     collections::HashMap,
     io::{Read, Seek, SeekFrom, Take},
 };
+use zk_primitives::{Curve, ProvingCurve};
 
 type IoResult<T> = Result<T, SerializationError>;
+
+type G1<C> = Affine<<C as ProvingCurve>::G1>;
+type G2<C> = Affine<<C as ProvingCurve>::G2>;
+/// Prime field the coordinates of `P`'s points are written over.
+type BasePrime<P> = <<P as CurveConfig>::BaseField as Field>::BasePrimeField;
 
 const ZKEY_MAGIC: &[u8; 4] = b"zkey";
 const ZKEY_VERSION: u32 = 1;
@@ -60,11 +69,29 @@ struct Section {
     size: u64,
 }
 
-/// Reads a SnarkJS ZKey file into an Arkworks ProvingKey.
-pub fn read_zkey<R: Read + Seek>(reader: &mut R) -> IoResult<ProvingKey<Bn254>> {
+/// Returns the curve whose scalar field a SnarkJS ZKey is over.
+pub fn zkey_curve<R: Read + Seek>(reader: &mut R) -> IoResult<Curve> {
     let mut binfile = BinFile::new(reader)?;
     binfile.check_protocol()?;
-    binfile.proving_key()
+    let section = binfile.get_section(2)?;
+    let reader = &mut *binfile.reader;
+    reader.seek(SeekFrom::Start(section.position))?;
+    let n8q = reader.read_u32::<LittleEndian>()?;
+    reader.seek(SeekFrom::Current(i64::from(n8q)))?;
+    let r = read_modulus(reader)?;
+    Curve::ALL
+        .into_iter()
+        .find(|curve| r.iter().rev().eq(curve.fr_modulus_be().iter()))
+        .ok_or(SerializationError::InvalidData)
+}
+
+/// Reads a SnarkJS ZKey over `C` into an Arkworks ProvingKey.
+pub fn read_zkey<C: ProvingCurve, R: Read + Seek>(
+    reader: &mut R,
+) -> IoResult<ProvingKey<C::Engine>> {
+    let mut binfile = BinFile::new(reader)?;
+    binfile.check_protocol()?;
+    binfile.proving_key::<C>()
 }
 
 #[derive(Debug)]
@@ -116,12 +143,14 @@ impl<'a, R: Read + Seek> BinFile<'a, R> {
         Ok(())
     }
 
-    fn proving_key(&mut self) -> IoResult<ProvingKey<Bn254>> {
-        let header = self.groth_header()?;
-        let ic = self.ic(header.n_public)?;
+    fn proving_key<C: ProvingCurve>(&mut self) -> IoResult<ProvingKey<C::Engine>> {
+        let g1 = Montgomery::new();
+        let g2 = Montgomery::new();
+        let header = self.read_section(2, |r| HeaderGroth::<C>::read(r, &g1, &g2))?;
+        let ic = self.points_section(header.n_public + 1, 3, &g1)?;
         // An identity IC point drops its public input from the verification
         // equation, so the verifier would accept any value for it.
-        if ic.iter().any(|p| *p == G1Affine::identity()) {
+        if ic.iter().any(|p| p.is_zero()) {
             return Err(SerializationError::InvalidData);
         }
 
@@ -130,13 +159,13 @@ impl<'a, R: Read + Seek> BinFile<'a, R> {
             .checked_sub(header.n_public + 1)
             .ok_or(SerializationError::InvalidData)?;
 
-        let a_query = self.a_query(header.n_vars)?;
-        let b_g1_query = self.b_g1_query(header.n_vars)?;
-        let b_g2_query = self.b_g2_query(header.n_vars)?;
-        let l_query = self.l_query(n_private)?;
-        let h_query = self.h_query(header.domain_size as usize)?;
+        let a_query = self.points_section(header.n_vars, 5, &g1)?;
+        let b_g1_query = self.points_section(header.n_vars, 6, &g1)?;
+        let b_g2_query = self.points_section(header.n_vars, 7, &g2)?;
+        let l_query = self.points_section(n_private, 8, &g1)?;
+        let h_query = self.points_section(header.domain_size as usize, 9, &g1)?;
 
-        let vk = VerifyingKey::<Bn254> {
+        let vk = VerifyingKey::<C::Engine> {
             alpha_g1: header.verifying_key.alpha_g1,
             beta_g2: header.verifying_key.beta_g2,
             gamma_g2: header.verifying_key.gamma_g2,
@@ -144,7 +173,7 @@ impl<'a, R: Read + Seek> BinFile<'a, R> {
             gamma_abc_g1: ic,
         };
 
-        let pk = ProvingKey::<Bn254> {
+        let pk = ProvingKey::<C::Engine> {
             vk,
             beta_g1: header.verifying_key.beta_g1,
             delta_g1: header.verifying_key.delta_g1,
@@ -182,68 +211,48 @@ impl<'a, R: Read + Seek> BinFile<'a, R> {
         Ok(value)
     }
 
-    fn groth_header(&mut self) -> IoResult<HeaderGroth> {
-        self.read_section(2, |r| HeaderGroth::read(r))
-    }
-
-    fn ic(&mut self, n_public: usize) -> IoResult<Vec<G1Affine>> {
-        // the range is non-inclusive so we do +1 to get all inputs
-        self.g1_section(n_public + 1, 3)
-    }
-
-    fn a_query(&mut self, n_vars: usize) -> IoResult<Vec<G1Affine>> {
-        self.g1_section(n_vars, 5)
-    }
-
-    fn b_g1_query(&mut self, n_vars: usize) -> IoResult<Vec<G1Affine>> {
-        self.g1_section(n_vars, 6)
-    }
-
-    fn b_g2_query(&mut self, n_vars: usize) -> IoResult<Vec<G2Affine>> {
-        self.g2_section(n_vars, 7)
-    }
-
-    fn l_query(&mut self, n_vars: usize) -> IoResult<Vec<G1Affine>> {
-        self.g1_section(n_vars, 8)
-    }
-
-    fn h_query(&mut self, n_vars: usize) -> IoResult<Vec<G1Affine>> {
-        self.g1_section(n_vars, 9)
-    }
-
-    fn g1_section(&mut self, num: usize, section_id: u32) -> IoResult<Vec<G1Affine>> {
-        self.read_section(section_id, |r| deserialize_g1_vec(r, num))
-    }
-
-    fn g2_section(&mut self, num: usize, section_id: u32) -> IoResult<Vec<G2Affine>> {
-        self.read_section(section_id, |r| deserialize_g2_vec(r, num))
+    fn points_section<P: SWCurveConfig>(
+        &mut self,
+        num: usize,
+        section_id: u32,
+        mont: &Montgomery<BasePrime<P>>,
+    ) -> IoResult<Vec<Affine<P>>> {
+        self.read_section(section_id, |r| deserialize_points(r, num, mont))
     }
 }
 
 #[derive(Clone, Debug)]
-struct ZVerifyingKey {
-    alpha_g1: G1Affine,
-    beta_g1: G1Affine,
-    beta_g2: G2Affine,
-    gamma_g2: G2Affine,
-    delta_g1: G1Affine,
-    delta_g2: G2Affine,
+struct ZVerifyingKey<C: ProvingCurve> {
+    alpha_g1: G1<C>,
+    beta_g1: G1<C>,
+    beta_g2: G2<C>,
+    gamma_g2: G2<C>,
+    delta_g1: G1<C>,
+    delta_g2: G2<C>,
 }
 
-impl ZVerifyingKey {
-    fn new<R: Read>(reader: &mut R) -> IoResult<Self> {
-        let alpha_g1 = deserialize_g1(reader)?;
-        let beta_g1 = deserialize_g1(reader)?;
-        let beta_g2 = deserialize_g2(reader)?;
-        let gamma_g2 = deserialize_g2(reader)?;
-        let delta_g1 = deserialize_g1(reader)?;
-        let delta_g2 = deserialize_g2(reader)?;
+impl<C: ProvingCurve> ZVerifyingKey<C> {
+    fn new<R: Read>(
+        reader: &mut R,
+        g1: &Montgomery<BasePrime<C::G1>>,
+        g2: &Montgomery<BasePrime<C::G2>>,
+    ) -> IoResult<Self> {
+        let alpha_g1 = deserialize_point(reader, g1)?;
+        let beta_g1 = deserialize_point(reader, g1)?;
+        let beta_g2 = deserialize_point(reader, g2)?;
+        let gamma_g2 = deserialize_point(reader, g2)?;
+        let delta_g1 = deserialize_point(reader, g1)?;
+        let delta_g2 = deserialize_point(reader, g2)?;
 
         // No valid setup has identity points here. `zkey new` emits
         // delta == gamma before any contribution, which lets anyone forge a
         // proof for any public input by cancelling C against the IC term.
-        if [alpha_g1, beta_g1, delta_g1].contains(&G1Affine::identity())
-            || [beta_g2, gamma_g2, delta_g2].contains(&G2Affine::identity())
+        if [alpha_g1, beta_g1, delta_g1]
+            .iter()
+            .any(AffineRepr::is_zero)
+            || [beta_g2, gamma_g2, delta_g2]
+                .iter()
+                .any(AffineRepr::is_zero)
             || delta_g2 == gamma_g2
         {
             return Err(SerializationError::InvalidData);
@@ -261,24 +270,23 @@ impl ZVerifyingKey {
 }
 
 #[derive(Clone, Debug)]
-struct HeaderGroth {
+struct HeaderGroth<C: ProvingCurve> {
     n_vars: usize,
     n_public: usize,
     domain_size: u32,
-    verifying_key: ZVerifyingKey,
+    verifying_key: ZVerifyingKey<C>,
 }
 
-impl HeaderGroth {
-    fn read<R: Read>(mut reader: &mut R) -> IoResult<Self> {
-        // TODO: Impl From<u32> in Arkworks
-        let n8q: u32 = u32::deserialize_uncompressed(&mut reader)?;
-        // group order r of Bn254
-        let q = BigInteger256::deserialize_uncompressed(&mut reader)?;
-
-        let n8r: u32 = u32::deserialize_uncompressed(&mut reader)?;
-        // Prime field modulus
-        let r = BigInteger256::deserialize_uncompressed(&mut reader)?;
-        if n8q != 32 || n8r != 32 || q != Fq::MODULUS || r != Fr::MODULUS {
+impl<C: ProvingCurve> HeaderGroth<C> {
+    fn read<R: Read>(
+        mut reader: &mut R,
+        g1: &Montgomery<BasePrime<C::G1>>,
+        g2: &Montgomery<BasePrime<C::G2>>,
+    ) -> IoResult<Self> {
+        // Base field modulus q, then the group order r.
+        let q = read_modulus(&mut reader)?;
+        let r = read_modulus(&mut reader)?;
+        if q != BasePrime::<C::G1>::MODULUS.to_bytes_le() || r != C::Fr::MODULUS.to_bytes_le() {
             return Err(SerializationError::InvalidData);
         }
 
@@ -287,7 +295,7 @@ impl HeaderGroth {
 
         let domain_size: u32 = u32::deserialize_uncompressed(&mut reader)?;
 
-        let verifying_key = ZVerifyingKey::new(&mut reader)?;
+        let verifying_key = ZVerifyingKey::new(&mut reader, g1, g2)?;
 
         Ok(Self {
             n_vars,
@@ -298,65 +306,102 @@ impl HeaderGroth {
     }
 }
 
-// skips the multiplication by R because Circom points are already in Montgomery
-// form
-fn deserialize_field<R: Read>(reader: &mut R) -> IoResult<Fq> {
-    let bigint = BigInteger256::deserialize_uncompressed(reader)?;
-    if bigint >= Fq::MODULUS {
+/// Reads a length-prefixed modulus (`n8`, then `n8` little-endian bytes).
+fn read_modulus<R: Read>(reader: &mut R) -> IoResult<Vec<u8>> {
+    let n8 = reader.read_u32::<LittleEndian>()?;
+    if n8 > 64 {
         return Err(SerializationError::InvalidData);
     }
-    // if you use Fq::new it multiplies by R
-    Ok(Fq::new_unchecked(bigint))
+    let mut modulus = vec![0u8; n8 as usize];
+    reader.read_exact(&mut modulus)?;
+    Ok(modulus)
 }
 
-fn deserialize_field2<R: Read>(reader: &mut R) -> IoResult<Fq2> {
-    let c0 = deserialize_field(reader)?;
-    let c1 = deserialize_field(reader)?;
-    Ok(Fq2::new(c0, c1))
+/// Decodes the Montgomery form circom writes, `x * R mod p` with
+/// `R = 2^(8 * n8)`, into elements of `F`.
+#[derive(Debug)]
+struct Montgomery<F> {
+    r_inv: F,
 }
 
-fn deserialize_g1<R: Read>(reader: &mut R) -> IoResult<G1Affine> {
-    let x = deserialize_field(reader)?;
-    let y = deserialize_field(reader)?;
-    let infinity = x.is_zero() && y.is_zero();
-    if infinity {
-        return Ok(G1Affine::identity());
+impl<F: PrimeField> Montgomery<F> {
+    fn new() -> Self {
+        let bits = F::MODULUS.to_bytes_le().len() * 8;
+        let r = F::from(2u64).pow([bits as u64]);
+        Self {
+            r_inv: r
+                .inverse()
+                .expect("R is a power of two, so invertible mod an odd prime"),
+        }
     }
-    let point = G1Affine::new_unchecked(x, y);
+
+    fn read<R: Read>(&self, reader: &mut R) -> IoResult<F> {
+        let bigint = F::BigInt::deserialize_uncompressed(reader)?;
+        if bigint >= F::MODULUS {
+            return Err(SerializationError::InvalidData);
+        }
+        let value = F::from_bigint(bigint).ok_or(SerializationError::InvalidData)?;
+        Ok(value * self.r_inv)
+    }
+}
+
+/// Reads an extension-field element as its base-prime-field coefficients.
+fn deserialize_coordinate<P: SWCurveConfig, R: Read>(
+    reader: &mut R,
+    mont: &Montgomery<BasePrime<P>>,
+) -> IoResult<P::BaseField> {
+    let degree = P::BaseField::extension_degree();
+    let elems = (0..degree)
+        .map(|_| mont.read(reader))
+        .collect::<IoResult<Vec<_>>>()?;
+    P::BaseField::from_base_prime_field_elems(elems).ok_or(SerializationError::InvalidData)
+}
+
+/// Reads a point as `x || y`, all zeros being the point at infinity, and
+/// checks it is on the curve and in the prime-order subgroup.
+fn deserialize_point<P: SWCurveConfig, R: Read>(
+    reader: &mut R,
+    mont: &Montgomery<BasePrime<P>>,
+) -> IoResult<Affine<P>> {
+    let x = deserialize_coordinate::<P, _>(reader, mont)?;
+    let y = deserialize_coordinate::<P, _>(reader, mont)?;
+    if x.is_zero() && y.is_zero() {
+        return Ok(Affine::identity());
+    }
+    let point = Affine::new_unchecked(x, y);
     point.check()?;
     Ok(point)
 }
 
-fn deserialize_g2<R: Read>(reader: &mut R) -> IoResult<G2Affine> {
-    let f1 = deserialize_field2(reader)?;
-    let f2 = deserialize_field2(reader)?;
-    let infinity = f1.is_zero() && f2.is_zero();
-    if infinity {
-        return Ok(G2Affine::identity());
-    }
-    let point = G2Affine::new_unchecked(f1, f2);
-    point.check()?;
-    Ok(point)
-}
-
-fn deserialize_g1_vec<R: Read>(reader: &mut R, n_vars: usize) -> IoResult<Vec<G1Affine>> {
-    (0..n_vars).map(|_| deserialize_g1(reader)).collect()
-}
-
-fn deserialize_g2_vec<R: Read>(reader: &mut R, n_vars: usize) -> IoResult<Vec<G2Affine>> {
-    (0..n_vars).map(|_| deserialize_g2(reader)).collect()
+fn deserialize_points<P: SWCurveConfig, R: Read>(
+    reader: &mut R,
+    num: usize,
+    mont: &Montgomery<BasePrime<P>>,
+) -> IoResult<Vec<Affine<P>>> {
+    (0..num).map(|_| deserialize_point(reader, mont)).collect()
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 pub(crate) mod tests {
     use super::*;
-    use ark_bn254::{g1, g2};
-    use ark_ff::{AdditiveGroup, Field};
+    use ark_bn254::{Fq, Fq2, Fr, G1Affine, G2Affine, g1, g2};
+    use ark_ff::{AdditiveGroup, BigInteger256};
     use ark_serialize::CanonicalSerialize;
+    use zk_primitives::Bn254;
+
+    type C = Bn254;
 
     fn write_fq(out: &mut Vec<u8>, value: BigInteger256) {
         value.serialize_uncompressed(out).unwrap();
+    }
+
+    fn deserialize_g1(bytes: &[u8]) -> IoResult<G1Affine> {
+        deserialize_point(&mut &bytes[..], &Montgomery::new())
+    }
+
+    fn deserialize_g2(bytes: &[u8]) -> IoResult<G2Affine> {
+        deserialize_point(&mut &bytes[..], &Montgomery::new())
     }
 
     fn g1_bytes(point: &G1Affine) -> Vec<u8> {
@@ -377,18 +422,15 @@ pub(crate) mod tests {
     #[test]
     fn g1_roundtrip() {
         let g = G1Affine::new_unchecked(g1::G1_GENERATOR_X, g1::G1_GENERATOR_Y);
-        assert_eq!(deserialize_g1(&mut &g1_bytes(&g)[..]).unwrap(), g);
+        assert_eq!(deserialize_g1(&g1_bytes(&g)).unwrap(), g);
         let zero = [0u8; 64];
-        assert_eq!(
-            deserialize_g1(&mut &zero[..]).unwrap(),
-            G1Affine::identity()
-        );
+        assert_eq!(deserialize_g1(&zero).unwrap(), G1Affine::identity());
     }
 
     #[test]
     fn g1_rejects_off_curve_point() {
         let point = G1Affine::new_unchecked(Fq::ONE, Fq::ONE);
-        assert!(deserialize_g1(&mut &g1_bytes(&point)[..]).is_err());
+        assert!(deserialize_g1(&g1_bytes(&point)).is_err());
     }
 
     #[test]
@@ -396,13 +438,13 @@ pub(crate) mod tests {
         let mut bytes = Vec::new();
         write_fq(&mut bytes, Fq::MODULUS);
         write_fq(&mut bytes, Fq::ONE.0);
-        assert!(deserialize_g1(&mut &bytes[..]).is_err());
+        assert!(deserialize_g1(&bytes).is_err());
     }
 
     #[test]
     fn g2_roundtrip() {
         let g = G2Affine::new_unchecked(g2::G2_GENERATOR_X, g2::G2_GENERATOR_Y);
-        assert_eq!(deserialize_g2(&mut &g2_bytes(&g)[..]).unwrap(), g);
+        assert_eq!(deserialize_g2(&g2_bytes(&g)).unwrap(), g);
     }
 
     #[test]
@@ -416,7 +458,7 @@ pub(crate) mod tests {
         };
         assert!(point.is_on_curve());
         assert!(!point.is_in_correct_subgroup_assuming_on_curve());
-        assert!(deserialize_g2(&mut &g2_bytes(&point)[..]).is_err());
+        assert!(deserialize_g2(&g2_bytes(&point)).is_err());
     }
 
     fn zkey_file(sections: &[(u32, Vec<u8>)]) -> Vec<u8> {
@@ -442,7 +484,7 @@ pub(crate) mod tests {
 
     /// Generator points everywhere, except delta, which is doubled so it
     /// differs from gamma.
-    fn valid_header() -> ZVerifyingKey {
+    fn valid_header() -> ZVerifyingKey<C> {
         let (g1, g2) = (g1_generator(), g2_generator());
         ZVerifyingKey {
             alpha_g1: g1,
@@ -460,7 +502,7 @@ pub(crate) mod tests {
 
     /// A one-variable, zero-public-input zkey with the given header points and
     /// IC[0]. The proving key queries are all identity.
-    fn minimal_zkey(vk: &ZVerifyingKey, ic0: &G1Affine) -> Vec<u8> {
+    fn minimal_zkey(vk: &ZVerifyingKey<C>, ic0: &G1Affine) -> Vec<u8> {
         let g1 = vec![0u8; 64];
         let g2 = vec![0u8; 128];
 
@@ -491,13 +533,38 @@ pub(crate) mod tests {
         ])
     }
 
-    fn parses(vk: &ZVerifyingKey, ic0: &G1Affine) -> bool {
-        read_zkey(&mut std::io::Cursor::new(minimal_zkey(vk, ic0))).is_ok()
+    fn parses(vk: &ZVerifyingKey<C>, ic0: &G1Affine) -> bool {
+        read_zkey::<C, _>(&mut std::io::Cursor::new(minimal_zkey(vk, ic0))).is_ok()
+    }
+
+    #[test]
+    fn zkey_curve_reads_the_scalar_field() {
+        let curve = zkey_curve(&mut std::io::Cursor::new(valid_zkey())).unwrap();
+        assert_eq!(curve, Curve::Bn254);
+
+        // r sits after n8q, q and n8r in the header section.
+        let mut bytes = valid_zkey();
+        let header = bytes
+            .windows(Fq::MODULUS.to_bytes_le().len())
+            .position(|w| w == Fq::MODULUS.to_bytes_le())
+            .unwrap();
+        bytes[header + 32 + 4] ^= 1;
+        assert!(zkey_curve(&mut std::io::Cursor::new(bytes)).is_err());
+    }
+
+    #[test]
+    fn montgomery_decoding_matches_arkworks() {
+        let mont = Montgomery::<Fq>::new();
+        for value in [Fq::from(0u64), Fq::from(1u64), -Fq::from(7u64)] {
+            let mut bytes = Vec::new();
+            write_fq(&mut bytes, value.0);
+            assert_eq!(mont.read(&mut &bytes[..]).unwrap(), value);
+        }
     }
 
     #[test]
     fn read_zkey_accepts_valid_key() {
-        let pk = read_zkey(&mut std::io::Cursor::new(valid_zkey())).unwrap();
+        let pk = read_zkey::<C, _>(&mut std::io::Cursor::new(valid_zkey())).unwrap();
         assert_eq!(pk.vk.gamma_abc_g1, vec![g1_generator()]);
         assert_eq!(pk.delta_g1, valid_header().delta_g1);
     }
@@ -509,7 +576,7 @@ pub(crate) mod tests {
 
     #[test]
     fn read_zkey_rejects_identity_header_points() {
-        let edits: [fn(&mut ZVerifyingKey); 6] = [
+        let edits: [fn(&mut ZVerifyingKey<C>); 6] = [
             |vk| vk.alpha_g1 = G1Affine::identity(),
             |vk| vk.beta_g1 = G1Affine::identity(),
             |vk| vk.beta_g2 = G2Affine::identity(),
@@ -540,11 +607,16 @@ pub(crate) mod tests {
         let mut reader = std::io::Cursor::new(bytes);
         let mut binfile = BinFile::new(&mut reader).unwrap();
 
-        assert_eq!(binfile.g1_section(2, 5).unwrap().len(), 2);
-        assert!(binfile.g1_section(1, 5).is_err());
-        assert!(binfile.g1_section(3, 5).is_err());
-        assert!(binfile.g2_section(1, 5).is_ok());
-        assert!(binfile.g2_section(2, 5).is_err());
+        let g1 = Montgomery::new();
+        let g2 = Montgomery::new();
+        let g1_section = |b: &mut BinFile<_>, n| b.points_section::<g1::Config>(n, 5, &g1);
+        let g2_section = |b: &mut BinFile<_>, n| b.points_section::<g2::Config>(n, 5, &g2);
+
+        assert_eq!(g1_section(&mut binfile, 2).unwrap().len(), 2);
+        assert!(g1_section(&mut binfile, 1).is_err());
+        assert!(g1_section(&mut binfile, 3).is_err());
+        assert!(g2_section(&mut binfile, 1).is_ok());
+        assert!(g2_section(&mut binfile, 2).is_err());
     }
 
     #[test]

@@ -38,7 +38,6 @@ use crate::{
     zk::crypto::derive_public_key,
 };
 use anyhow::{Result, anyhow};
-use ark_bn254::Fr;
 use ark_ff::PrimeField;
 use ark_serialize::CanonicalSerialize;
 use ed25519_dalek::{Signature as DalekSignature, VerifyingKey};
@@ -51,6 +50,9 @@ use sha2::{
     digest::{Output, array::Array},
 };
 use zeroize::Zeroizing;
+use zk_primitives::{Bn254, ProvingCurve};
+
+type Fr = <Bn254 as ProvingCurve>::Fr;
 
 // Key derivation constants. Changing any of them changes every user's keys.
 

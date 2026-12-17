@@ -8,6 +8,7 @@ use circuits::{core::merkle as circuits_merkle, test::utils::general::poseidon2_
 use soroban_sdk::{Env, U256};
 use soroban_utils::{ZERO_HASH_LEVELS, zero_hash};
 use stellar_private_payments::{types::Field, zk::merkle as prover_merkle};
+use zk_primitives::Bn254;
 
 fn scalar_to_field(s: Scalar) -> Field {
     let bytes = s.into_bigint().to_bytes_be();
@@ -21,16 +22,17 @@ fn merkle_helpers_match_prover() {
     let leaves: Vec<Scalar> = (0..1024).map(Scalar::from).collect();
 
     assert_eq!(
-        circuits_merkle::merkle_root(leaves.clone()),
-        prover_merkle::merkle_root(leaves.clone()),
+        circuits_merkle::merkle_root::<Bn254>(leaves.clone()),
+        prover_merkle::merkle_root::<Bn254>(leaves.clone()),
         "merkle_root diverged between circuits copy and prover over a full depth-10 tree"
     );
 
     // Proof generation across representative leaf indices of the full tree
     let test_indices = [0, 1, 7, 511, 512, 1023];
     for idx in test_indices {
-        let (c_path, c_indices, c_levels) = circuits_merkle::merkle_proof(&leaves, idx);
-        let (p_path, p_indices, p_levels) = prover_merkle::merkle_proof_internal(&leaves, idx);
+        let (c_path, c_indices, c_levels) = circuits_merkle::merkle_proof::<Bn254>(&leaves, idx);
+        let (p_path, p_indices, p_levels) =
+            prover_merkle::merkle_proof_internal::<Bn254>(&leaves, idx);
         assert_eq!(c_levels, 10, "expected a full depth-10 tree at idx={idx}");
         assert_eq!(c_levels, p_levels, "levels diverged at idx={idx}");
         assert_eq!(c_indices, p_indices, "path indices diverged at idx={idx}");
@@ -40,8 +42,8 @@ fn merkle_helpers_match_prover() {
     let a = Scalar::from(11u64);
     let b = Scalar::from(22u64);
     assert_eq!(
-        circuits_merkle::poseidon2_compression(a, b),
-        prover_merkle::poseidon2_compression(a, b),
+        circuits_merkle::poseidon2_compression::<Bn254>(a, b),
+        prover_merkle::poseidon2_compression::<Bn254>(a, b),
         "poseidon2_compression diverged"
     );
 }
@@ -53,7 +55,7 @@ fn prefix_tree_matches_prover() {
     let leaves: Vec<Scalar> = (1..=37).map(Scalar::from).collect();
     let fields: Vec<Field> = leaves.iter().copied().map(scalar_to_field).collect();
 
-    let tree = circuits_merkle::PrefixTree::new(&leaves, DEPTH);
+    let tree = circuits_merkle::PrefixTree::<Bn254>::new(&leaves, DEPTH);
     let prover = prover_merkle::MerklePrefixTree::new(
         u32::try_from(DEPTH).expect("depth fits in u32"),
         &fields,
@@ -91,7 +93,7 @@ fn prefix_tree_matches_prover() {
 fn empty_prefix_tree_matches_prover() {
     const DEPTH: usize = 20;
 
-    let tree = circuits_merkle::PrefixTree::new(&[], DEPTH);
+    let tree = circuits_merkle::PrefixTree::<Bn254>::new(&[], DEPTH);
     let prover =
         prover_merkle::MerklePrefixTree::new(u32::try_from(DEPTH).expect("depth fits in u32"), &[])
             .expect("prover prefix tree")
@@ -114,11 +116,11 @@ fn u256_to_scalar(v: &U256) -> Scalar {
 ///
 /// `soroban-utils` carries the table as constants and checks it only against
 /// itself: each entry is derived from its neighbour, so a table regenerated
-/// from the wrong seed satisfies every one of those checks. `circuits` holds
-/// the leaf value a second time in `ZERO_LEAF_BE`, with nothing tying the two
-/// crates together. Both are anchored here against the Poseidon2
-/// implementation the circuits use, which is a separate implementation from
-/// the host function the contracts call.
+/// from the wrong seed satisfies every one of those checks. `circuits` derives
+/// the leaf itself in `zero_leaf`, with nothing tying the two crates together.
+/// Both are anchored here against the Poseidon2 implementation the circuits
+/// use, which is a separate implementation from the host function the
+/// contracts call.
 #[test]
 fn contract_zero_hashes_match_circuits() {
     let env = Env::default();
@@ -132,7 +134,7 @@ fn contract_zero_hashes_match_circuits() {
         None,
     );
     assert_eq!(
-        circuits_merkle::zero_leaf(),
+        circuits_merkle::zero_leaf::<Bn254>(),
         xlm,
         "the circuits' zero leaf is not poseidon2(\"XLM\")"
     );
@@ -145,6 +147,6 @@ fn contract_zero_hashes_match_circuits() {
             expected,
             "contract zero hash diverged from the circuits at level {level}"
         );
-        expected = circuits_merkle::poseidon2_compression(expected, expected);
+        expected = circuits_merkle::poseidon2_compression::<Bn254>(expected, expected);
     }
 }

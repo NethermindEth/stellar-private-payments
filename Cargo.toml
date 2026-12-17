@@ -11,6 +11,8 @@ members = [
     "tools/ceremony-cli",
     "tools/circuit-compiler",
     "tools/gvkey-gen",
+    "vendor/circom-witness-rs",
+    "zk-primitives",
 ]
 exclude = ["integration-tests", "integration-tests-web", "tools/bootnode"]
 resolver = "3"
@@ -37,6 +39,7 @@ pool-gvk = { path = "contracts/pool-gvk" }
 public-key-registry = { path = "contracts/public-key-registry" }
 soroban-utils = { path = "contracts/soroban-utils" }
 stellar-private-payments = { path = "sdk/native", version = "0.5.0", default-features = false }
+zk-primitives = { path = "zk-primitives", version = "0.5.0", package = "stellar-private-payments-zk" }
 
 # external
 anyhow = { version = "1", default-features = false }
@@ -51,7 +54,8 @@ ark-snark = { version = "0.6.0", default-features = false }
 ark-std = { version = "0.6.0", default-features = false, features = ["std"] }
 async-trait = { version = "0.1.92", default-features = false }
 base64 = { version = "0.23", default-features = false, features = ["alloc"] }
-circom-witness-rs = { version = "=0.3.0", default-features = false }
+byteorder = { version = "1.5", default-features = false, features = ["std"] }
+circom-witness-rs = { path = "vendor/circom-witness-rs", default-features = false }
 clap = { version = "4.6.7", default-features = false, features = [
     "std",
     "color",
@@ -77,6 +81,7 @@ js-sys = "0.3"
 log = { version = "0.4", default-features = false }
 num-bigint = { version = "0.4.8", default-features = false, features = ["serde"] }
 num-integer = { version = "0.1.47", default-features = false }
+postcard = { version = "1", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 ruint = { version = "1.20", default-features = false, features = ["num-bigint"] } # match circom-witness-rs
 rusqlite = { version = "0.41.1", default-features = false, features = ["ffi-sqlite-wasm-rs"] }
@@ -90,7 +95,7 @@ sqlite-wasm-vfs = { version = "0.3.0", default-features = false, features = ["sa
 sqlite3mc-src = { version = "=205.1.0", default-features = false }
 stellar-xdr = { version = "28.0.0", default-features = false, features = ["serde", "base64", "std", "alloc"] }
 subtle = { version = "2.6", default-features = false }
-taceo-poseidon2 = { version = "0.3", default-features = false, features = ["bn254", "t2", "t3", "t4"] }
+taceo-poseidon2 = { version = "0.3.2", default-features = false, features = ["bn254", "t2", "t3", "t4"] }
 tar = { version = "0.4", default-features = false }
 tempfile = { version = "3", default-features = false, features = ["getrandom"] }
 thiserror = { version = "2", default-features = false }
@@ -187,7 +192,7 @@ opt-level = 3
 [profile.prover-hot.package.ark-snark]
 opt-level = 3
 
-[profile.prover-hot.package.circom-witness-rs]
+[profile.prover-hot.package.stellar-private-payments-zk]
 opt-level = 3
 
 [profile.prover-hot.package.ruint]

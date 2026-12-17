@@ -12,40 +12,39 @@
 //! <https://github.com/iden3/r1csfile/blob/master/doc/r1cs_bin_format.md>
 
 use anyhow::{Result, anyhow};
-use ark_bn254::Fr;
-use ark_ff::PrimeField;
+use ark_ff::{BigInteger, PrimeField};
 
 /// A term in a linear combination: coefficient * wire
 #[derive(Clone, Debug)]
-pub struct Term {
+pub struct Term<F> {
     /// Wire index (variable index in the constraint system)
     pub wire_id: u32,
     /// Coefficient as a field element
-    pub coefficient: Fr,
+    pub coefficient: F,
 }
 
 /// A linear combination: sum of (coefficient * wire)
-#[derive(Clone, Debug, Default)]
-pub struct LinearCombination {
+#[derive(Clone, Debug)]
+pub struct LinearCombination<F> {
     /// The terms in this linear combination
-    pub terms: Vec<Term>,
+    pub terms: Vec<Term<F>>,
 }
 
 /// A single R1CS constraint: A * B = C
 /// Where A, B, C are linear combinations
 #[derive(Clone, Debug)]
-pub struct Constraint {
+pub struct Constraint<F> {
     /// Linear combination A
-    pub a: LinearCombination,
+    pub a: LinearCombination<F>,
     /// Linear combination B
-    pub b: LinearCombination,
+    pub b: LinearCombination<F>,
     /// Linear combination C
-    pub c: LinearCombination,
+    pub c: LinearCombination<F>,
 }
 
-/// Parsed R1CS file
+/// Parsed R1CS file over the scalar field `F`
 #[derive(Clone, Debug)]
-pub struct R1CS {
+pub struct R1CS<F> {
     /// Number of wires (variables) in the circuit
     pub num_wires: u32,
     /// Number of public outputs
@@ -57,11 +56,11 @@ pub struct R1CS {
     /// Total number of public inputs (outputs + inputs, excluding constant 1)
     pub num_public: u32,
     /// The constraints
-    pub constraints: Vec<Constraint>,
+    pub constraints: Vec<Constraint<F>>,
 }
 
-impl R1CS {
-    /// Parse R1CS from binary data
+impl<F: PrimeField> R1CS<F> {
+    /// Parse R1CS from binary data, rejecting a file over a different prime
     pub fn parse(data: &[u8]) -> Result<Self> {
         let mut cursor = Cursor::new(data);
 
@@ -153,17 +152,19 @@ impl R1CS {
     }
 
     fn parse_header(cursor: &mut Cursor) -> Result<R1CSHeader> {
-        // Field size in bytes (should be 32 for BN254)
+        let modulus = F::MODULUS.to_bytes_le();
         let field_size = cursor.read_u32_le()?;
-        if field_size != 32 {
+        if field_size as usize != modulus.len() {
             return Err(anyhow!(
-                "Unsupported field size: {} (expected 32)",
-                field_size
+                "Unsupported field size: {} (expected {})",
+                field_size,
+                modulus.len()
             ));
         }
 
-        // Prime (skip - we assume BN254)
-        cursor.skip(field_size as usize)?;
+        if cursor.read_bytes(field_size as usize)? != modulus.as_slice() {
+            return Err(anyhow!("R1CS prime does not match the proving curve"));
+        }
 
         let num_wires = cursor.read_u32_le()?;
         let num_pub_out = cursor.read_u32_le()?;
@@ -182,7 +183,7 @@ impl R1CS {
         })
     }
 
-    fn parse_constraints(cursor: &mut Cursor, header: &R1CSHeader) -> Result<Vec<Constraint>> {
+    fn parse_constraints(cursor: &mut Cursor, header: &R1CSHeader) -> Result<Vec<Constraint<F>>> {
         let mut constraints = Vec::with_capacity(header.num_constraints as usize);
 
         for _ in 0..header.num_constraints {
@@ -196,14 +197,17 @@ impl R1CS {
         Ok(constraints)
     }
 
-    fn parse_linear_combination(cursor: &mut Cursor, field_size: u32) -> Result<LinearCombination> {
+    fn parse_linear_combination(
+        cursor: &mut Cursor,
+        field_size: u32,
+    ) -> Result<LinearCombination<F>> {
         let num_terms = cursor.read_u32_le()?;
         let mut terms = Vec::with_capacity(num_terms as usize);
 
         for _ in 0..num_terms {
             let wire_id = cursor.read_u32_le()?;
             let coeff_bytes = cursor.read_bytes(field_size as usize)?;
-            let coefficient = Fr::from_le_bytes_mod_order(coeff_bytes);
+            let coefficient = F::from_le_bytes_mod_order(coeff_bytes);
 
             terms.push(Term {
                 wire_id,

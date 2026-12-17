@@ -25,7 +25,7 @@ use anyhow::{Result, anyhow, bail};
 use ark_bn254::Fr as Scalar;
 use ark_ff::Zero;
 use serde::{Deserialize, Serialize};
-use taceo_poseidon2::bn254::t4;
+use zk_primitives::{Bn254, ProvingCurve};
 
 /// Domain separation for the `r` derivation chain.
 const DOM_R: u64 = 0x05;
@@ -80,7 +80,7 @@ impl GvkNote {
     ) -> Result<GlobalViewKeyCiphertext> {
         validate_global_view_public_key(admin_pub_key)?;
         let d = admin_pub_key.to_coords();
-        let nonce = field_to_scalar(nonce);
+        let nonce = field_to_scalar::<Scalar>(nonce);
         let idx = u64::try_from(idx)
             .map(Scalar::from)
             .map_err(|_| anyhow!("note encryption index {idx} exceeds u64"))?;
@@ -97,23 +97,23 @@ impl GvkNote {
         let k = keystream(shared);
         Ok(GlobalViewKeyCiphertext {
             r: BabyJubJubPoint::from_coords(big_r.0, big_r.1),
-            c1: scalar_to_field(&(field_to_scalar(&self.pk) + k[0])),
-            c2: scalar_to_field(&(field_to_scalar(&self.amount) + k[1])),
-            c3: scalar_to_field(&(field_to_scalar(&self.blinding) + k[2])),
+            c1: scalar_to_field(&(field_to_scalar::<Scalar>(&self.pk) + k[0])),
+            c2: scalar_to_field(&(field_to_scalar::<Scalar>(&self.amount) + k[1])),
+            c3: scalar_to_field(&(field_to_scalar::<Scalar>(&self.blinding) + k[2])),
         })
     }
 
     fn derive_r(&self, d: (Scalar, Scalar), nonce: Scalar, idx: Scalar) -> Scalar {
         let dom = Some(Scalar::from(DOM_R));
-        let pk = field_to_scalar(&self.pk);
-        let amount = field_to_scalar(&self.amount);
-        let blinding = field_to_scalar(&self.blinding);
-        let salt = field_to_scalar(&self.salt);
+        let pk = field_to_scalar::<Scalar>(&self.pk);
+        let amount = field_to_scalar::<Scalar>(&self.amount);
+        let blinding = field_to_scalar::<Scalar>(&self.blinding);
+        let salt = field_to_scalar::<Scalar>(&self.salt);
 
-        let h1 = poseidon2_hash3_internal(pk, amount, blinding, dom);
-        let h2 = poseidon2_hash3_internal(h1, salt, d.0, dom);
-        let h3 = poseidon2_hash3_internal(h2, d.1, nonce, dom);
-        poseidon2_hash3_internal(h3, idx, Scalar::from(0u64), dom)
+        let h1 = poseidon2_hash3_internal::<Bn254>(pk, amount, blinding, dom);
+        let h2 = poseidon2_hash3_internal::<Bn254>(h1, salt, d.0, dom);
+        let h3 = poseidon2_hash3_internal::<Bn254>(h2, d.1, nonce, dom);
+        poseidon2_hash3_internal::<Bn254>(h3, idx, Scalar::from(0u64), dom)
     }
 }
 
@@ -151,14 +151,14 @@ impl GlobalViewKeyCiphertext {
             bail!("ephemeral public key in global view key ciphertext is not on the curve");
         }
         let k = keystream(
-            shared_secret(field_to_scalar(d_priv), (rx, ry)).ok_or_else(|| {
+            shared_secret(field_to_scalar::<Scalar>(d_priv), (rx, ry)).ok_or_else(|| {
                 anyhow!("invalid ephemeral public key in global view key ciphertext")
             })?,
         );
         Ok(GvkRecoveredNote {
-            pk: scalar_to_field(&(field_to_scalar(&self.c1) - k[0])),
-            amount: scalar_to_field(&(field_to_scalar(&self.c2) - k[1])),
-            blinding: scalar_to_field(&(field_to_scalar(&self.c3) - k[2])),
+            pk: scalar_to_field(&(field_to_scalar::<Scalar>(&self.c1) - k[0])),
+            amount: scalar_to_field(&(field_to_scalar::<Scalar>(&self.c2) - k[1])),
+            blinding: scalar_to_field(&(field_to_scalar::<Scalar>(&self.c3) - k[2])),
         })
     }
 
@@ -310,8 +310,8 @@ pub fn validate_deployable_global_view_public_key(admin_pub_key: &BabyJubJubPoin
 
 fn global_view_public_key_point(admin_pub_key: &BabyJubJubPoint) -> Result<Point> {
     let point = babyjub::point_from_coords(
-        field_to_scalar(&admin_pub_key.x),
-        field_to_scalar(&admin_pub_key.y),
+        field_to_scalar::<Scalar>(&admin_pub_key.x),
+        field_to_scalar::<Scalar>(&admin_pub_key.y),
     );
     if !point.is_on_curve() {
         bail!("admin public key is not on the Baby JubJub curve");
@@ -342,7 +342,7 @@ fn shared_secret(k: Scalar, p: (Scalar, Scalar)) -> Option<Point> {
 
 fn keystream(s: Point) -> [Scalar; 3] {
     let (sx, sy) = babyjub::point_to_coords(s);
-    let perm = t4::permutation(&[sx, sy, Scalar::from(0u64), Scalar::from(DOM_KDF)]);
+    let perm = Bn254::poseidon2_t4(&[sx, sy, Scalar::from(0u64), Scalar::from(DOM_KDF)]);
     [perm[0], perm[1], perm[2]]
 }
 

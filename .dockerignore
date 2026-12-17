@@ -1,6 +1,7 @@
 # Deny everything by default: the only Dockerfile in this repo (tools/bootnode)
 # only needs its own crate + sdk/native (stellar-private-payments path dep, per
 # tools/bootnode/Cargo.toml) + poseidon2 (zkhash workspace path used by the SDK)
+# + zk-primitives (stellar-private-payments-zk workspace path used by the SDK)
 # The testnet deployment file is copied into the runtime image; mount another
 # one over it to use a different deployment.
 # Everything else at the repo root (circuits, contracts, app, cli, e2e-tests,
@@ -20,6 +21,8 @@ sdk/*
 !sdk/native
 
 !poseidon2
+
+!zk-primitives
 
 !deployments
 deployments/*

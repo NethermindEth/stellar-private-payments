@@ -42,9 +42,10 @@ fn gvk_encrypt_matches_circuit_reference() {
         .encrypt(&admin, &field(42), 0)
         .expect("sdk encrypt");
 
-    assert_eq!(field_to_scalar(&sdk_ct.r.x), ref_ct.r.0, "R.x diverged");
-    assert_eq!(field_to_scalar(&sdk_ct.r.y), ref_ct.r.1, "R.y diverged");
-    assert_eq!(field_to_scalar(&sdk_ct.c1), ref_ct.c1, "c1 diverged");
-    assert_eq!(field_to_scalar(&sdk_ct.c2), ref_ct.c2, "c2 diverged");
-    assert_eq!(field_to_scalar(&sdk_ct.c3), ref_ct.c3, "c3 diverged");
+    let scalar = field_to_scalar::<Scalar>;
+    assert_eq!(scalar(&sdk_ct.r.x), ref_ct.r.0, "R.x diverged");
+    assert_eq!(scalar(&sdk_ct.r.y), ref_ct.r.1, "R.y diverged");
+    assert_eq!(scalar(&sdk_ct.c1), ref_ct.c1, "c1 diverged");
+    assert_eq!(scalar(&sdk_ct.c2), ref_ct.c2, "c2 diverged");
+    assert_eq!(scalar(&sdk_ct.c3), ref_ct.c3, "c3 diverged");
 }

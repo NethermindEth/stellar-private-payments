@@ -12,7 +12,7 @@ use soroban_sdk::{
     xdr::ToXdr,
 };
 use soroban_utils::{MAX_EXTENSION_LEDGERS, constants::bn256_modulus};
-use taceo_poseidon2::bn254::t2;
+use zk_primitives::{Bn254, ProvingCurve};
 
 fn tree_state(env: &Env, contract_id: &Address) -> TreeState {
     env.as_contract(contract_id, || {
@@ -609,7 +609,7 @@ fn test_legacy_admin_insert_only_flag_is_ignored() {
 /// Poseidon2 compression function (same as in
 /// circuits/src/test/utils/general.rs)
 fn poseidon2_compression(left: Scalar, right: Scalar) -> Scalar {
-    let mut perm = t2::permutation(&[left, right]);
+    let mut perm = Bn254::poseidon2_t2(&[left, right]);
     perm[0] = perm[0].add(left);
     perm[1] = perm[1].add(right);
     perm[0] // By default, we truncate to one element

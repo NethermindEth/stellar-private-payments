@@ -3,10 +3,11 @@
 //! R1CS circom file reader, copied upstream from <https://github.com/poma/zkutil>.
 //! Spec: <https://github.com/iden3/r1csfile/blob/master/doc/r1cs_bin_format.md>
 //!
-//! Local changes: the test module (needs upstream test vectors) is dropped and
-//! the `Constraints` aliases (from upstream `src/circom/mod.rs`) live here.
+//! Local changes: the test module (needs upstream test vectors) is dropped,
+//! the `Constraints` aliases (from upstream `src/circom/mod.rs`) live here, and
+//! the header is checked against `F`'s modulus instead of BN254's.
 
-use ark_ff::PrimeField;
+use ark_ff::{BigInteger, PrimeField};
 use byteorder::{LittleEndian, ReadBytesExt};
 use std::io::{Error, ErrorKind};
 
@@ -112,7 +113,7 @@ impl<F: PrimeField> R1CSFile<F> {
             )
         });
 
-        let header = Header::new(&mut reader, *header_size?)?;
+        let header = Header::new::<F, _>(&mut reader, *header_size?)?;
 
         let constraint_offset = sec_offsets.get(&constraint_type).ok_or_else(|| {
             Error::new(
@@ -164,12 +165,13 @@ pub struct Header {
 }
 
 impl Header {
-    fn new<R: Read>(mut reader: R, size: u64) -> IoResult<Header> {
+    fn new<F: PrimeField, R: Read>(mut reader: R, size: u64) -> IoResult<Header> {
+        let modulus = F::MODULUS.to_bytes_le();
         let field_size = reader.read_u32::<LittleEndian>()?;
-        if field_size != 32 {
+        if field_size as usize != modulus.len() {
             return Err(IoError(Error::new(
                 ErrorKind::InvalidData,
-                "This parser only supports 32-byte fields",
+                "R1CS field size does not match the proving curve",
             )));
         }
 
@@ -183,13 +185,10 @@ impl Header {
         let mut prime_size = vec![0u8; field_size as usize];
         reader.read_exact(&mut prime_size)?;
 
-        if prime_size
-            != hex::decode("010000f093f5e1439170b97948e833285d588181b64550b829a031e1724e6430")
-                .unwrap()
-        {
+        if prime_size != modulus {
             return Err(IoError(Error::new(
                 ErrorKind::InvalidData,
-                "This parser only supports bn256",
+                "R1CS is not over the proving curve's scalar field",
             )));
         }
 

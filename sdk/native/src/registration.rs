@@ -37,7 +37,7 @@ pub struct RegistrationInputs {
 /// The registry's `KeyOwnershipProof`.
 #[derive(Debug, Clone)]
 pub struct RegistrationProof {
-    /// Uncompressed `keyOwnership` proof (256 bytes).
+    /// Uncompressed `keyOwnership` proof.
     pub note_key_proof: Vec<u8>,
     pub owner_signature: [u8; 64],
 }

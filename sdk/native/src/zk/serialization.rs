@@ -2,16 +2,18 @@
 //!
 //! Handles conversion between JavaScript types and Arkworks field elements.
 //! All byte arrays use Little-Endian format (as expected by Arkworks).
-use crate::types::Field;
+use crate::types::{Field, U256};
 use anyhow::{Result, anyhow};
-use ark_bn254::Fr as Scalar;
 use ark_ff::{BigInteger, Field as IField, PrimeField};
 use core::ops::{Add, Mul};
+use zk_primitives::{Bn254, ProvingCurve};
 
 use crate::zk::types::FIELD_SIZE;
 
-/// Convert Little-Endian bytes to a BN254 scalar
-pub fn bytes_to_scalar(bytes: &[u8]) -> Result<Scalar> {
+type Bn254Fr = <Bn254 as ProvingCurve>::Fr;
+
+/// Convert Little-Endian bytes to a scalar, reducing modulo the field order.
+pub fn bytes_to_scalar<F: PrimeField>(bytes: &[u8]) -> Result<F> {
     if bytes.len() != FIELD_SIZE {
         return Err(anyhow!(
             "Expected {} bytes, got {}",
@@ -19,11 +21,11 @@ pub fn bytes_to_scalar(bytes: &[u8]) -> Result<Scalar> {
             bytes.len()
         ));
     }
-    Ok(Scalar::from_le_bytes_mod_order(bytes))
+    Ok(F::from_le_bytes_mod_order(bytes))
 }
 
-/// Convert a BN254 scalar to Little-Endian bytes
-pub fn scalar_to_bytes(scalar: &Scalar) -> Vec<u8> {
+/// Convert a scalar to Little-Endian bytes
+pub fn scalar_to_bytes<F: PrimeField>(scalar: &F) -> Vec<u8> {
     let src = scalar.into_bigint().to_bytes_le();
     if src.len() > FIELD_SIZE {
         panic!(
@@ -39,19 +41,17 @@ pub fn scalar_to_bytes(scalar: &Scalar) -> Vec<u8> {
 }
 
 /// Convert an app `Field` to a Scalar (Little-Endian).
-pub fn field_to_scalar(field: &Field) -> Scalar {
-    Scalar::from_le_bytes_mod_order(&field.to_le_bytes())
+pub fn field_to_scalar<F: PrimeField>(field: &Field) -> F {
+    F::from_le_bytes_mod_order(&field.to_le_bytes())
 }
 
 /// Convert a Scalar to an app `Field` (Little-Endian).
-pub fn scalar_to_field(scalar: &Scalar) -> Field {
-    let le = scalar_to_bytes(scalar);
-    let le: [u8; 32] = le.try_into().expect("scalar bytes length");
-    Field::try_from_le_bytes(le).expect("scalar to field conversion")
+pub fn scalar_to_field<F: PrimeField>(scalar: &F) -> Field {
+    Field(U256::from_little_endian(&scalar_to_bytes(scalar)))
 }
 
 /// Convert a Scalar to hex string (for JS BigInt)
-pub fn scalar_to_hex(scalar: &Scalar) -> String {
+pub fn scalar_to_hex<F: PrimeField>(scalar: &F) -> String {
     let bytes = scalar_to_bytes(scalar);
     // Convert to big-endian hex for human readability
     let mut hex = String::from("0x");
@@ -62,7 +62,7 @@ pub fn scalar_to_hex(scalar: &Scalar) -> String {
 }
 
 /// Convert hex string to a Scalar
-pub fn hex_to_scalar(hex: &str) -> Result<Scalar> {
+pub fn hex_to_scalar<F: PrimeField>(hex: &str) -> Result<F> {
     let hex = hex.strip_prefix("0x").unwrap_or(hex);
 
     if hex.len() > 64 {
@@ -84,7 +84,7 @@ pub fn hex_to_scalar(hex: &str) -> Result<Scalar> {
             u8::from_str_radix(byte_str, 16).map_err(|_| anyhow!("Invalid hex character"))?;
     }
 
-    Ok(Scalar::from_le_bytes_mod_order(&bytes))
+    Ok(F::from_le_bytes_mod_order(&bytes))
 }
 
 /// Parse witness bytes into vector of field elements
@@ -115,7 +115,7 @@ pub fn witness_element_count(witness_bytes: &[u8]) -> Result<u32> {
 
 /// Convert a u64 to Little-Endian field element bytes
 pub fn u64_to_field_bytes(value: u64) -> Vec<u8> {
-    let scalar = Scalar::from(value);
+    let scalar = Bn254Fr::from(value);
     scalar_to_bytes(&scalar)
 }
 
@@ -131,19 +131,20 @@ pub fn decimal_to_field_bytes(decimal: &str) -> Result<Vec<u8>> {
     let low = (value & 0xFFFFFFFFFFFFFFFF) as u64;
     let high = (value >> 64) as u64;
 
-    let scalar = Scalar::from(low).add(Scalar::from(high).mul(Scalar::from(1u64 << 32).square()));
+    let scalar =
+        Bn254Fr::from(low).add(Bn254Fr::from(high).mul(Bn254Fr::from(1u64 << 32).square()));
     Ok(scalar_to_bytes(&scalar))
 }
 
 /// Convert Little-Endian field bytes to hex string
 pub fn field_bytes_to_hex(bytes: &[u8]) -> Result<String> {
-    let scalar = bytes_to_scalar(bytes)?;
+    let scalar: Bn254Fr = bytes_to_scalar(bytes)?;
     Ok(scalar_to_hex(&scalar))
 }
 
 /// Convert hex string to Little-Endian field bytes
 pub fn hex_to_field_bytes(hex: &str) -> Result<Vec<u8>> {
-    let scalar = hex_to_scalar(hex)?;
+    let scalar: Bn254Fr = hex_to_scalar(hex)?;
     Ok(scalar_to_bytes(&scalar))
 }
 
@@ -152,11 +153,13 @@ mod tests {
     use super::*;
     use std::string::String;
 
+    type Scalar = Bn254Fr;
+
     #[test]
     fn scalar_roundtrip_bytes() {
         let original = Scalar::from(123u64);
         let bytes = scalar_to_bytes(&original);
-        let parsed = bytes_to_scalar(&bytes).expect("bytes_to_scalar failed");
+        let parsed: Scalar = bytes_to_scalar(&bytes).expect("bytes_to_scalar failed");
         assert_eq!(scalar_to_bytes(&parsed), bytes);
     }
 
@@ -164,20 +167,20 @@ mod tests {
     fn scalar_roundtrip_hex() {
         let original = Scalar::from(123u64);
         let hex = scalar_to_hex(&original);
-        let parsed = hex_to_scalar(&hex).expect("hex_to_scalar failed");
+        let parsed: Scalar = hex_to_scalar(&hex).expect("hex_to_scalar failed");
         assert_eq!(scalar_to_bytes(&parsed), scalar_to_bytes(&original));
     }
 
     #[test]
     fn bytes_to_scalar_rejects_wrong_len() {
-        assert!(bytes_to_scalar(&[0u8; 31]).is_err());
-        assert!(bytes_to_scalar(&[0u8; 33]).is_err());
+        assert!(bytes_to_scalar::<Scalar>(&[0u8; 31]).is_err());
+        assert!(bytes_to_scalar::<Scalar>(&[0u8; 33]).is_err());
     }
 
     #[test]
     fn hex_to_scalar_rejects_too_long() {
         let mut too_long = String::from("0x");
         too_long.push_str(&"aa".repeat(33));
-        assert!(hex_to_scalar(&too_long).is_err());
+        assert!(hex_to_scalar::<Scalar>(&too_long).is_err());
     }
 }

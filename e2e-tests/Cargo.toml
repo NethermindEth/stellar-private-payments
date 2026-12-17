@@ -30,6 +30,7 @@ soroban-sdk = { workspace = true, features = ["testutils"] }
 # Shared deps
 soroban-utils = { workspace = true, features = ["testutils"] }
 stellar-private-payments = { workspace = true, features = ["encrypted-storage", "parallel"] }
+zk-primitives = { workspace = true, features = ["poseidon2"] }
 
 [dev-dependencies]
 # Implementing the SDK's prover, signer and storage traits.

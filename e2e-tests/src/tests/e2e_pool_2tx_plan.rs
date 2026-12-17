@@ -27,6 +27,7 @@ use stellar_private_payments::{
     planner::{SpendSession, SpendTarget, SpendableNote, Transact},
     types::{EncryptionPublicKey, Field, NoteAmount, NotePublicKey},
 };
+use zk_primitives::Bn254;
 
 const USER_SKEY: u64 = 1001;
 const POOL_ADDRESS: &str = "POOL";
@@ -188,7 +189,7 @@ fn apply_consolidate_to_harness(
         commitment(Scalar::from(0u64), Scalar::from(0u64), Scalar::from(0u64));
 
     assert_eq!(
-        merkle_root_padded(leaves, LEVELS),
+        merkle_root_padded::<Bn254>(leaves, LEVELS),
         u256_to_scalar(&pool_client.get_root()),
         "off-chain leaves must match pool after consolidate"
     );
@@ -378,7 +379,7 @@ fn test_e2e_planned_consolidate_final() -> Result<()> {
         first_merge_leaf_index
             .checked_add(reserved_leaves)
             .expect("reserved tail"),
-        zero_leaf(),
+        zero_leaf::<Bn254>(),
     );
 
     let ext_data = ExtData {

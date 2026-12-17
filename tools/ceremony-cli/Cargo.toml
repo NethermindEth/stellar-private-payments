@@ -14,19 +14,19 @@ path = "src/main.rs"
 [dependencies]
 # workspace
 circuit-keys.workspace = true
+zk-primitives.workspace = true
 
 # external
 anyhow.workspace = true
-ark-bn254.workspace = true
+ark-ec.workspace = true
 ark-ff.workspace = true
 ark-groth16.workspace = true
 ark-serialize = { workspace = true, features = ["std"] }
 blake2 = "0.10"
-byteorder = "1.4"
+byteorder.workspace = true
 clap.workspace = true
 getrandom.workspace = true
 hex.workspace = true
-num-traits = "0.2"
 serde.workspace = true
 serde_json = { workspace = true, features = ["std"] }
 sha2.workspace = true
@@ -35,6 +35,7 @@ tar.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+ark-bn254.workspace = true
 tempfile.workspace = true
 
 [lints]

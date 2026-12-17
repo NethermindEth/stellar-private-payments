@@ -23,6 +23,7 @@ mod tests {
         panic::{self, AssertUnwindSafe},
         path::PathBuf,
     };
+    use zk_primitives::Bn254;
 
     /// Depth of the pool commitment tree.
     const LEVELS: usize = 20;
@@ -252,7 +253,7 @@ mod tests {
                 frozen_leaves[tree.index] = leaf;
             }
 
-            let membership_tree = PrefixTree::new(&frozen_leaves, ASP_LEVELS);
+            let membership_tree = PrefixTree::<Bn254>::new(&frozen_leaves, ASP_LEVELS);
             let root_scalar = membership_tree.root();
 
             for i in 0..n_inputs {
@@ -1217,7 +1218,7 @@ mod tests {
     fn test_nonzero_input_against_an_earlier_root_should_fail() -> Result<()> {
         let ins = [Scalar::zero(), Scalar::from(13u64)];
         let outs = [Scalar::from(13u64), Scalar::zero()];
-        let earlier_root = PrefixTree::new(&amounts_leaves(), LEVELS).root();
+        let earlier_root = PrefixTree::<Bn254>::new(&amounts_leaves(), LEVELS).root();
 
         prove_amounts(ins, outs, Scalar::zero(), None)?;
         expect_proof_rejected(

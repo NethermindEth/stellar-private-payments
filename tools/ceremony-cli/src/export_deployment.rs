@@ -5,11 +5,13 @@
 
 use crate::{
     CommandRunner, ExportDeploymentArgs, assert_dir_exists, assert_output_allowed,
-    assert_readable_file, bundle, bundle::WorkDir, circuit_stem, final_zkey_name,
-    for_each_parallel, reject_basename_in_batch, verify_zkey, write_then_rename, zkey::read_zkey,
+    assert_readable_file, bundle,
+    bundle::WorkDir,
+    circuit_stem, final_zkey_name, for_each_parallel, reject_basename_in_batch, verify_zkey,
+    write_then_rename,
+    zkey::{read_zkey, zkey_curve},
 };
 use anyhow::{Context, Result, anyhow, bail};
-use ark_bn254::Bn254;
 use ark_groth16::ProvingKey;
 use ark_serialize::CanonicalDeserialize;
 use std::{
@@ -17,6 +19,7 @@ use std::{
     io::BufReader,
     path::{Path, PathBuf},
 };
+use zk_primitives::{ProvingCurve, with_curve};
 
 pub(crate) fn export_deployment(
     args: ExportDeploymentArgs,
@@ -152,26 +155,38 @@ fn export_one(
     ptau: &Path,
     outputs: &Outputs,
 ) -> Result<()> {
+    let curve = zkey_curve(&mut open_zkey(zkey)?)
+        .map_err(|e| anyhow!("failed to parse snarkjs zkey {}: {e}", zkey.display()))?;
+    with_curve!(curve, C => export_one_over::<C>(runner, zkey, circuit, ptau, outputs))
+}
+
+fn export_one_over<C: ProvingCurve>(
+    runner: &dyn CommandRunner,
+    zkey: &Path,
+    circuit: &Path,
+    ptau: &Path,
+    outputs: &Outputs,
+) -> Result<()> {
     // Parsing is cheap and writes nothing, so malformed keys fail before the
     // much slower `zkey verify`.
-    let pk = proving_key_from_zkey(zkey)?;
+    let pk = proving_key_from_zkey::<C>(zkey)?;
     verify_zkey(runner, circuit, ptau, zkey)?;
 
-    circuit_keys::write_vk_snarkjs_json(&pk.vk, &outputs.vk_json)?;
-    circuit_keys::write_vk_soroban_bin(&pk.vk, &outputs.vk_soroban)?;
-    circuit_keys::write_vk_rust_const(&pk.vk, &outputs.vk_const)?;
+    circuit_keys::write_vk_snarkjs_json::<C>(&pk.vk, &outputs.vk_json)?;
+    circuit_keys::write_vk_soroban_bin::<C>(&pk.vk, &outputs.vk_soroban)?;
+    circuit_keys::write_vk_rust_const::<C>(&pk.vk, &outputs.vk_const)?;
 
     // The proving key only appears once read back, so batch export treats it
     // as the marker of a complete circuit.
     let pk_path = &outputs.proving_key;
     write_then_rename(&pk_path.with_extension("partial.bin"), pk_path, |tmp| {
-        circuit_keys::write_proving_key_bin(&pk, tmp)?;
+        circuit_keys::write_proving_key_bin::<C>(&pk, tmp)?;
         // Unchecked deserialization is enough here: the points were already
         // validated when parsing the zkey.
         let written =
             fs::File::open(tmp).with_context(|| format!("failed to open {}", tmp.display()))?;
         let written_pk =
-            ProvingKey::<Bn254>::deserialize_compressed_unchecked(BufReader::new(written))
+            ProvingKey::<C::Engine>::deserialize_compressed_unchecked(BufReader::new(written))
                 .map_err(|e| anyhow!("failed to read back {}: {e}", tmp.display()))?;
         if written_pk != pk {
             bail!("validation failed: written proving key differs from the zkey");
@@ -180,10 +195,13 @@ fn export_one(
     })
 }
 
-fn proving_key_from_zkey(zkey_path: &Path) -> Result<ProvingKey<Bn254>> {
+fn open_zkey(zkey_path: &Path) -> Result<BufReader<fs::File>> {
     let file = fs::File::open(zkey_path)
         .with_context(|| format!("failed to open {}", zkey_path.display()))?;
-    let mut reader = BufReader::new(file);
-    read_zkey(&mut reader)
+    Ok(BufReader::new(file))
+}
+
+fn proving_key_from_zkey<C: ProvingCurve>(zkey_path: &Path) -> Result<ProvingKey<C::Engine>> {
+    read_zkey::<C, _>(&mut open_zkey(zkey_path)?)
         .map_err(|e| anyhow!("failed to parse snarkjs zkey {}: {e}", zkey_path.display()))
 }

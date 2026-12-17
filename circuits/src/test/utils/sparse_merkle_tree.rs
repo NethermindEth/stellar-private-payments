@@ -1019,16 +1019,17 @@ mod tests {
     #[test]
     fn test_hash_direct() {
         use ark_bn254::Fr as Scalar;
-        use taceo_poseidon2::bn254::{t2, t3};
+        use zk_primitives::{Bn254, ProvingCurve};
         let hash_result = poseidon2_hash3_sparse(&BigInt::from(0u32), &BigInt::from(1u32));
         let hash_result2 = poseidon2_compression_sparse(&BigInt::from(0u32), &BigInt::from(1u32));
 
         // T = 2
-        let perm = t2::permutation(&[Scalar::from(0u64), Scalar::from(1u64)]);
+        let perm = Bn254::poseidon2_t2(&[Scalar::from(0u64), Scalar::from(1u64)]);
         assert_eq!(perm[0].to_string(), hash_result2.to_string());
 
         // T = 3
-        let perm = t3::permutation(&[Scalar::from(0u64), Scalar::from(1u64), Scalar::from(1u64)]);
+        let perm =
+            Bn254::poseidon2_t3(&[Scalar::from(0u64), Scalar::from(1u64), Scalar::from(1u64)]);
         assert_eq!(perm[0].to_string(), hash_result.to_string());
     }
 }

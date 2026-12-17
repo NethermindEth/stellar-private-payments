@@ -143,6 +143,13 @@ is_git_commit() {
   [ "${#1}" -eq 40 ]
 }
 
+# The vendored circom-witness-rs, whose version the lock records.
+WITNESS_MANIFEST="$ROOT/vendor/circom-witness-rs/Cargo.toml"
+
+witness_version() {
+  sed -n 's/^version = "\([^"]*\)"/\1/p' "$WITNESS_MANIFEST" | head -1
+}
+
 write_lock() {
   require_files
   version="${1:-}"
@@ -151,8 +158,8 @@ write_lock() {
   else
     version="$(normalize_version "$version")"
   fi
-  witness="$(sed -n 's/^circom-witness-rs = { version = "=\{0,1\}\([^"]*\)".*/\1/p' "$ROOT/Cargo.toml" | head -1)"
-  [ -n "$witness" ] || { echo "could not read circom-witness-rs version from Cargo.toml" >&2; exit 1; }
+  witness="$(witness_version)"
+  [ -n "$witness" ] || { echo "could not read the circom-witness-rs version from $WITNESS_MANIFEST" >&2; exit 1; }
   commit="$(git -C "$ROOT" rev-parse HEAD)"
   is_git_commit "$commit" || { echo "could not read git commit at $ROOT" >&2; exit 1; }
   circuits=""
@@ -200,7 +207,7 @@ verify_lock() {
   check_meta repository "$GITHUB_REPO" || failed=1
   check_meta circom "$(trim_file "$ROOT/circuits/circom.lock")" || failed=1
   check_meta circomlib "$(trim_file "$ROOT/circuits/circomlib.lock")" || failed=1
-  check_meta circom-witness-rs "$(sed -n 's/^circom-witness-rs = { version = "=\{0,1\}\([^"]*\)".*/\1/p' "$ROOT/Cargo.toml" | head -1)" || failed=1
+  check_meta circom-witness-rs "$(witness_version)" || failed=1
   commit="$(json_field meta commit)"
   if ! is_git_commit "$commit"; then
     echo "missing or invalid meta.commit in $LOCK" >&2

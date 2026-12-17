@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
-mkdir -p "$fixture"/{scripts,sdk/native,sdk/web,cli,bin,previous}
+mkdir -p "$fixture"/{scripts,sdk/native,sdk/web,cli,zk-primitives,bin,previous}
 cp "$ROOT/scripts/release-versions.sh" "$fixture/scripts/"
 export RELEASE_TEST_ROOT="$fixture"
 export GITHUB_OUTPUT="$fixture/output"
@@ -28,6 +28,7 @@ export PATH="$fixture/bin:$PATH"
 write_versions() {
   printf '[workspace.package]\nversion = "%s"\n' "$1" > "$fixture/Cargo.toml"
   printf '[package]\nversion = "%s"\n' "$1" > "$fixture/sdk/native/Cargo.toml"
+  printf '[package]\nversion = "%s"\n' "$1" > "$fixture/zk-primitives/Cargo.toml"
   printf '{"name":"release-test","version":"%s"}\n' "$2" > "$fixture/sdk/web/package.json"
   printf '[package]\nversion = "%s"\n' "$3" > "$fixture/cli/Cargo.toml"
 }
@@ -72,6 +73,13 @@ diff -u <(printf 'publish_sdk=0.2.2\n') "$GITHUB_OUTPUT"
 write_versions 0.3.0 0.2.0 0.2.0
 if plan all; then
   echo 'Expected mismatched major.minor to fail' >&2
+  exit 1
+fi
+test ! -s "$GITHUB_OUTPUT"
+write_versions 0.2.1 0.2.0 0.2.0
+printf '[package]\nversion = "0.2.0"\n' > "$fixture/zk-primitives/Cargo.toml"
+if plan all; then
+  echo 'Expected zk-primitives behind the SDK to fail' >&2
   exit 1
 fi
 test ! -s "$GITHUB_OUTPUT"

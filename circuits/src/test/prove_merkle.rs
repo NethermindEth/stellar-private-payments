@@ -11,6 +11,7 @@ mod tests {
     use ark_bn254::Fr as Scalar;
     use num_bigint::BigInt;
     use std::path::PathBuf;
+    use zk_primitives::Bn254;
 
     /// Run a Merkle proof test case
     ///
@@ -41,9 +42,10 @@ mod tests {
         keys: &CircuitKeys,
     ) -> Result<()> {
         // Compute root and proof in Rust
-        let root_scalar = merkle_root(leaves.clone());
+        let root_scalar = merkle_root::<Bn254>(leaves.clone());
         let leaf_scalar = leaves[leaf_index];
-        let (path_elements_scalar, path_indices_u64, levels) = merkle_proof(&leaves, leaf_index);
+        let (path_elements_scalar, path_indices_u64, levels) =
+            merkle_proof::<Bn254>(&leaves, leaf_index);
 
         // Ensure proof depth matches the circuit’s expected depth
         assert_eq!(
