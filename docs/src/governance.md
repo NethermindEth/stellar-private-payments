@@ -385,8 +385,8 @@ Once the transfer completes, update `admin` in the manifest and sign pause files
 A pool reads one allowlist and one blocklist. `update_asp_membership` and
 `update_asp_non_membership` switch it to another tree at once, which is called a re-point. The
 pool refuses a tree whose code differs from the code fixed at its construction with
-`TreeCodeMismatch` (#21), so a new tree comes from the same release as the pools, and a tree on
-another curve with `CurveMismatch` (#26). The pool checks the code again before every tree call,
+`TreeCodeMismatch` (#21), so a new tree comes from the same release as the pools. It refuses a tree
+on another curve with `CurveMismatch` (#26). The pool checks the code again before every tree call,
 in `transact` and in its two root getters.
 
 That check does not make a tree deployed as an executable reference safe, and the pool cannot tell

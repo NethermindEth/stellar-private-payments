@@ -1,8 +1,8 @@
 # Global View Key
 
 The Global View Key (GVK) lets a pool administrator audit notes on demand. The
-administrator publishes a public key `D` on the curve embedded in the proving
-curve (Baby JubJub on BN254, Jubjub on BLS12-381), and each note is
+administrator publishes a public key `D` on the embedded curve (Baby JubJub on
+BN254, Jubjub on BLS12-381), and each note is
 accompanied by an in-circuit encryption of its secrets `(pk, amount, blinding)`
 under `D`. Only the holder of the administrator's private scalar `d` can decrypt
 the memo.

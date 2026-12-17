@@ -72,7 +72,7 @@ and the
 | Contracts per manifest | 25 that clients index: the enabled pools, every allowlist, and the registry |
 | Event history | About seven days on the public testnet RPC. Older history needs a bootnode. |
 | Contract upgrades | None. A fix means new contracts. |
-| Proving curve | One per deployment, BLS12-381 (the default) or BN254, fixed when it is deployed. See [Choose a curve](configuration.md#choose-a-curve). |
+| Proving curve | BLS12-381 (default) or BN254, one per deployment, fixed at deploy time. See [Choose a curve](configuration.md#choose-a-curve). |
 
 Some limits are build parameters. Changing one means rebuilding and redeploying:
 
