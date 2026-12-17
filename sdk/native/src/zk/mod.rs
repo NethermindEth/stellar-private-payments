@@ -20,7 +20,7 @@ pub mod witness;
 
 /// The committed testnet keys of `curve` and the circuits `make circuits`
 /// built for it, as `(keys, circuits)`.
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 pub(crate) fn test_artifact_dirs(
     curve: zk_primitives::Curve,
 ) -> (std::path::PathBuf, std::path::PathBuf) {
