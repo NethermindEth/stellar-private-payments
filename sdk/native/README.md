@@ -53,7 +53,10 @@ let storage = LocalStorage::open_encrypted(
     stellar_private_payments::state::database_key::OpenPurpose::OpenExisting,
 )?;
 
-let lock = stellar_private_payments::circuit_lock(&std::fs::read_to_string("./circuits.json")?)?;
+let lock = stellar_private_payments::circuit_lock(
+    &std::fs::read_to_string("./circuits.json")?,
+    deployment.curve,
+)?;
 let store = CircuitStore::open("./circuits", lock);
 store.ensure_blocking()?;
 let artifacts = store.transact_artifacts()?;
@@ -169,8 +172,8 @@ See more ways to use the SDK in the [examples/](examples/) directory.
 
 Transacting in the private pool means producing ZK proofs, which requires the
 circuit artifacts the proofs are built against. Supply the deployment's trusted
-`circuits.json` to `circuit_lock(&json)` and pass the result to
-`CircuitStore::open(directory, lock)`. The same SDK supports different bundles
+`circuits.json` and its curve to `circuit_lock(&json, curve)` and pass the result
+to `CircuitStore::open(directory, lock)`. The same SDK supports different bundles
 without rebuilding. `artifacts()` reads and checks local files; `ensure()` can
 download the release specified by that lock when files are missing.
 

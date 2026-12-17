@@ -357,7 +357,7 @@ pub(crate) mod tests {
     fn alpha_beta_lock(dir: &Path) -> Result<CircuitLock> {
         let path = dir.join("circuits.json");
         write_lock(&path, &["alpha", "beta"])?;
-        CircuitLock::load(&path)
+        CircuitLock::load(&path, zk_primitives::Curve::Bn254)
     }
 
     /// Reads `entries` as a bundle; the temp dir is returned for inspection.

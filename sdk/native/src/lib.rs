@@ -17,7 +17,7 @@
 //! # async fn example(deployment: ContractConfig, key: stellar_private_payments::state::database_key::DatabaseKey) -> Result<(), Box<dyn std::error::Error>> {
 //! let storage = LocalStorage::open_encrypted("wallet.sqlite", key, stellar_private_payments::state::database_key::OpenPurpose::OpenExisting)?.into();
 //!
-//! let lock = stellar_private_payments::circuit_lock(&std::fs::read_to_string("./circuits.json")?)?;
+//! let lock = stellar_private_payments::circuit_lock(&std::fs::read_to_string("./circuits.json")?, deployment.curve)?;
 //! let store = CircuitStore::open("./circuits", lock);
 //! store.ensure_blocking()?;
 //! let artifacts = store.transact_artifacts()?;

@@ -83,10 +83,10 @@ At minimum, ensure:
 make circuits GRAPHS=1
 \`\`\`
 
-R1CS and \`*.graph.bin\` land under \`target/circuits-artifacts/\`. Copy graphs
-into \`deployments/${SPP_NETWORK:-testnet}/circuit_keys/\` before restaging. The web SDK
-staging script copies R1CS from artifacts and graphs/keys from
-\`circuit_keys/\` into \`dist/circuits/\`.
+R1CS and \`*.graph.bin\` land under \`target/circuits-artifacts/<curve>/\`. Copy graphs
+into \`deployments/${SPP_NETWORK:-testnet}/circuit_keys/<curve>/\` before restaging. The web
+SDK staging script copies R1CS from artifacts and graphs/keys from
+\`circuit_keys/<curve>/\` into \`dist/circuits/\`.
 EOF
 
 mkdir -p "$TMP_DIR/src/licenses"

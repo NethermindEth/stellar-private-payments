@@ -963,10 +963,10 @@ mod tests {
     ///
     /// Ignored by default because the `.r1cs` is a build output that a fresh
     /// checkout does not have: `make circuits`, or the CI circuits action,
-    /// puts it in `target/circuits-artifacts`.
+    /// puts it in `target/circuits-artifacts/bn254`.
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     #[test]
-    #[ignore = "needs target/circuits-artifacts/keyOwnership.r1cs (make circuits)"]
+    #[ignore = "needs target/circuits-artifacts/bn254/keyOwnership.r1cs (make circuits)"]
     fn chunked_msm_assembly_equals_ark_groth16_on_key_ownership() {
         use crate::{
             types::{Curve, Field, NotePrivateKey, NotePublicKey},
@@ -985,8 +985,8 @@ mod tests {
             std::fs::read(&path).unwrap_or_else(|e| panic!("read {path}: {e}"))
         };
         let prover = Prover::<C>::new(
-            &read("deployments/testnet/circuit_keys/keyOwnership_proving_key.bin"),
-            &read("target/circuits-artifacts/keyOwnership.r1cs"),
+            &read("deployments/testnet/circuit_keys/bn254/keyOwnership_proving_key.bin"),
+            &read("target/circuits-artifacts/bn254/keyOwnership.r1cs"),
         )
         .expect("prover");
 
@@ -1005,7 +1005,7 @@ mod tests {
         .expect("circuit inputs");
         let witness_bytes = WitnessCalculator::from_graph(
             C::ID,
-            &read("deployments/testnet/circuit_keys/keyOwnership.graph.bin"),
+            &read("deployments/testnet/circuit_keys/bn254/keyOwnership.graph.bin"),
         )
         .expect("witness graph")
         .compute_witness(&serde_json::to_string(&inputs).expect("inputs json"))

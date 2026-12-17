@@ -16,7 +16,7 @@
 //! This example builds real zero-knowledge proofs and submits transactions to
 //! the Stellar testnet, so it is slower than the read-only examples. Make
 //! sure the wallet is funded. Circuit artifacts download into
-//! `target/circuits-artifacts` on first run.
+//! `target/circuits-artifacts/<curve>` on first run.
 //!
 //! Run:
 //!   cargo run --release --example plan

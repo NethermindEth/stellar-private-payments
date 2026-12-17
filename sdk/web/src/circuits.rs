@@ -4,10 +4,7 @@
 use futures::FutureExt as _;
 use js_sys::{ArrayBuffer, Function, Promise, Reflect, Uint8Array};
 use sha2::{Digest as _, Sha256};
-use std::{
-    cell::{Cell, RefCell},
-    fmt::Write as _,
-};
+use std::{cell::RefCell, fmt::Write as _};
 use stellar_private_payments::types::Curve;
 use wasm_bindgen::{JsCast, JsError, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
@@ -19,13 +16,12 @@ const CACHE_NAME: &str = "stellar-circuits-v1";
 thread_local! {
     static CIRCUIT_LOCK: RefCell<Option<stellar_private_payments::CircuitLockfile>> = const { RefCell::new(None) };
     static CIRCUITS_BASE_OVERRIDE: RefCell<Option<String>> = const { RefCell::new(None) };
-    static CIRCUITS_CURVE: Cell<Option<Curve>> = const { Cell::new(None) };
 }
 
 /// Bind one worker to the caller's deployment bundle, whose circuits are over
 /// `curve`. Spawn another worker to switch.
 pub(crate) fn configure_circuits(base: String, json: &str, curve: Curve) -> anyhow::Result<()> {
-    let lock = stellar_private_payments::circuit_lock(json)?;
+    let lock = stellar_private_payments::circuit_lock(json, curve)?;
     CIRCUIT_LOCK.with(|cell| {
         let mut current = cell.borrow_mut();
         anyhow::ensure!(
@@ -36,13 +32,12 @@ pub(crate) fn configure_circuits(base: String, json: &str, curve: Curve) -> anyh
         Ok::<_, anyhow::Error>(())
     })?;
     CIRCUITS_BASE_OVERRIDE.with(|cell| *cell.borrow_mut() = Some(base));
-    CIRCUITS_CURVE.with(|cell| cell.set(Some(curve)));
     Ok(())
 }
 
 pub(crate) fn circuit_curve() -> Result<Curve, JsError> {
-    CIRCUITS_CURVE
-        .with(Cell::get)
+    CIRCUIT_LOCK
+        .with(|cell| cell.borrow().as_ref().map(|lock| lock.curve))
         .ok_or_else(|| JsError::new("circuits must be configured before proving"))
 }
 

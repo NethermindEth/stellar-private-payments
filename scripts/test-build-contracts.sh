@@ -7,7 +7,7 @@ fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
 mkdir "$fixture/bin"
 IMAGE=$(grep -m1 -o "docker\.io/stellar/[^']*" "$ROOT/scripts/build-contracts.sh")
-VERIFIER=circom_groth16_verifier_testnet_A.wasm
+VERIFIER=circom_groth16_verifier_testnet_bn254_A.wasm
 echo '{"nPublic":9}' > "$fixture/key.json"
 
 # Every case must stop before the first Docker call.
@@ -41,15 +41,15 @@ make_release() {
   python3 - "$1/contracts-source.tar.gz" "$fixture/key.json" "${2:-}" <<'PY'
 import io, sys, tarfile
 out, key, member = sys.argv[1:]
-keys = 'source/deployments/%s/circuit_keys/policy_tx_2_2_A_vk.json'
-features = {'undeclared': '', 'collision': 'vk-test-net-a = []\nvk-testnet-a = []\n'}
+keys = 'source/deployments/%s/circuit_keys/bn254/policy_tx_2_2_A_vk.json'
+features = {'undeclared': '', 'collision': 'vk-test-net-bn254-a = []\nvk-testnet-bn254-a = []\n'}
 with tarfile.open(out, 'w:gz') as t:
     t.add(key, keys % 'testnet')
     if member == 'collision':
         for net in ('test-net', 'test_net'):
             t.add(key, keys % net)
     if member != 'nocargo':
-        cargo = ('[features]\n' + features.get(member, 'vk-testnet-a = []\n')).encode()
+        cargo = ('[features]\n' + features.get(member, 'vk-testnet-bn254-a = []\n')).encode()
         info = tarfile.TarInfo('source/contracts/circom-groth16-verifier/Cargo.toml')
         info.size = len(cargo)
         t.addfile(info, io.BytesIO(cargo))
@@ -82,8 +82,9 @@ PY
     {source: {file: "contracts-source.tar.gz", sha256: $src},
      contracts: ([contract("pool"),
        {kind: "verifier", package: "circom-groth16-verifier", file: $verifier,
-        sha256: $sha[$verifier], network: "testnet", key_name: "A", vk_sha256: $vk,
-        meta: meta("circom-groth16-verifier"; [["bldopt", "--features=vk-testnet-a"]])}]
+        sha256: $sha[$verifier], network: "testnet", curve: "bn254", key_name: "A",
+        vk_sha256: $vk,
+        meta: meta("circom-groth16-verifier"; [["bldopt", "--features=vk-testnet-bn254-a"]])}]
        + [("asp-membership", "asp-non-membership", "public-key-registry", "pool-gvk")
          | contract(.)])}' > "$1/contracts.json"
   sums "$1"
@@ -141,18 +142,22 @@ edit '.contracts[0].file = "sub/pool.wasm"'
 expect 1 "contracts.json names 'sub/pool.wasm', which is not a plain file name"
 
 fresh
-edit '.contracts[1].meta[4][1] = "--features=vk-testnet-b"'
-expect 1 "$VERIFIER: needs bldopt=--features=vk-testnet-a as its only --features entry \
-(network 'testnet', key name 'A')"
+edit '.contracts[1].meta[4][1] = "--features=vk-testnet-bn254-b"'
+expect 1 "$VERIFIER: needs bldopt=--features=vk-testnet-bn254-a as its only --features entry \
+(network 'testnet', curve 'bn254', key name 'A')"
 
 fresh
 edit '.contracts[1].vk_sha256 = "00"'
 expect 1 "$VERIFIER: vk_sha256 does not match \
-deployments/testnet/circuit_keys/policy_tx_2_2_A_vk.json in contracts-source.tar.gz"
+deployments/testnet/circuit_keys/bn254/policy_tx_2_2_A_vk.json in contracts-source.tar.gz"
 
 fresh
 edit '.contracts[1].key_name = "../A"'
-expect 1 "$VERIFIER: no key file matches network 'testnet' and key name '../A'"
+expect 1 "$VERIFIER: no key file matches network 'testnet', curve 'bn254' and key name '../A'"
+
+fresh
+edit '.contracts[1].curve = "../bn254"'
+expect 1 "$VERIFIER: no key file matches network 'testnet', curve '../bn254' and key name 'A'"
 
 fresh
 edit '.contracts[0].kind = "verifier"'
@@ -175,8 +180,8 @@ edit '.contracts[0].meta += [["bldarg", "build"]]'
 expect 1 'pool.wasm: bldarg build is not allowed'
 
 fresh
-edit '.contracts[0].meta += [["bldopt", "--features=vk-testnet-a"]]'
-expect 1 'pool.wasm: only a verifier takes --features=vk-testnet-a'
+edit '.contracts[0].meta += [["bldopt", "--features=vk-testnet-bn254-a"]]'
+expect 1 'pool.wasm: only a verifier takes --features=vk-testnet-bn254-a'
 
 fresh
 edit '.contracts[0].meta[4][1] = "00"'
@@ -233,15 +238,15 @@ expect 1 'pool.wasm: contracts.json gives it package pool-gvk, which builds pool
 
 fresh
 edit '.contracts[1].key_name = "a"'
-expect 1 "$VERIFIER: contracts.json gives it network 'testnet' and key name 'a', which build \
-circom_groth16_verifier_testnet_a.wasm"
+expect 1 "$VERIFIER: contracts.json gives it network 'testnet', curve 'bn254' and key name 'a', \
+which build circom_groth16_verifier_testnet_bn254_a.wasm"
 
 make_release "$rel" undeclared
-expect 1 "deployments/testnet/circuit_keys/policy_tx_2_2_A_vk.json in the source archive needs \
-feature vk-testnet-a in contracts/circom-groth16-verifier/Cargo.toml"
+expect 1 "deployments/testnet/circuit_keys/bn254/policy_tx_2_2_A_vk.json in the source archive \
+needs feature vk-testnet-bn254-a in contracts/circom-groth16-verifier/Cargo.toml"
 make_release "$rel" collision
-expect 1 "deployments/test_net/circuit_keys/policy_tx_2_2_A_vk.json in the source archive maps \
-to feature vk-test-net-a, which another key file already has"
+expect 1 "deployments/test_net/circuit_keys/bn254/policy_tx_2_2_A_vk.json in the source archive \
+maps to feature vk-test-net-bn254-a, which another key file already has"
 make_release "$rel" nocargo
 expect 1 'the source archive has no contracts/circom-groth16-verifier/Cargo.toml'
 

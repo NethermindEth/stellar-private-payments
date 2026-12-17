@@ -1,4 +1,4 @@
-# Testnet circuit keys
+# Testnet circuit keys (BN254)
 
 This directory contains the Groth16 key material used by the testnet deployment.
 
@@ -15,9 +15,9 @@ This directory contains the Groth16 key material used by the testnet deployment.
 
 Native and browser witness generation uses committed `circom-witness-rs` operation
 graphs (not Circom WASM / Wasmer). Regenerate with `make circuits GRAPHS=1`, then
-copy the `*.graph.bin` files from `target/circuits-artifacts/` into this
+copy the `*.graph.bin` files from `target/circuits-artifacts/bn254/` into this
 directory to update the committed artifacts. File hashes and bundle metadata
-are in `../circuits.json` (`make circuits-lock`).
+are in `../../circuits.json` (`make circuits-lock`).
 The Circom CLI must match `circuits/circom.lock` (pinned to the same release as
 the Rust circom crates used for R1CS), and graph generation requires a C++
 toolchain.
@@ -38,12 +38,12 @@ would make those note public keys public inputs. Always use a wrapper entry poin
 ## Policy transact keys (`policy_tx_2_2*`, `policy_tx_2_2*_gvk_*`)
 
 All committed `policy_tx_2_2*` key pairs come from the
-[trusted ceremony](#trusted-ceremony) run on the current R1CS. `../circuits.json`
+[trusted ceremony](#trusted-ceremony) run on the current R1CS. `../../circuits.json`
 marks each stem with `"setup": "ceremony"`.
 
 Notes:
 
-- `testdata/` remains a local/generated workspace directory (and is ignored by git). Tests may still read keys from there.
+- `testdata/<curve>/` remains a local/generated workspace directory (and is ignored by git). Tests may still read keys from there.
 - Changing any `policy_tx_2_2_*` keys requires redeploying the matching on-chain verifier.
 - The ceremony was small and best-effort. Before mainnet, run a larger, more
   decentralized one (see `tools/ceremony-cli/README.md`) and replace the artifacts here.
@@ -99,7 +99,7 @@ a larger, more decentralized ceremony.
 
 Inputs:
 
-- **Circuits:** the 17 stems in `../circuits.json`, compiled at commit
+- **Circuits:** the 17 stems in `../../circuits.json`, compiled at commit
   `1f3b70d582753dd4c84535208a4ba41a33765ea3`. The lock records the SHA-256 of
   each `.r1cs`.
 - **Phase 1:** the Hermez `powersOfTau28_hez_final_16.ptau`

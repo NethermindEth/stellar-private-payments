@@ -122,8 +122,8 @@ fn publish_circuit_artifacts(
 pub struct CompileOptions {
     /// Circom package directory (`src/`, `circom.lock`, `circomlib.lock`).
     pub circuits: PathBuf,
-    /// Directory for published R1CS/WASM/graphs (and compile intermediates
-    /// under `out/`).
+    /// Root of the published artifacts. Each curve's R1CS, WASM and graphs go
+    /// to `<out>/<curve>/`, with compile intermediates under its `out/`.
     pub out: PathBuf,
     /// Include `.circom` files under directories named `test`.
     pub tests: bool,
@@ -142,7 +142,8 @@ pub fn run(opts: CompileOptions) -> Result<()> {
     );
     let circuits_dir = opts.circuits;
     let src_dir = circuits_dir.join("src");
-    let publish_dir = opts.out;
+    let curve_library = curve_library(&src_dir, opts.curve);
+    let publish_dir = opts.out.join(opts.curve.name());
     fs::create_dir_all(&publish_dir)
         .with_context(|| format!("Could not create {}", publish_dir.display()))?;
 
@@ -150,7 +151,10 @@ pub fn run(opts: CompileOptions) -> Result<()> {
     let out_dir = publish_dir.join("out");
     fs::create_dir_all(&out_dir).context("Could not create circuit out dir")?;
     // Local Groth16 keys (gitignored), next to the circuits package.
-    let testdata_dir = circuits_dir.join("..").join("testdata");
+    let testdata_dir = circuits_dir
+        .join("..")
+        .join("testdata")
+        .join(opts.curve.name());
 
     let groth16_key_circuits = groth16_key_circuits();
 
@@ -199,7 +203,7 @@ pub fn run(opts: CompileOptions) -> Result<()> {
             parse_circom_version("compiler")
                 .expect("Could not parse Circom compiler version")
                 .as_str(),
-            vec![],
+            vec![curve_library.clone()],
             &prime,
             flag_no_init,
         )
@@ -213,7 +217,7 @@ pub fn run(opts: CompileOptions) -> Result<()> {
         // We now extract all included files from the parsed circuit and check
         // if rebuild is needed This prevents situations where a circuit
         // is not updated, but its dependencies are
-        let dependencies = extract_circom_dependencies(&circom_file, &circuits_dir)?;
+        let dependencies = extract_circom_dependencies(&circom_file, &curve_library)?;
 
         // Get circuit name for key generation check
         let circuit_name = circom_file
@@ -256,7 +260,7 @@ pub fn run(opts: CompileOptions) -> Result<()> {
                     }
 
                     // Still check if we need to generate keys for circuits
-                    // that ship PK/VK under testdata/
+                    // that ship PK/VK under testdata/<curve>/
                     if circuit_needs_groth16_keys(circuit_name.as_str(), &groth16_key_circuits)
                         && let Err(e) = generate_keys_if_needed(
                             opts.curve,
@@ -375,24 +379,24 @@ pub fn run(opts: CompileOptions) -> Result<()> {
     Ok(())
 }
 
+/// Include directory with the curve-specific templates. Shared circuits
+/// include them as `curve/<file>.circom`, which circom resolves against this
+/// directory after the including file's own.
+pub(crate) fn curve_library(src_dir: &Path, curve: Curve) -> PathBuf {
+    src_dir.join("curves").join(curve.name())
+}
+
 /// Recursively extract all .circom file dependencies by parsing all include
 /// statements
 ///
 /// # Arguments
 ///
 /// * `main_file` - Circom file from where include dependencies will be parsed.
-/// * `base_dir` - Base directory to look for other Circom dependencies
-fn extract_circom_dependencies(main_file: &Path, base_dir: &Path) -> Result<Vec<PathBuf>> {
+/// * `curve_library` - The curve's include directory, see [`curve_library`]
+fn extract_circom_dependencies(main_file: &Path, curve_library: &Path) -> Result<Vec<PathBuf>> {
     let mut dependencies = Vec::new();
     let mut visited = std::collections::HashSet::new();
     let mut to_process = vec![main_file.to_path_buf()];
-
-    // Precompute search directories for non-relative includes
-    let search_dirs = vec![
-        base_dir.to_path_buf(),
-        base_dir.join("src"),
-        base_dir.join("node_modules"),
-    ];
 
     // Regex for Circom includes
     let include_pattern = Regex::new(r#"(?m)^\s*include\s+["']([^"']+)["']"#)?;
@@ -413,7 +417,7 @@ fn extract_circom_dependencies(main_file: &Path, base_dir: &Path) -> Result<Vec<
             let resolved_path = resolve_include_path(
                 include_path,
                 current_file.parent().expect("No parent directory found"),
-                &search_dirs,
+                curve_library,
             )?;
 
             if let Some(path) = resolved_path {
@@ -429,15 +433,15 @@ fn extract_circom_dependencies(main_file: &Path, base_dir: &Path) -> Result<Vec<
 /// Resolve an include path to an absolute file path
 ///
 /// Mirrors Circom's lookup order: the directory of the including file is tried
-/// first, then each of the provided search directories. This applies to every
-/// include, so `include "abc.circom"` resolves next to the current file just
-/// like `include "./abc.circom"`.
+/// first, then the curve library. This applies to every include, so
+/// `include "abc.circom"` resolves next to the current file just like
+/// `include "./abc.circom"`.
 ///
 /// # Arguments
 ///
 /// * `include_path` - The include path string from the Circom file
 /// * `current_dir` - Directory of the file containing the include statement
-/// * `search_dirs` - List of directories to search after `current_dir`
+/// * `library` - The curve's include directory, searched after `current_dir`
 ///
 /// # Returns
 ///
@@ -446,11 +450,9 @@ fn extract_circom_dependencies(main_file: &Path, base_dir: &Path) -> Result<Vec<
 fn resolve_include_path(
     include_path: &str,
     current_dir: &Path,
-    search_dirs: &[PathBuf],
+    library: &Path,
 ) -> Result<Option<PathBuf>> {
-    let candidate_dirs =
-        std::iter::once(current_dir).chain(search_dirs.iter().map(PathBuf::as_path));
-    for dir in candidate_dirs {
+    for dir in [current_dir, library] {
         let path = dir.join(include_path);
         if path.is_file() {
             return Ok(Some(path.canonicalize()?));

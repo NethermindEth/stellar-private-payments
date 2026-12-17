@@ -13,10 +13,12 @@ out_dir() {
 
 n=0
 # Assignments, so set -e stops on git's or cargo's own failure instead of blaming a key.
-keys="$(git ls-files 'deployments/*/circuit_keys/*_vk.json')"
+keys="$(git ls-files 'deployments/*/circuit_keys/*/*_vk.json')"
 for k in $keys; do
   net="${k#deployments/}"
   net="${net%%/*}"
+  curve="${k%/*}"
+  curve="${curve##*/}"
   name="${k##*/}"
   case "$name" in
     keyOwnership_vk.json) key=keyOwnership ;;
@@ -24,12 +26,12 @@ for k in $keys; do
     policy_tx_2_2_*_vk.json) key="${name#policy_tx_2_2_}"; key="${key%_vk.json}" ;;
     *) continue ;;
   esac
-  feature="$(printf 'vk-%s-%s' "$net" "$key" | tr '[:upper:]' '[:lower:]' | tr _ -)"
+  feature="$(printf 'vk-%s-%s-%s' "$net" "$curve" "$key" | tr '[:upper:]' '[:lower:]' | tr _ -)"
   with_feature="$(out_dir --features "$feature")"
   with_env="$(VERIFIER_VK_JSON="$PWD/$k" out_dir)"
   cmp -s "$with_feature/vk.rs" "$with_env/vk.rs" \
     || { echo "feature $feature does not embed $k" >&2; exit 1; }
   n=$((n + 1))
 done
-[ "$n" -gt 0 ] || { echo "no key files in deployments/*/circuit_keys" >&2; exit 1; }
+[ "$n" -gt 0 ] || { echo "no key files in deployments/*/circuit_keys/*" >&2; exit 1; }
 echo "$n vk-* features each embed their own key file"

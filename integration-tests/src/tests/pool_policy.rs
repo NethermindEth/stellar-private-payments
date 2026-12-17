@@ -1,14 +1,14 @@
 use anyhow::Result;
 use stellar_private_payments::{
-    CircuitStore, Client, LocalProver, LocalSigner,
+    Client, LocalProver, LocalSigner,
     types::{
         NoteAmount, NoteOwnerAddress, NotePublicKey, PolicyFlags, SignerAddress, TreeConfigEntry,
     },
 };
 
-use super::support::{assert_contract_error, deploy, deploy_scoped, session};
+use super::support::{assert_contract_error, circuit_store, deploy, deploy_scoped, session};
 use crate::{
-    network::{LocalNetwork, NETWORK_PASSPHRASE, lock_asp_tree, repo_root},
+    network::{LocalNetwork, NETWORK_PASSPHRASE, lock_asp_tree},
     pool::{PoolAsset, PoolOptions},
 };
 
@@ -251,11 +251,7 @@ async fn allowlist_repoint() -> Result<()> {
         contract_id: allowlist,
         deployment_ledger,
     });
-    let lock = stellar_private_payments::circuit_lock(&std::fs::read_to_string(
-        repo_root().join("deployments/testnet/circuits.json"),
-    )?)?;
-    let artifacts = CircuitStore::open(repo_root().join("target/circuits-artifacts"), lock)
-        .artifacts(&stem.to_string())?;
+    let artifacts = circuit_store(named.curve)?.artifacts(&stem.to_string())?;
     let client = Client::init(
         network.rpc_url(),
         session.account.storage().fork()?,

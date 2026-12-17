@@ -18,9 +18,9 @@ flowchart TD
 
 ## Prepare circuit keys
 
-`deploy.sh` uses the verifying keys in `deployments/NETWORK/circuit_keys/` to pick each verifier
-from the release, or to build it without one, and clients check their circuit files against
-`deployments/NETWORK/circuits.json`. Testnet has both.
+`deploy.sh` uses the verifying keys in `deployments/NETWORK/circuit_keys/CURVE/`, where `CURVE` is
+its `--curve`, to pick each verifier from the release, or to build it without one, and clients
+check their circuit files against `deployments/NETWORK/circuits.json`. Testnet has both.
 For any other network, start from the testnet files:
 
 ```bash
@@ -33,8 +33,8 @@ Replace `NETWORK` with the network's Stellar CLI name.
 The committed keys come from a small, best-effort trusted setup ceremony with four contributors.
 If all four kept their randomness, together they could forge proofs. Before holding
 real value, run your own larger ceremony with `tools/ceremony-cli`, export its keys into
-`deployments/NETWORK/circuit_keys/`, and rewrite the lock with
-`SPP_NETWORK=NETWORK make circuits-lock SETUP=ceremony`. For the ceremony, see the
+`deployments/NETWORK/circuit_keys/CURVE/`, and rewrite that curve's section of the lock with
+`SPP_NETWORK=NETWORK make circuits-lock CURVE=CURVE SETUP=ceremony`. For the ceremony, see the
 [ceremony CLI README](https://github.com/NethermindEth/stellar-private-payments/blob/main/tools/ceremony-cli/README.md).
 
 A contracts release holds verifiers only for the key files committed before it was published.
@@ -127,17 +127,18 @@ deployments/scripts/verify-deployment.sh testnet
 ```
 
 CLI users prove with three files per circuit: the `.r1cs` file that `make circuits` writes to
-`target/circuits-artifacts/`, and the `.graph.bin` and `_proving_key.bin` files in
-`circuit_keys/`. The CLI looks for them in a `circuits/` folder next to the manifest, so copy the
+`target/circuits-artifacts/<curve>/` (the deployment's `curve`), and the `.graph.bin` and `_proving_key.bin` files in
+`circuit_keys/<curve>/`. The CLI looks for them in a `circuits/` folder next to the manifest, so copy the
 directory and add that folder:
 
 ```bash
-make circuits
 cp -R deployments/NETWORK publish
 mkdir publish/circuits
-for stem in $(jq -r 'keys[] | select(. != "meta" and . != "version")' publish/circuits.json); do
-  cp target/circuits-artifacts/$stem.r1cs publish/circuit_keys/$stem.graph.bin \
-    publish/circuit_keys/${stem}_proving_key.bin publish/circuits/
+curve="$(jq -r .curve publish/deployments.json)"
+make circuits CURVE="$curve"
+for stem in $(jq -r --arg c "$curve" '.curves[$c] | keys[]' publish/circuits.json); do
+  cp "target/circuits-artifacts/$curve/$stem.r1cs" "publish/circuit_keys/$curve/$stem.graph.bin" \
+    "publish/circuit_keys/$curve/${stem}_proving_key.bin" publish/circuits/
 done
 ```
 

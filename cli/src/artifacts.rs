@@ -120,7 +120,7 @@ fn read_artifact_file(circuits: &Path, keys: &Path, file_name: &str) -> Result<V
         }
     }
     anyhow::bail!(
-        "missing circuit artifact {file_name}; searched {} and {}. Proofs require .r1cs, .graph.bin and _proving_key.bin files matching the deployment's circuits.json. In a repository checkout, run `make circuits` for R1CS, then pass --circuits-dir <repo>/target/circuits-artifacts if needed; missing files fall back to the selected deployment's circuit_keys/. Alternatively pass --circuits-dir with a complete artifact bundle.",
+        "missing circuit artifact {file_name}; searched {} and {}. Proofs require .r1cs, .graph.bin and _proving_key.bin files matching the deployment's circuits.json. In a repository checkout, run `make circuits` for R1CS, then pass --circuits-dir <repo>/target/circuits-artifacts/<curve> if needed; missing files fall back to the selected deployment's circuit_keys/<curve>/. Alternatively pass --circuits-dir with a complete artifact bundle.",
         primary.display(),
         fallback.display()
     )
@@ -143,9 +143,10 @@ mod tests {
 
     #[test]
     fn runtime_locks_accept_their_own_artifacts_and_reject_other_bundles() -> Result<()> {
-        let original = stellar_private_payments::circuit_lock(include_str!(
-            "../../deployments/testnet/circuits.json"
-        ))?;
+        let original = stellar_private_payments::circuit_lock(
+            include_str!("../../deployments/testnet/circuits.json"),
+            stellar_private_payments::types::Curve::Bn254,
+        )?;
         let stem = "selectiveDisclosure_1";
         let mut first = original.clone();
         let mut second = original;
@@ -204,20 +205,25 @@ mod tests {
         let scratch = Scratch::new()?;
         let root = &scratch.0;
         let deployment = root.join("deployments/custom");
-        let keys = deployment.join("circuit_keys");
-        let output = root.join("target/circuits-artifacts");
-        std::fs::create_dir_all(&keys)?;
-        std::fs::create_dir_all(&output)?;
         std::fs::create_dir_all(root.join("circuits"))?;
         std::fs::write(root.join("Cargo.toml"), "")?;
         std::fs::write(root.join("circuits/Cargo.toml"), "")?;
         let mut config = repository_config()?;
         config.deployment_source = deployment.join("deployments.json").display().to_string();
+        let keys = deployment
+            .join("circuit_keys")
+            .join(config.deployment.curve.name());
+        std::fs::create_dir_all(&keys)?;
+        let output = root
+            .join("target/circuits-artifacts")
+            .join(config.deployment.curve.name());
+        std::fs::create_dir_all(&output)?;
         assert_eq!(config.circuits_dir_path(), output);
         assert_eq!(config.circuit_keys_dir_path(), keys);
-        let mut lock = stellar_private_payments::circuit_lock(include_str!(
-            "../../deployments/testnet/circuits.json"
-        ))?;
+        let mut lock = stellar_private_payments::circuit_lock(
+            include_str!("../../deployments/testnet/circuits.json"),
+            config.deployment.curve,
+        )?;
         let hash = "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb";
         for entry in lock.circuits.values_mut() {
             entry.r1cs = hash.into();

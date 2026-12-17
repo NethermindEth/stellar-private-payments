@@ -332,6 +332,14 @@ export interface GvkTxAudit {
 
 export declare function readTokenDecimals(rpcUrl: string, tokenContract: string): Promise<number>;
 
+/** SHA-256 hashes of one circuit's artifacts. */
+export interface CircuitLockEntry {
+  setup: string;
+  r1cs: string;
+  'graph.bin': string;
+  'proving_key.bin': string;
+}
+
 /** Contents of the deployment's circuits.json; supplied by the application. */
 export interface CircuitLockInput {
   version: string;
@@ -342,5 +350,6 @@ export interface CircuitLockInput {
     circomlib: string;
     'circom-witness-rs': string;
   };
-  [key: string]: unknown;
+  /** Circuits by curve name, then stem; the SDK uses the deployment's curve. */
+  curves: Record<string, Record<string, CircuitLockEntry>>;
 }

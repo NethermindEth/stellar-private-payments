@@ -10,21 +10,21 @@ publish = false
 crate-type = ["lib", "cdylib"]
 doctest = false
 
-# One per key file in deployments/<network>/circuit_keys; build.rs embeds the enabled one.
+# One per key file in deployments/<network>/circuit_keys/<curve>; build.rs embeds the enabled one.
 [features]
-vk-testnet-none = []
-vk-testnet-a = []
-vk-testnet-b = []
-vk-testnet-ab = []
-vk-testnet-gvk-v = []
-vk-testnet-gvk-t = []
-vk-testnet-a-gvk-v = []
-vk-testnet-a-gvk-t = []
-vk-testnet-b-gvk-v = []
-vk-testnet-b-gvk-t = []
-vk-testnet-ab-gvk-v = []
-vk-testnet-ab-gvk-t = []
-vk-testnet-keyownership = []
+vk-testnet-bn254-none = []
+vk-testnet-bn254-a = []
+vk-testnet-bn254-b = []
+vk-testnet-bn254-ab = []
+vk-testnet-bn254-gvk-v = []
+vk-testnet-bn254-gvk-t = []
+vk-testnet-bn254-a-gvk-v = []
+vk-testnet-bn254-a-gvk-t = []
+vk-testnet-bn254-b-gvk-v = []
+vk-testnet-bn254-b-gvk-t = []
+vk-testnet-bn254-ab-gvk-v = []
+vk-testnet-bn254-ab-gvk-t = []
+vk-testnet-bn254-keyownership = []
 # Exposes `verify_with_key_bytes` to other crates' tests.
 testutils = []
 

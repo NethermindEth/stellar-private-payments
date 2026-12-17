@@ -166,8 +166,8 @@ impl CliConfig {
     }
 
     /// Prefer packaged artifacts, then repository R1CS output for a checkout.
-    /// Per-file fallback to this deployment's circuit_keys is handled by the
-    /// loader.
+    /// Per-file fallback to this deployment's `circuit_keys/<curve>` is handled
+    /// by the loader.
     pub fn circuits_dir_path(&self) -> PathBuf {
         self.circuits_dir.clone().unwrap_or_else(|| {
             let dir = self.deployment_dir();
@@ -182,14 +182,18 @@ impl CliConfig {
                 && root.join("Cargo.toml").is_file()
                 && root.join("circuits/Cargo.toml").is_file()
             {
-                return root.join("target/circuits-artifacts");
+                return root
+                    .join("target/circuits-artifacts")
+                    .join(self.deployment.curve.name());
             }
-            dir.join("circuit_keys")
+            self.circuit_keys_dir_path()
         })
     }
 
     pub fn circuit_keys_dir_path(&self) -> PathBuf {
-        self.deployment_dir().join("circuit_keys")
+        self.deployment_dir()
+            .join("circuit_keys")
+            .join(self.deployment.curve.name())
     }
 
     pub fn deployment_dir(&self) -> PathBuf {
@@ -203,6 +207,7 @@ impl CliConfig {
         let path = self.deployment_dir().join("circuits.json");
         stellar_private_payments::circuit_lock(
             &std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?,
+            self.deployment.curve,
         )
         .map_err(Into::into)
     }

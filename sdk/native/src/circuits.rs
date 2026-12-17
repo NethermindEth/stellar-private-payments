@@ -6,7 +6,7 @@ use anyhow::Context;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::error::Error;
+use crate::{error::Error, types::Curve};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct CircuitMeta {
@@ -28,12 +28,22 @@ pub struct CircuitHashes {
     pub proving_key: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+/// One curve's section of a `circuits.json`.
+#[derive(Debug, Clone)]
 pub struct CircuitLockfile {
     pub version: String,
     pub meta: CircuitMeta,
-    #[serde(flatten)]
+    pub curve: Curve,
     pub circuits: BTreeMap<String, CircuitHashes>,
+}
+
+/// A `circuits.json` as written, with one section of circuits per curve name.
+/// Only the section in use is parsed.
+#[derive(Deserialize)]
+struct LockfileJson {
+    version: String,
+    meta: CircuitMeta,
+    curves: BTreeMap<String, serde_json::Value>,
 }
 
 impl CircuitLockfile {
@@ -41,8 +51,10 @@ impl CircuitLockfile {
 
     pub fn release_url(&self) -> String {
         format!(
-            "https://github.com/{}/releases/download/circuits-v{}/circuits.tar.gz",
-            self.meta.repository, self.version
+            "https://github.com/{}/releases/download/circuits-v{}/circuits-{}.tar.gz",
+            self.meta.repository,
+            self.version,
+            self.curve.name()
         )
     }
 
@@ -107,9 +119,25 @@ impl CircuitLockfile {
     }
 }
 
-pub fn circuit_lock(json: &str) -> Result<CircuitLockfile, Error> {
-    let lock: CircuitLockfile =
-        serde_json::from_str(json).context("parse supplied circuits.json")?;
+/// Parses a `circuits.json` and keeps the section of `curve`, the curve of
+/// the deployment whose circuits it pins.
+pub fn circuit_lock(json: &str, curve: Curve) -> Result<CircuitLockfile, Error> {
+    let LockfileJson {
+        version,
+        meta,
+        mut curves,
+    } = serde_json::from_str(json).context("parse supplied circuits.json")?;
+    let section = curves
+        .remove(curve.name())
+        .ok_or_else(|| anyhow::anyhow!("circuit lock has no {} circuits", curve.name()))?;
+    let circuits = serde_json::from_value(section)
+        .with_context(|| format!("parse the {} circuits of circuits.json", curve.name()))?;
+    let lock = CircuitLockfile {
+        version,
+        meta,
+        curve,
+        circuits,
+    };
     if lock.version.is_empty() || lock.circuits.is_empty() {
         return Err(anyhow::anyhow!("circuit lock must have a version and circuit entries").into());
     }
@@ -324,7 +352,7 @@ mod store {
         };
 
         use super::*;
-        use crate::circuits::circuit_lock;
+        use crate::{circuits::circuit_lock, types::Curve};
 
         const STEM: &str = "test_circuit";
         const R1CS_FILE: &str = "test_circuit.r1cs";
@@ -396,17 +424,21 @@ mod store {
                     "circomlib": "circomlib",
                     "circom-witness-rs": "witness",
                 },
-                (STEM): {
-                    "setup": "local",
-                    "r1cs": hash(R1CS),
-                    "graph.bin": hash(GRAPH),
-                    "proving_key.bin": hash(KEY),
+                "curves": {
+                    "bn254": {
+                        (STEM): {
+                            "setup": "local",
+                            "r1cs": hash(R1CS),
+                            "graph.bin": hash(GRAPH),
+                            "proving_key.bin": hash(KEY),
+                        },
+                    },
                 },
             })
         }
 
         fn lock() -> CircuitLockfile {
-            circuit_lock(&lock_json().to_string()).expect("test circuit lock")
+            circuit_lock(&lock_json().to_string(), Curve::Bn254).expect("test circuit lock")
         }
 
         fn allowed() -> HashSet<String> {
@@ -526,8 +558,9 @@ mod store {
         #[test]
         fn allowed_names_lists_circuits_json_and_every_artifact_of_every_stem() {
             let mut json = lock_json();
-            json["second"] = json[STEM].clone();
-            let lock = circuit_lock(&json.to_string()).expect("two-stem lock");
+            let circuits = &mut json["curves"]["bn254"];
+            circuits["second"] = circuits[STEM].clone();
+            let lock = circuit_lock(&json.to_string(), Curve::Bn254).expect("two-stem lock");
             let expected: HashSet<String> = [
                 "circuits.json",
                 R1CS_FILE,
@@ -883,7 +916,7 @@ pub use store::CircuitStore;
 mod tests {
     use super::*;
     use crate::types::{
-        CircuitStem, KEY_OWNERSHIP_CIRCUIT, SELECTIVE_DISCLOSURE_1_CIRCUIT,
+        CircuitStem, Curve, KEY_OWNERSHIP_CIRCUIT, SELECTIVE_DISCLOSURE_1_CIRCUIT,
         SELECTIVE_DISCLOSURE_2_CIRCUIT, SELECTIVE_DISCLOSURE_3_CIRCUIT,
         SELECTIVE_DISCLOSURE_4_CIRCUIT,
     };
@@ -897,7 +930,8 @@ mod tests {
 
     #[test]
     fn lockfile_covers_transact_disclosure_and_key_ownership() {
-        let lock = circuit_lock(include_str!("../circuits.json")).expect("parse test lock");
+        let lock =
+            circuit_lock(include_str!("../circuits.json"), Curve::Bn254).expect("parse test lock");
         assert!(!lock.version.is_empty());
         for stem in CircuitStem::all_transact_stems() {
             let stem_str = stem.to_string();
@@ -916,9 +950,9 @@ mod tests {
         for payload in [b"deployment A".as_slice(), b"deployment B".as_slice()] {
             let hash = hex::encode(Sha256::digest(payload));
             for kind in CircuitLockfile::ARTIFACT_KINDS {
-                json[stem][kind] = hash.clone().into();
+                json["curves"]["bn254"][stem][kind] = hash.clone().into();
             }
-            let lock = circuit_lock(&json.to_string()).expect("runtime circuit lock");
+            let lock = circuit_lock(&json.to_string(), Curve::Bn254).expect("runtime circuit lock");
             for kind in CircuitLockfile::ARTIFACT_KINDS {
                 assert!(lock.verify_artifact(stem, kind, payload).is_ok());
                 assert!(
@@ -927,8 +961,8 @@ mod tests {
                 );
             }
         }
-        json["../escape"] = json[stem].clone();
-        assert!(circuit_lock(&json.to_string()).is_err());
+        json["curves"]["bn254"]["../escape"] = json["curves"]["bn254"][stem].clone();
+        assert!(circuit_lock(&json.to_string(), Curve::Bn254).is_err());
     }
 
     fn lock_json() -> serde_json::Value {
@@ -936,7 +970,7 @@ mod tests {
     }
 
     fn lock_from(json: &serde_json::Value) -> CircuitLockfile {
-        circuit_lock(&json.to_string()).expect("circuit lock")
+        circuit_lock(&json.to_string(), Curve::Bn254).expect("circuit lock")
     }
 
     #[test]
@@ -946,7 +980,7 @@ mod tests {
         json["meta"]["repository"] = "owner/repo".into();
         assert_eq!(
             lock_from(&json).release_url(),
-            "https://github.com/owner/repo/releases/download/circuits-v1.2.3/circuits.tar.gz"
+            "https://github.com/owner/repo/releases/download/circuits-v1.2.3/circuits-bn254.tar.gz"
         );
     }
 
@@ -992,7 +1026,9 @@ mod tests {
     #[test]
     fn verify_artifact_rejects_bytes_that_do_not_hash_to_the_locked_value() {
         let json = lock_json();
-        let want = json["policy_tx_2_2"]["r1cs"].as_str().expect("locked hash");
+        let want = json["curves"]["bn254"]["policy_tx_2_2"]["r1cs"]
+            .as_str()
+            .expect("locked hash");
         let got = hex::encode(Sha256::digest(b"tampered"));
         let err = lock_from(&json)
             .verify_artifact("policy_tx_2_2", "r1cs", b"tampered")
@@ -1006,8 +1042,8 @@ mod tests {
     #[test]
     fn circuit_lock_rejects_a_hash_that_is_not_hex() {
         let mut json = lock_json();
-        json["policy_tx_2_2"]["graph.bin"] = "not hex".into();
-        let err = circuit_lock(&json.to_string()).expect_err("malformed hex");
+        json["curves"]["bn254"]["policy_tx_2_2"]["graph.bin"] = "not hex".into();
+        let err = circuit_lock(&json.to_string(), Curve::Bn254).expect_err("malformed hex");
         assert!(
             err.to_string()
                 .starts_with("invalid hash hex for policy_tx_2_2/graph.bin"),
@@ -1018,8 +1054,8 @@ mod tests {
     #[test]
     fn circuit_lock_rejects_a_hash_that_is_not_32_bytes() {
         let mut json = lock_json();
-        json["policy_tx_2_2"]["proving_key.bin"] = "abcd".into();
-        let err = circuit_lock(&json.to_string()).expect_err("short hash");
+        json["curves"]["bn254"]["policy_tx_2_2"]["proving_key.bin"] = "abcd".into();
+        let err = circuit_lock(&json.to_string(), Curve::Bn254).expect_err("short hash");
         assert_eq!(
             err.to_string(),
             "expected 32-byte hash for policy_tx_2_2/proving_key.bin, got 4 hex chars"
@@ -1030,7 +1066,7 @@ mod tests {
     fn circuit_lock_rejects_an_empty_version() {
         let mut json = lock_json();
         json["version"] = "".into();
-        let err = circuit_lock(&json.to_string()).expect_err("empty version");
+        let err = circuit_lock(&json.to_string(), Curve::Bn254).expect_err("empty version");
         assert_eq!(
             err.to_string(),
             "circuit lock must have a version and circuit entries"
@@ -1039,11 +1075,36 @@ mod tests {
 
     #[test]
     fn circuit_lock_rejects_a_lock_without_circuit_entries() {
-        let json = serde_json::json!({ "version": "0.7", "meta": lock_json()["meta"] });
-        let err = circuit_lock(&json.to_string()).expect_err("no circuits");
+        let json = serde_json::json!({
+            "version": "0.9",
+            "meta": lock_json()["meta"],
+            "curves": { "bn254": {} },
+        });
+        let err = circuit_lock(&json.to_string(), Curve::Bn254).expect_err("no circuits");
         assert_eq!(
             err.to_string(),
             "circuit lock must have a version and circuit entries"
         );
+    }
+
+    #[test]
+    fn circuit_lock_keeps_only_the_section_of_its_curve() {
+        let mut json = lock_json();
+        let bn254 = json["curves"]["bn254"].clone();
+        json["curves"]["other-curve"] = serde_json::json!({ "not_a_circuit": {} });
+        let lock = lock_from(&json);
+        assert_eq!(lock.curve, Curve::Bn254);
+        assert_eq!(
+            lock.circuits.keys().collect::<Vec<_>>(),
+            bn254
+                .as_object()
+                .expect("section")
+                .keys()
+                .collect::<Vec<_>>()
+        );
+
+        json["curves"] = serde_json::json!({ "other-curve": bn254 });
+        let err = circuit_lock(&json.to_string(), Curve::Bn254).expect_err("no bn254 section");
+        assert_eq!(err.to_string(), "circuit lock has no bn254 circuits");
     }
 }

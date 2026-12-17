@@ -2,8 +2,9 @@ pragma circom 2.2.2;
 // Global View Key (GVK) encryption circuit.
 //
 // Implements an in-circuit ECIES-style one-time-pad encryption of a note's
-// secrets (pk, amount, blinding) under the pool administrator's Baby JubJub
-// public key `D`. The pool admin can later decrypt the memo to audit notes.
+// secrets (pk, amount, blinding) under the pool administrator's public key `D`,
+// a point of the curve embedded in the scalar field (`curve/embedded.circom`).
+// The pool admin can later decrypt the memo to audit notes.
 //
 // The scheme performs the ECDH key exchange and the encryption *inside* the
 // circuit. Encryption is a field addition of a Poseidon2-derived keystream
@@ -25,16 +26,14 @@ pragma circom 2.2.2;
 
 include "./poseidon2/poseidon2_hash.circom";
 include "./poseidon2/poseidon2_perm.circom";
-include "./circomlib/circuits/babyjub.circom";
 include "./circomlib/circuits/comparators.circom";
-include "./circomlib/circuits/escalarmulfix.circom";
-include "./circomlib/circuits/escalarmulany.circom";
-include "./circomlib/circuits/bitify.circom";
+include "curve/bitify.circom";
+include "curve/embedded.circom";
 
 // Encrypts note secrets under the administrator key `D`.
 template GlobalViewKeyEncryption() {
     /** PUBLIC INPUTS **/
-    signal input D[2];          // D (authority Baby JubJub public key)
+    signal input D[2];          // D (authority public key)
     signal input nonce;         // Transaction nonce
     signal input idx;           // Per-note index, so sibling notes in the same transaction never reuse a keystream.
 
@@ -92,18 +91,14 @@ template GlobalViewKeyEncryption() {
     r <== hr.out;
 
     // Canonical bit decomposition (constrains r < p, rejecting the r / r + p ambiguity)
-    component rBits = Num2Bits_strict();
+    component rBits = Num2BitsStrict();
     rBits.in <== r;
 
 
     // 3. Ephemeral public key R = r * G
-    // BASE8 is the standard Baby JubJub generator of the prime-order subgroup.
-    var BASE8[2] = [
-        5299619240641551281634865583518297030282874472190772894086521144482721001553,
-        16950150798460657717958625567821834550301663161624707787222815936182638968203
-    ];
-    component mulG = EscalarMulFix(254, BASE8);
-    for (var i = 0; i < 254; i++) {
+    // G generates the embedded curve's prime-order subgroup.
+    component mulG = EscalarMulFix(fieldBits(), embeddedGenerator());
+    for (var i = 0; i < fieldBits(); i++) {
         mulG.e[i] <== rBits.out[i];
     }
     R[0] <== mulG.out[0];
@@ -134,8 +129,8 @@ template GlobalViewKeyEncryption() {
     lowOrderCheck.in <== dbl3.xout;
     lowOrderCheck.out === 0;
 
-    component mulD = EscalarMulAny(254);
-    for (var i = 0; i < 254; i++) {
+    component mulD = EscalarMulAny(fieldBits());
+    for (var i = 0; i < fieldBits(); i++) {
         mulD.e[i] <== rBits.out[i];
     }
     mulD.p[0] <== dbl3.xout;

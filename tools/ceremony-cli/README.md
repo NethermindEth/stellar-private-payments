@@ -28,7 +28,7 @@ every circuit in the circuit lock at once, with each round shipped as one `.tar`
 ## Prerequisites
 
 - `snarkjs` installed and available in `PATH` (e.g. `npm install -g snarkjs`).
-- Compiled circuit (`.r1cs`). If `--circuit` is omitted the CLI auto-discovers the compiled `policy_tx_2_2_AB.r1cs` from `target/circuits-artifacts/`. Run `make circuits` to compile.
+- Compiled circuit (`.r1cs`). If `--circuit` is omitted the CLI auto-discovers the compiled `policy_tx_2_2_AB.r1cs` from `target/circuits-artifacts/bn254/`. Run `make circuits` to compile.
 - A compatible Powers of Tau (`.ptau`) file (see below).
 
 ## Powers of Tau
@@ -80,7 +80,7 @@ ceremony-cli init \
 
 The CLI auto-discovers the compiled `.r1cs` from the build output. You can override with `--circuit <path>` if needed.
 
-Every command checks the `.r1cs` sha256 against the hash recorded for its file stem in `deployments/testnet/circuits.json`, and refuses to run on a mismatch. Pass `--circuits-lock <path>` to use another lock, for example when running outside the repository.
+Every command checks the `.r1cs` sha256 against the hash recorded for its file stem in the `bn254` section of `deployments/testnet/circuits.json`, and refuses to run on a mismatch. Pass `--circuits-lock <path>` to use another lock, for example when running outside the repository.
 
 This executes:
 
@@ -127,16 +127,16 @@ If you want the web prover and deployment files to use the final ceremony key ma
 ceremony-cli export-deployment \
   --zkey ./artifacts/policy_tx_2_2_AB_final.zkey \
   --ptau powersOfTau28_hez_final_16.ptau \
-  --out-dir ./deployments/testnet/circuit_keys \
+  --out-dir ./deployments/testnet/circuit_keys/bn254 \
   --force
 ```
 
 This generates:
 
-- `deployments/testnet/circuit_keys/policy_tx_2_2_AB_proving_key.bin`
-- `deployments/testnet/circuit_keys/policy_tx_2_2_AB_vk.json`
-- `deployments/testnet/circuit_keys/policy_tx_2_2_AB_vk_soroban.bin`
-- `deployments/testnet/circuit_keys/policy_tx_2_2_AB_vk_const.rs`
+- `deployments/testnet/circuit_keys/bn254/policy_tx_2_2_AB_proving_key.bin`
+- `deployments/testnet/circuit_keys/bn254/policy_tx_2_2_AB_vk.json`
+- `deployments/testnet/circuit_keys/bn254/policy_tx_2_2_AB_vk_soroban.bin`
+- `deployments/testnet/circuit_keys/bn254/policy_tx_2_2_AB_vk_const.rs`
 
 Why this step exists:
 
@@ -199,11 +199,11 @@ The CLI already keeps entropy internal, redacted, and zeroized after use.
 
 ## Batch mode
 
-Batch mode runs each step for every circuit in the circuit lock
+Batch mode runs each step for every BN254 circuit in the circuit lock
 (`deployments/testnet/circuits.json`, or `--circuits-lock`). It is selected by
 passing a `.tar` to `init`, `contribute` and `finalize`, and a directory to
 `export-deployment`. The `.r1cs` files are read from
-`target/circuits-artifacts/`, or from the directory given with `--circuit`.
+`target/circuits-artifacts/bn254/`, or from the directory given with `--circuit`.
 
 Each round is a single `round_NNNN.tar` holding `<circuit>.zkey` for every
 circuit and a `ceremony.json` manifest:
@@ -232,7 +232,7 @@ ceremony-cli finalize --zkey round_NNNN.tar --ptau powersOfTau28_hez_final_16.pt
   --beacon-hash $BEACON_HASH --beacon-power 10 --out-dir ./artifacts
 
 ceremony-cli export-deployment --zkey ./artifacts --ptau powersOfTau28_hez_final_16.ptau \
-  --out-dir ./deployments/testnet/circuit_keys --force
+  --out-dir ./deployments/testnet/circuit_keys/bn254 --force
 SETUP=ceremony make circuits-lock
 ```
 

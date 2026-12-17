@@ -461,7 +461,7 @@ mod tests {
     fn compute_witness_rejects_unknown_signal() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../deployments/testnet/circuit_keys/policy_tx_2_2.graph.bin"
+            "/../../deployments/testnet/circuit_keys/bn254/policy_tx_2_2.graph.bin"
         );
         let bytes = std::fs::read(path).expect("committed policy_tx_2_2.graph.bin");
         let calc = WitnessCalculator::from_graph(Curve::Bn254, &bytes).expect("init graph");
@@ -484,7 +484,7 @@ mod tests {
     fn loads_all_committed_graphs() {
         let dir = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../deployments/testnet/circuit_keys"
+            "/../../deployments/testnet/circuit_keys/bn254"
         );
 
         let mut loaded = 0usize;
@@ -551,7 +551,7 @@ mod tests {
     fn disclosure_calculator() -> WitnessCalculator {
         load_graph(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../deployments/testnet/circuit_keys/selectiveDisclosure_1.graph.bin"
+            "/../../deployments/testnet/circuit_keys/bn254/selectiveDisclosure_1.graph.bin"
         ))
     }
 

@@ -2754,8 +2754,8 @@ fn pool_gvk_nullifier_event_carries_ciphertext_only_when_traceable() {
 // event *shapes* without going through `transact` at all — because the
 // workspace's shared `CircomGroth16Verifier` (registered by
 // `setup_test_contracts`) embeds a compile-time verification key for an
-// 11-public-input policy circuit (`testdata/policy_tx_2_2_AB_vk.json`, wired
-// via `.cargo/config.toml`'s `VERIFIER_VK_JSON`), which can never match a
+// 11-public-input policy circuit (`testdata/bn254/policy_tx_2_2_AB_vk.json`,
+// wired via `.cargo/config.toml`'s `VERIFIER_VK_JSON`), which can never match a
 // GVK-shaped public input vector (19+ elements once the ciphertext tail is
 // included) — every call through it fails on `Groth16Error::
 // MalformedPublicInputs` before the pairing check ever runs.

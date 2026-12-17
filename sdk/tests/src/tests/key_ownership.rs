@@ -13,9 +13,7 @@ use stellar_private_payments::{
 };
 
 fn engine() -> Result<ProverEngine> {
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let keys = repo.join("deployments/testnet/circuit_keys");
-    let circuits = repo.join("target/circuits-artifacts");
+    let (keys, circuits) = crate::pool::artifact_dirs(Curve::Bn254);
     ProverEngine::new(
         Curve::Bn254,
         &std::fs::read(keys.join(format!("{KEY_OWNERSHIP_CIRCUIT}_proving_key.bin")))?,

@@ -27,11 +27,11 @@ there is no embedded testnet fallback.
 
 The directory contains `deployments.json` and `circuits.json`. Proof operations
 prefer an adjacent `circuits/` bundle. For a repository deployment under
-`deployments/<network>/`, the default instead reads `target/circuits-artifacts/`
+`deployments/<network>/`, the default instead reads `target/circuits-artifacts/<curve>/`
 for R1CS output. Run `make circuits` to generate those files. Missing artifacts
-fall back per file to the selected deployment's `circuit_keys/`, which supplies
+fall back per file to the selected deployment's `circuit_keys/<curve>/`, which supplies
 the committed witness graphs and proving keys. No manual merging is required.
-For other layouts without `circuits/`, the primary directory is `circuit_keys/`.
+For other layouts without `circuits/`, the primary directory is `circuit_keys/<curve>/`.
 
 `--circuits-dir` overrides the primary directory and retains the same per-file
 fallback. A complete bundle works on its own. Every artifact is checked against
@@ -73,7 +73,8 @@ sorted contract IDs. Existing v1 data is not migrated: the bootnode re-indexes.
 ## SDK consumers
 
 The Rust SDK accepts a `ContractConfig` and a caller-supplied `CircuitLockfile`.
-Parse your trusted `circuits.json` with `circuit_lock(&json)`, then pass that lock
+Parse your trusted `circuits.json` with `circuit_lock(&json, curve)`, which keeps
+the section of the deployment's curve, then pass that lock
 to `CircuitStore::open(artifacts_dir, lock)`. Separate stores can use different
 bundles in the same process. `ensure()` retains its optional download behavior;
 local `artifacts()` reads and verifies files without downloading.
@@ -101,7 +102,7 @@ by an untrusted server. No configuration hosting service is required.
 SPP_NETWORK=local trunk build
 ```
 
-Each folder needs `deployments.json`, `circuits.json`, and matching `circuit_keys/`.
+Each folder needs `deployments.json`, `circuits.json`, and matching `circuit_keys/<curve>/`.
 Trunk embeds the selected circuit lock in the website JavaScript and supplies it
 to the network-independent SDK at runtime. Opening a client does not fetch a
 lock from the artifact server. Artifact hashes are pinned to that app build;

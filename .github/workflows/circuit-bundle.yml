@@ -39,9 +39,9 @@ jobs:
 
       - name: Provide canonical keys (skip trusted setup)
         run: |
-          mkdir -p testdata
-          cp deployments/testnet/circuit_keys/*.bin testdata/
-          cp deployments/testnet/circuit_keys/*.json testdata/
+          mkdir -p testdata/bn254
+          cp deployments/testnet/circuit_keys/bn254/*.bin testdata/bn254/
+          cp deployments/testnet/circuit_keys/bn254/*.json testdata/bn254/
 
       - name: Build circuit artifacts
         run: make circuits
@@ -49,14 +49,14 @@ jobs:
       - name: Verify circuit artifact hashes
         run: sh deployments/scripts/circuit-artifacts.sh verify
 
-      - name: Pack circuits.tar.gz
+      - name: Pack circuits-bn254.tar.gz
         run: |
           set -eu
           PACK="$(mktemp -d)"
           sh deployments/scripts/circuit-artifacts.sh pack "$PACK"
           mkdir -p out
-          tar -C "$PACK" -czf out/circuits.tar.gz .
-          sha256sum "out/circuits.tar.gz" | sed "s| out/| |" > out/circuits.tar.gz.sha256
+          tar -C "$PACK" -czf out/circuits-bn254.tar.gz .
+          sha256sum "out/circuits-bn254.tar.gz" | sed "s| out/| |" > out/circuits-bn254.tar.gz.sha256
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -75,7 +75,7 @@ jobs:
             exit 0
           fi
           gh release create "$tag" \
-            out/circuits.tar.gz \
-            out/circuits.tar.gz.sha256 \
+            out/circuits-bn254.tar.gz \
+            out/circuits-bn254.tar.gz.sha256 \
             --target "$GITHUB_SHA" \
             --title "$tag"

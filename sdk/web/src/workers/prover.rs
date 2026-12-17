@@ -570,7 +570,8 @@ pub async fn circuits_to_prepare(
 ) -> Result<Vec<String>, JsError> {
     let config = crate::deployment::parse_contract_config(contract_config)?;
     let base = crate::deployment::require_circuits_base_url(circuits_base_url)?;
-    let lock = stellar_private_payments::circuit_lock(&circuit_lock).map_err(circuit_err)?;
+    let lock =
+        stellar_private_payments::circuit_lock(&circuit_lock, config.curve).map_err(circuit_err)?;
     let stems = config
         .enabled_pool_circuits()
         .into_iter()

@@ -19,7 +19,7 @@ Usage: scripts/build-contracts.sh --out DIR [--tag TAG --repo OWNER/REPO]
 
 --out archives this checkout with `stellar contract build archive`, builds every
 contract, plus one verifier per policy_tx_2_2*_vk.json or keyOwnership_vk.json file
-in deployments/<network>/circuit_keys, from that archive in the pinned build image,
+in deployments/<network>/circuit_keys/<curve>, from that archive in the pinned build image,
 and writes the Wasm files, the archive, contracts.json, and SHA256SUMS to DIR. Each
 Wasm records its SEP-58 build meta. The archive step refuses uncommitted changes and
 untracked files, even files listed only in .git/info/exclude, so build such a
@@ -90,19 +90,23 @@ sha256() {
   fi
 }
 
-# Sets NET, KEY, FEATURE, and WASM for a key file under deployments/, by the rule the verifier's
-# build.rs uses; fails for a file that is not a verifier key.
+# Sets NET, KEY_CURVE, KEY, FEATURE, and WASM for a key file under deployments/, by the rule the
+# verifier's build.rs uses; fails for a file that is not a verifier key.
 read_key_file() {
-  local rel="${1#deployments/}" name="${1##*/}"
+  local rel="${1#deployments/}" name="${1##*/}" dir
   NET="${rel%%/*}"
+  dir="${rel#"$NET"/circuit_keys/}"
+  KEY_CURVE="${dir%%/*}"
+  [[ "$1" == "deployments/$NET/circuit_keys/$KEY_CURVE/$name" ]] || return 1
   case "$name" in
     keyOwnership_vk.json) KEY=keyOwnership ;;
     policy_tx_2_2_vk.json) KEY="" ;;
     policy_tx_2_2_*_vk.json) KEY="${name#policy_tx_2_2_}"; KEY="${KEY%_vk.json}" ;;
     *) return 1 ;;
   esac
-  FEATURE="$(printf 'vk-%s-%s' "$NET" "${KEY:-none}" | tr '[:upper:]' '[:lower:]' | tr _ -)"
-  WASM="circom_groth16_verifier_${NET}_${KEY:-none}.wasm"
+  FEATURE="$(printf 'vk-%s-%s-%s' "$NET" "$KEY_CURVE" "${KEY:-none}" \
+    | tr '[:upper:]' '[:lower:]' | tr _ -)"
+  WASM="circom_groth16_verifier_${NET}_${KEY_CURVE}_${KEY:-none}.wasm"
 }
 
 # Sets KEY_FILES to the extraction's key files, failing on one whose feature the verifier's
@@ -113,7 +117,7 @@ list_key_files() {
     || die "the source archive has no contracts/circom-groth16-verifier/Cargo.toml"
   features="$(sed -n '/^\[features\]/,/^\[/p' contracts/circom-groth16-verifier/Cargo.toml)"
   KEY_FILES=()
-  for f in deployments/*/circuit_keys/*_vk.json; do
+  for f in deployments/*/circuit_keys/*/*_vk.json; do
     read_key_file "$f" || continue
     grep -q "^$FEATURE = " <<<"$features" \
       || die "$f in the source archive needs feature $FEATURE in" \
@@ -266,25 +270,28 @@ if [[ -n "$REBUILD" ]]; then
       continue
     fi
     network="$(entry "$i" .network)"
+    curve="$(entry "$i" .curve)"
     key_name="$(entry "$i" .key_name)"
     case "$key_name" in
       keyOwnership) f=keyOwnership_vk.json ;;
       "") f=policy_tx_2_2_vk.json ;;
       *) f="policy_tx_2_2_${key_name}_vk.json" ;;
     esac
-    f="deployments/$network/circuit_keys/$f"
-    # The round trip refuses a key name that holds a path.
-    read_key_file "$f" && [[ "$NET" == "$network" && "$KEY" == "$key_name" ]] \
-      || die "$file: no key file matches network '$network' and key name '$key_name'"
+    f="deployments/$network/circuit_keys/$curve/$f"
+    # The round trip refuses a network, curve or key name that holds a path.
+    read_key_file "$f" \
+      && [[ "$NET" == "$network" && "$KEY_CURVE" == "$curve" && "$KEY" == "$key_name" ]] \
+      || die "$file: no key file matches network '$network', curve '$curve' and key name" \
+        "'$key_name'"
     [[ "$file" == "$WASM" ]] \
-      || die "$file: contracts.json gives it network '$network' and key name '$key_name'," \
-        "which build $WASM"
+      || die "$file: contracts.json gives it network '$network', curve '$curve' and key name" \
+        "'$key_name', which build $WASM"
     [[ -f "$f" && "$(sha256 "$f")" == "$(entry "$i" .vk_sha256)" ]] \
       || die "$file: vk_sha256 does not match $f in $ARCHIVE"
     [[ "$(entry "$i" '[.meta[] | select(.[0] == "bldopt" and (.[1] | startswith("--features=")))
         | .[1]] | join(" ")')" == "--features=$FEATURE" ]] \
       || die "$file: needs bldopt=--features=$FEATURE as its only --features entry" \
-        "(network '$network', key name '$key_name')"
+        "(network '$network', curve '$curve', key name '$key_name')"
   done
 
   step "read the meta of each Wasm"
@@ -379,7 +386,8 @@ done
 for f in ${KEY_FILES[@]+"${KEY_FILES[@]}"}; do
   read_key_file "$f"
   release_one circom-groth16-verifier "$WASM" "$FEATURE" "$(jq -cn --arg network "$NET" \
-    --arg key_name "$KEY" --arg vk_sha256 "$(sha256 "$f")" '$ARGS.named')"
+    --arg curve "$KEY_CURVE" --arg key_name "$KEY" --arg vk_sha256 "$(sha256 "$f")" \
+    '$ARGS.named')"
 done
 
 mv "$WORK/contracts-source.tar.gz" "$OUT/"

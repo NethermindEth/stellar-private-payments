@@ -56,7 +56,7 @@ Changing either level is possible but requires changing the circuits' `component
 | `--curve <NAME>` | Proving curve of every contract: `bn254` (the default). Every verification key, and the GVK public key's embedded curve, must match it |
 | `--admin <ADDRESS>` | Admin address (`G...` or `C...`); defaults to the deployer's. For the multisig admin account a shared deployment needs, see the [governance runbook](https://github.com/NethermindEth/stellar-private-payments/blob/main/docs/src/governance.md) |
 | `--gvk-authority-pubkey <JSON>` / `--gvk-authority-pubkey-file <PATH>` | Admin Baby JubJub public key (`{"x":"0x..","y":"0x.."}`), required by any pool using `gvk-viewonly` or `gvk-traceable` |
-| `--vk-json <JSON>` / `--vk-file <PATH>` | Verification key for allowlist-blocklist (AB) ceremony builds only — other VKs load automatically from `deployments/<network>/circuit_keys/` |
+| `--vk-json <JSON>` / `--vk-file <PATH>` | Verification key for allowlist-blocklist (AB) ceremony builds only — other VKs load automatically from `deployments/<network>/circuit_keys/<curve>/` |
 | `--skip-init` | Deploy Wasm only, no constructors |
 | `--release-dir <DIR>` | Deploy the contracts of a release downloaded to `<DIR>` instead of building them. Cannot be combined with `--vk-json`, `--vk-file`, or `--skip-init` |
 | `--release-repo <OWNER/REPO>` | Repository whose `contracts-release.yml` workflow must have attested the release; defaults to `NethermindEth/stellar-private-payments` |
@@ -203,7 +203,7 @@ deployments/scripts/deploy.sh <network> \
 ## Examples
 
 Single native XLM pool, blocklist only (uses the committed key at
-`deployments/testnet/circuit_keys/policy_tx_2_2_B_vk.json`, no `--vk-file`
+`deployments/testnet/circuit_keys/bn254/policy_tx_2_2_B_vk.json`, no `--vk-file`
 needed):
 
 ```sh
@@ -293,7 +293,7 @@ A contracts release is the GitHub release `contracts-v<version>`, where
 `<version>` is the contracts version, the `version` under `[workspace.package]`
 in the root `Cargo.toml`. It holds the Wasm of every contract, a verifier Wasm
 for each `policy_tx_2_2*_vk.json` and `keyOwnership_vk.json` file in
-`deployments/*/circuit_keys/`, the source archive they were built from,
+`deployments/*/circuit_keys/*/`, the source archive they were built from,
 `contracts.json`, which says what each Wasm is, and `SHA256SUMS`. Bumping the
 contracts version on `main` publishes a release, as
 [CONTRIBUTING.md](CONTRIBUTING.md) describes: the `contracts-release.yml`
@@ -359,9 +359,9 @@ passphrase, it refuses such a run unless `--allow-unverified` is passed.
 
 A release holds verifiers only for the key files committed when it was made.
 Before a network with keys of its own, such as mainnet, can deploy from a
-release, commit its key files under `deployments/<network>/circuit_keys/`, add
-a feature for each one to `contracts/circom-groth16-verifier/Cargo.toml`,
-named as the `vk-testnet-*` features are, and then bump the contracts version.
+release, commit its key files under `deployments/<network>/circuit_keys/<curve>/`,
+add a feature for each one to `contracts/circom-groth16-verifier/Cargo.toml`,
+named as the `vk-testnet-bn254-*` features are, and then bump the contracts version.
 Off mainnet, a network whose key files are copies of testnet's deploys the
 release's testnet verifiers.
 

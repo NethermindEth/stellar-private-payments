@@ -23,7 +23,7 @@ enum Commands {
         /// Circom package directory (`src/`, lockfiles)
         #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/../../circuits"))]
         circuits: PathBuf,
-        /// Directory for published R1CS/WASM/graphs
+        /// Root of the published R1CS/WASM/graphs, one subdirectory per curve
         #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/circuits-artifacts"))]
         out: PathBuf,
         /// Include circuits under directories named `test`
