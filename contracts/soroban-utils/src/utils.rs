@@ -1,8 +1,8 @@
 #[cfg(any(test, feature = "testutils"))]
 use contract_types::{Curve, Groth16Error, Groth16Proof};
-use soroban_sdk::{Address, Env, IntoVal, Val, Vec, contractevent};
+use soroban_sdk::{Address, Env, IntoVal, Val, contractevent};
 #[cfg(any(test, feature = "testutils"))]
-use soroban_sdk::{U256, contract, contractimpl};
+use soroban_sdk::{U256, Vec, contract, contractimpl};
 
 use crate::ttl::LIFETIME_LEDGERS;
 

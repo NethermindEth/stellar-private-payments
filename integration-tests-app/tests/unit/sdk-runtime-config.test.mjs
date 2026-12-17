@@ -27,6 +27,7 @@ export function parseTokenAmount() {};
 export class DisclosureRequest {};
 export class WalletSigner {};
 export function bootnodeRequired() {};
+export function curveWarning() { return null; };
 export class AllowlistOperator {};
 export function configureTelemetry() {};
 export function set_log_level() {};
@@ -84,6 +85,7 @@ test('app reopens clients and verifies receipts without fetching circuit fingerp
     export function parseTokenAmount() {};
     export class DisclosureRequest {};
     export function bootnodeRequired() {};
+    export function curveWarning() { return null; };
     export class AllowlistOperator {};
     export class BlocklistOperator {};
     export class PoolAdmin {};
