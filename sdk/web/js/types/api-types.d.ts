@@ -52,6 +52,7 @@ export interface ContractConfigInput {
   networkPassphrase?: string;
   rpcUrl?: string;
   kdf_domain: string;
+  curve: 'bn254';
   deployer: string;
   admin: string;
   asp_membership: string;

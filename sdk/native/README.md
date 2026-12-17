@@ -57,7 +57,7 @@ let lock = stellar_private_payments::circuit_lock(&std::fs::read_to_string("./ci
 let store = CircuitStore::open("./circuits", lock);
 store.ensure_blocking()?;
 let artifacts = store.transact_artifacts()?;
-let prover = LocalProver::from_artifacts(&artifacts)?;
+let prover = LocalProver::from_artifacts(deployment.curve, &artifacts)?;
 
 let client = Client::init(
     "https://soroban-testnet.stellar.org",

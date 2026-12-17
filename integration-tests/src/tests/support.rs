@@ -271,11 +271,12 @@ async fn build_session(
     let key_ownership_artifacts = store
         .key_ownership_artifacts()
         .context("load key ownership circuit artifacts")?;
-    let prover = LocalProver::from_all_artifacts(&circuit_artifacts, &disclosure_artifacts)
-        .context("init local prover")?
-        .with_key_ownership_artifacts(&key_ownership_artifacts)
-        .context("init key ownership prover")?
-        .into();
+    let prover =
+        LocalProver::from_all_artifacts(config.curve, &circuit_artifacts, &disclosure_artifacts)
+            .context("init local prover")?
+            .with_key_ownership_artifacts(&key_ownership_artifacts)
+            .context("init key ownership prover")?
+            .into();
 
     let client = Client::init(network.rpc_url(), storage, prover, config, None)?;
 

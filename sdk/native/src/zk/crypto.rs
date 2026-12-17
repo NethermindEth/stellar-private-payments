@@ -3,26 +3,13 @@
 //! Provides Poseidon2 hashing and key derivation functions matching
 //! the Circom circuit implementations.
 use crate::{
-    types::{Field as AppField, NotePublicKey},
-    zk::serialization::{bytes_to_scalar, scalar_to_bytes},
+    types::{Curve, Field as AppField, NotePublicKey},
+    zk::serialization::{bytes_to_scalar, scalar_to_bytes, scalar_to_field},
 };
 use anyhow::{Result, anyhow};
 use core::ops::Add;
 use std::vec::Vec;
-use zk_primitives::{Bn254, ProvingCurve};
-
-// Useful constants
-/// BN256 modulus as Big Endian bytes
-pub const BN256_MOD_BYTES: [u8; 32] = [
-    48, 100, 78, 114, 225, 49, 160, 41, 184, 80, 69, 182, 129, 129, 88, 93, 40, 51, 232, 72, 121,
-    185, 112, 145, 67, 225, 245, 147, 240, 0, 0, 1,
-];
-
-/// Zero leaf value as Big Endian bytes
-pub const ZERO_LEAF_BYTES: [u8; 32] = [
-    37, 48, 34, 136, 219, 153, 53, 3, 68, 151, 65, 131, 206, 49, 13, 99, 181, 58, 187, 158, 240,
-    248, 87, 87, 83, 238, 211, 110, 1, 24, 249, 206,
-];
+use zk_primitives::{ProvingCurve, with_curve};
 
 /// Poseidon2 hash with 2 inputs and optional domain separation (t=3, r=2, c=1)
 ///
@@ -62,84 +49,109 @@ pub(crate) fn poseidon2_compression<C: ProvingCurve>(left: C::Fr, right: C::Fr) 
 /// Poseidon2 hash with 2 inputs and domain separation
 ///
 /// Matches the Circom Poseidon2(2) template
-pub fn poseidon2_hash2(input0: &[u8], input1: &[u8], domain_separation: u8) -> Result<Vec<u8>> {
-    let a = bytes_to_scalar(input0)?;
-    let b = bytes_to_scalar(input1)?;
-    let result = poseidon2_hash2_internal::<Bn254>(a, b, Some(domain_separation.into()));
-    Ok(scalar_to_bytes(&result))
+pub fn poseidon2_hash2(
+    curve: Curve,
+    input0: &[u8],
+    input1: &[u8],
+    domain_separation: u8,
+) -> Result<Vec<u8>> {
+    with_curve!(curve, C => {
+        let a = bytes_to_scalar(input0)?;
+        let b = bytes_to_scalar(input1)?;
+        let result = poseidon2_hash2_internal::<C>(a, b, Some(domain_separation.into()));
+        Ok(scalar_to_bytes(&result))
+    })
 }
 
 /// Derive public key from private key
 ///
 /// publicKey = Poseidon2(privateKey, 0, domain=0x03)
-pub fn derive_public_key(private_key: &[u8]) -> Result<Vec<u8>> {
-    let sk = bytes_to_scalar(private_key)?;
-    let pk = derive_public_key_internal::<Bn254>(sk);
-    Ok(scalar_to_bytes(&pk))
+pub fn derive_public_key(curve: Curve, private_key: &[u8]) -> Result<Vec<u8>> {
+    with_curve!(curve, C => {
+        let sk = bytes_to_scalar(private_key)?;
+        let pk = derive_public_key_internal::<C>(sk);
+        Ok(scalar_to_bytes(&pk))
+    })
 }
 
 /// Compute commitment: hash(amount, publicKey, blinding)
 ///
 /// Uses domain separation 0x01 for leaf commitments
-pub fn compute_commitment(amount: &[u8], public_key: &[u8], blinding: &[u8]) -> Result<Vec<u8>> {
-    let amt = bytes_to_scalar(amount)?;
-    let pk = bytes_to_scalar(public_key)?;
-    let blind = bytes_to_scalar(blinding)?;
+pub fn compute_commitment(
+    curve: Curve,
+    amount: &[u8],
+    public_key: &[u8],
+    blinding: &[u8],
+) -> Result<Vec<u8>> {
+    with_curve!(curve, C => {
+        let amt = bytes_to_scalar(amount)?;
+        let pk = bytes_to_scalar(public_key)?;
+        let blind = bytes_to_scalar(blinding)?;
 
-    // Domain separation 0x01 for leaf commitment
-    let commitment = poseidon2_hash3_internal::<Bn254>(amt, pk, blind, Some(1u64.into()));
-    Ok(scalar_to_bytes(&commitment))
+        Ok(scalar_to_bytes(&commitment::<C>(amt, pk, blind)))
+    })
 }
 
 /// Compute signature: hash(privateKey, commitment, merklePath)
 pub fn compute_signature(
+    curve: Curve,
     private_key: &[u8],
     commitment: &[u8],
     merkle_path: &[u8],
 ) -> Result<Vec<u8>> {
-    let sk = bytes_to_scalar(private_key)?;
-    let comm = bytes_to_scalar(commitment)?;
-    let path = bytes_to_scalar(merkle_path)?;
+    with_curve!(curve, C => {
+        let sk = bytes_to_scalar(private_key)?;
+        let comm = bytes_to_scalar(commitment)?;
+        let path = bytes_to_scalar(merkle_path)?;
 
-    let sig = poseidon2_hash3_internal::<Bn254>(sk, comm, path, Some(4u64.into()));
-    Ok(scalar_to_bytes(&sig))
+        Ok(scalar_to_bytes(&signature::<C>(sk, comm, path)))
+    })
 }
 
 /// Compute nullifier: hash(commitment, pathIndices, signature)
 ///
 /// Uses domain separation 0x02 for nullifiers
 pub fn compute_nullifier(
+    curve: Curve,
     commitment: &[u8],
     path_indices: &[u8],
     signature: &[u8],
 ) -> Result<Vec<u8>> {
-    let comm = bytes_to_scalar(commitment)?;
-    let indices = bytes_to_scalar(path_indices)?;
-    let sig = bytes_to_scalar(signature)?;
+    with_curve!(curve, C => {
+        let comm = bytes_to_scalar(commitment)?;
+        let indices = bytes_to_scalar(path_indices)?;
+        let sig = bytes_to_scalar(signature)?;
 
-    // Domain separation 0x02 for nullifier
-    let nullifier = poseidon2_hash3_internal::<Bn254>(comm, indices, sig, Some(2u64.into()));
-    Ok(scalar_to_bytes(&nullifier))
+        Ok(scalar_to_bytes(&nullifier::<C>(comm, indices, sig)))
+    })
 }
 
-/// Returns BN256 modulus as Big Endian bytes
-pub fn bn256_modulus() -> Vec<u8> {
-    BN256_MOD_BYTES.to_vec()
+/// The leaf of an empty Merkle tree slot, `poseidon2("XLM")`, as in the
+/// circuits and contracts.
+pub(crate) fn zero_leaf_internal<C: ProvingCurve>() -> C::Fr {
+    let [x, l, m] = (*b"XLM").map(|b| C::Fr::from(u64::from(b)));
+    poseidon2_hash3_internal::<C>(x, l, m, None)
 }
 
-/// Returns Zero leaf used in merkle trees as Big Endian bytes
-pub fn zero_leaf() -> Vec<u8> {
-    ZERO_LEAF_BYTES.to_vec()
+/// The leaf of an empty Merkle tree slot on `curve`.
+pub fn zero_leaf(curve: Curve) -> AppField {
+    with_curve!(curve, C => scalar_to_field(&zero_leaf_internal::<C>()))
 }
 
 /// Computes the ASP membership leaf used by the circuit and contract.
 ///
 /// `leaf = poseidon2_hash2(note_pubkey, membership_blinding, domain=1)`
 pub fn asp_membership_leaf(
+    curve: Curve,
     note_pubkey: &NotePublicKey,
     membership_blinding: &AppField,
 ) -> Result<AppField> {
-    let leaf_le = poseidon2_hash2(note_pubkey.as_ref(), &membership_blinding.to_le_bytes(), 1)?;
+    let leaf_le = poseidon2_hash2(
+        curve,
+        note_pubkey.as_ref(),
+        &membership_blinding.to_le_bytes(),
+        1,
+    )?;
     let leaf_le: [u8; 32] = leaf_le
         .try_into()
         .map_err(|_| anyhow!("asp_membership_leaf: expected 32 bytes"))?;
@@ -152,18 +164,56 @@ pub(crate) fn derive_public_key_internal<C: ProvingCurve>(private_key: C::Fr) ->
     poseidon2_hash2_internal::<C>(private_key, C::Fr::from(0u64), Some(C::Fr::from(3u64)))
 }
 
+/// `Poseidon2(amount, publicKey, blinding)` with domain separation 0x01.
+pub(crate) fn commitment<C: ProvingCurve>(
+    amount: C::Fr,
+    public_key: C::Fr,
+    blinding: C::Fr,
+) -> C::Fr {
+    poseidon2_hash3_internal::<C>(amount, public_key, blinding, Some(1u64.into()))
+}
+
+/// `Poseidon2(privateKey, commitment, pathIndices)` with domain separation
+/// 0x04.
+pub(crate) fn signature<C: ProvingCurve>(
+    private_key: C::Fr,
+    commitment: C::Fr,
+    path_indices: C::Fr,
+) -> C::Fr {
+    poseidon2_hash3_internal::<C>(private_key, commitment, path_indices, Some(4u64.into()))
+}
+
+/// `Poseidon2(commitment, pathIndices, signature)` with domain separation 0x02.
+pub(crate) fn nullifier<C: ProvingCurve>(
+    commitment: C::Fr,
+    path_indices: C::Fr,
+    signature: C::Fr,
+) -> C::Fr {
+    poseidon2_hash3_internal::<C>(commitment, path_indices, signature, Some(2u64.into()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bn254_zero_leaf_is_pinned() {
+        let expected = AppField::from_0x_hex_be(
+            "0x25302288db99350344974183ce310d63b53abb9ef0f8575753eed36e0118f9ce",
+        )
+        .expect("zero leaf hex");
+        assert_eq!(zero_leaf(Curve::Bn254), expected);
+    }
 
     #[test]
     fn asp_membership_leaf_matches_poseidon2_hash2() {
         let pk = NotePublicKey([7u8; 32]);
         let blinding = AppField::try_from_le_bytes([9u8; 32]).expect("valid field bytes");
 
-        let got = asp_membership_leaf(&pk, &blinding).expect("asp_membership_leaf failed");
+        let got =
+            asp_membership_leaf(Curve::Bn254, &pk, &blinding).expect("asp_membership_leaf failed");
 
-        let leaf_le = poseidon2_hash2(pk.as_ref(), &blinding.to_le_bytes(), 1)
+        let leaf_le = poseidon2_hash2(Curve::Bn254, pk.as_ref(), &blinding.to_le_bytes(), 1)
             .expect("poseidon2_hash2 failed");
         let leaf_le: [u8; 32] = leaf_le.try_into().expect("expected 32 bytes");
         let expected = AppField::try_from_le_bytes(leaf_le).expect("valid field bytes");
@@ -184,24 +234,26 @@ mod tests {
         let h = |bytes: Vec<u8>| hex::encode(bytes);
 
         assert_eq!(
-            h(derive_public_key(&n(5)).expect("public key")),
+            h(derive_public_key(Curve::Bn254, &n(5)).expect("public key")),
             "188600ca9158a0d4226526b5d68e3f2d5f480fdeeb13b8127f1ef60a2478b82a"
         );
-        let commitment = compute_commitment(&n(1), &n(2), &n(3)).expect("commitment");
+        let commitment = compute_commitment(Curve::Bn254, &n(1), &n(2), &n(3)).expect("commitment");
         assert_eq!(
             h(commitment.clone()),
             "c5276960d78e83fd6a0b9be2e3217cb12924dd9f9833be216529f7a7f123e72b"
         );
-        let signature = compute_signature(&n(5), &commitment, &n(6)).expect("signature");
+        let signature =
+            compute_signature(Curve::Bn254, &n(5), &commitment, &n(6)).expect("signature");
         assert_eq!(
             h(signature.clone()),
             "7b9aa2600ada2a07d401c46273c283e8f0d1cd80d5732aa98508bf8c6b858c1b"
         );
         assert_eq!(
-            h(compute_nullifier(&commitment, &n(7), &signature).expect("nullifier")),
+            h(compute_nullifier(Curve::Bn254, &commitment, &n(7), &signature).expect("nullifier")),
             "0a478275d6ef0c2401d834c642eeff4e2f884dcff38f08b646c579881a01f31f"
         );
         let leaf = asp_membership_leaf(
+            Curve::Bn254,
             &NotePublicKey(n(2)),
             &AppField::try_from_le_bytes(n(3)).expect("blinding"),
         )

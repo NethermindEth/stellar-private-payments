@@ -13,12 +13,12 @@ use crate::{
             DisclosureNote, KeyOwnershipParams, SelectiveDisclosureParams, TransactArtifacts,
             TransactParams, key_ownership, selective_disclosure, transact,
         },
-        prover::Prover as Groth16Prover,
+        prover::Groth16Prover,
         witness::WitnessCalculator,
     },
 };
 use anyhow::{Context, Result};
-use zk_primitives::{Bn254, ProvingCurve};
+use zk_primitives::Curve;
 
 use crate::{
     disclosure::{DisclosureProveParams, RegisteredCircuit},
@@ -27,17 +27,33 @@ use crate::{
     types::{DISCLOSURE_RECEIPT_VERSION, DisclosurePublicInputs, DisclosureReceipt},
 };
 
+/// Rejects parameters prepared for another curve than the prover's.
+pub fn check_curve(prover: Curve, params: Curve) -> Result<()> {
+    anyhow::ensure!(
+        params == prover,
+        "{params} parameters for a {prover} prover"
+    );
+    Ok(())
+}
+
 /// In-process Groth16 prover for transact circuits.
 pub struct ProverEngine {
     witness: WitnessCalculator,
-    prover: Groth16Prover<Bn254>,
+    prover: Groth16Prover,
 }
 
 impl ProverEngine {
-    pub fn new(proving_key: &[u8], circuit_graph: &[u8], r1cs: &[u8]) -> Result<Self> {
-        let witness = WitnessCalculator::from_graph(circuit_graph)
+    /// Loads one circuit's artifacts, built for `curve`.
+    pub fn new(
+        curve: Curve,
+        proving_key: &[u8],
+        circuit_graph: &[u8],
+        r1cs: &[u8],
+    ) -> Result<Self> {
+        let witness = WitnessCalculator::from_graph(curve, circuit_graph)
             .context("failed to init witness calculator")?;
-        let prover = Groth16Prover::new(proving_key, r1cs).context("failed to init prover")?;
+        let prover =
+            Groth16Prover::new(curve, proving_key, r1cs).context("failed to init prover")?;
         Ok(Self { witness, prover })
     }
 
@@ -48,15 +64,20 @@ impl ProverEngine {
     /// decompression on the (larger) proving key. This is the fast path for a
     /// warm circuit cache.
     pub fn new_from_uncompressed_pk(
+        curve: Curve,
         proving_key: &[u8],
         circuit_graph: &[u8],
         r1cs: &[u8],
     ) -> Result<Self> {
-        let witness = WitnessCalculator::from_graph(circuit_graph)
+        let witness = WitnessCalculator::from_graph(curve, circuit_graph)
             .context("failed to init witness calculator")?;
-        let prover = Groth16Prover::new_from_uncompressed_pk(proving_key, r1cs)
+        let prover = Groth16Prover::new_from_uncompressed_pk(curve, proving_key, r1cs)
             .context("failed to init prover from uncompressed proving key")?;
         Ok(Self { witness, prover })
+    }
+
+    pub fn curve(&self) -> Curve {
+        self.prover.curve()
     }
 
     /// Serialize the proving key in arkworks-*uncompressed* form, for caching.
@@ -68,7 +89,11 @@ impl ProverEngine {
     }
 
     pub fn prove_transact(&self, params: TransactParams) -> Result<PreparedProverTx> {
-        let artifacts = transact(params, hash_ext_data_offchain)?;
+        check_curve(self.curve(), params.curve)?;
+        let curve = params.curve;
+        let artifacts = transact(params, |ext, pool, token| {
+            hash_ext_data_offchain(curve, ext, pool, token)
+        })?;
         self.prove(artifacts)
     }
 
@@ -88,7 +113,9 @@ impl ProverEngine {
         }
 
         let context = params.context;
-        let ext_context_hash = crate::zk::disclosure::derive_ext_context_hash(&context)?;
+        let curve = params.curve;
+        check_curve(self.curve(), curve)?;
+        let ext_context_hash = crate::zk::disclosure::derive_ext_context_hash(curve, &context)?;
         let roots = params.notes.iter().map(|input| input.root).collect();
         let note_commitments = params
             .notes
@@ -112,6 +139,7 @@ impl ProverEngine {
         let artifacts = selective_disclosure(SelectiveDisclosureParams {
             notes,
             ext_context_hash,
+            curve,
         })?;
         let public_inputs = DisclosurePublicInputs {
             roots,
@@ -147,12 +175,18 @@ impl ProverEngine {
         expected_vk_hash: &str,
     ) -> Result<bool> {
         let vk_bytes = self.prover.get_verifying_key()?;
-        crate::zk::disclosure::verify_receipt_proof(receipt, &vk_bytes, expected_vk_hash)
+        crate::zk::disclosure::verify_receipt_proof(
+            self.curve(),
+            receipt,
+            &vk_bytes,
+            expected_vk_hash,
+        )
     }
 
     /// Proves the `keyOwnership` circuit and returns the uncompressed proof
     /// (the registry's `Groth16Proof` encoding).
     pub fn prove_key_ownership(&self, params: KeyOwnershipParams) -> Result<Vec<u8>> {
+        check_curve(self.curve(), params.curve)?;
         let circuit_inputs_json = serde_json::to_string(&key_ownership(&params)?)?;
         let witness_bytes = self
             .witness
@@ -174,7 +208,7 @@ impl ProverEngine {
             anyhow::bail!("key ownership proof verification failed");
         }
         let proof_uncompressed = self.prover.proof_bytes_to_uncompressed(&proof_compressed)?;
-        if proof_uncompressed.len() != Bn254::ID.proof_bytes() {
+        if proof_uncompressed.len() != self.curve().proof_bytes() {
             anyhow::bail!(
                 "unexpected uncompressed proof length: {}",
                 proof_uncompressed.len()
@@ -199,7 +233,7 @@ impl ProverEngine {
         }
 
         let proof_uncompressed = self.prover.proof_bytes_to_uncompressed(&proof_compressed)?;
-        if proof_uncompressed.len() != Bn254::ID.proof_bytes() {
+        if proof_uncompressed.len() != self.curve().proof_bytes() {
             anyhow::bail!(
                 "unexpected uncompressed proof length: {}",
                 proof_uncompressed.len()

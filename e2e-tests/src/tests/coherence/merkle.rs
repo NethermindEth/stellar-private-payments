@@ -7,7 +7,10 @@ use ark_ff::{BigInteger, PrimeField};
 use circuits::{core::merkle as circuits_merkle, test::utils::general::poseidon2_hash3};
 use soroban_sdk::{Env, U256};
 use soroban_utils::{ZERO_HASH_LEVELS, zero_hash};
-use stellar_private_payments::{types::Field, zk::merkle as prover_merkle};
+use stellar_private_payments::{
+    types::{Curve, Field},
+    zk::merkle as prover_merkle,
+};
 use zk_primitives::Bn254;
 
 fn scalar_to_field(s: Scalar) -> Field {
@@ -57,6 +60,7 @@ fn prefix_tree_matches_prover() {
 
     let tree = circuits_merkle::PrefixTree::<Bn254>::new(&leaves, DEPTH);
     let prover = prover_merkle::MerklePrefixTree::new(
+        Curve::Bn254,
         u32::try_from(DEPTH).expect("depth fits in u32"),
         &fields,
     )
@@ -94,10 +98,13 @@ fn empty_prefix_tree_matches_prover() {
     const DEPTH: usize = 20;
 
     let tree = circuits_merkle::PrefixTree::<Bn254>::new(&[], DEPTH);
-    let prover =
-        prover_merkle::MerklePrefixTree::new(u32::try_from(DEPTH).expect("depth fits in u32"), &[])
-            .expect("prover prefix tree")
-            .into_built();
+    let prover = prover_merkle::MerklePrefixTree::new(
+        Curve::Bn254,
+        u32::try_from(DEPTH).expect("depth fits in u32"),
+        &[],
+    )
+    .expect("prover prefix tree")
+    .into_built();
 
     assert_eq!(
         scalar_to_field(tree.root()),

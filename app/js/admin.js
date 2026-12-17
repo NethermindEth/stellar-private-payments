@@ -1,7 +1,7 @@
 import './frame-guard.js';
 import { deploymentDefaults } from './network-config.js';
 import { StrKey, contract, scValToNative, xdr } from '@stellar/stellar-sdk';
-import { client, initializeRuntime, bootnodeRequired, ensureStorage, deriveAspUserLeaf, loadDeploymentConfig, openOperator, readTokenDecimals, isStorageUnlocked, lockStorage, storageWasLocked, STORAGE_STATE_EVENT } from './wasm-facade.js';
+import { client, initializeRuntime, bootnodeRequired, ensureStorage, loadDeploymentConfig, openOperator, readTokenDecimals, isStorageUnlocked, lockStorage, storageWasLocked, STORAGE_STATE_EVENT } from './wasm-facade.js';
 import { explorerPreference } from './public-settings.js';
 import { connectWallet, getWalletNetwork, signWalletAuthEntry, signWalletTransaction } from './wallet.js';
 import { isDbLockedError, showDbLockedModal } from './db-locked.js';
@@ -680,8 +680,9 @@ async function insertMembershipLeaf() {
     addToAllowlistBtn.textContent = 'Processing...';
 
     setStatus('Building the allowlist insert...', 'info');
-    const leaf = await deriveAspUserLeaf(notePublicKey, aspSecret);
-    await prepareAdminCall('asp-membership', contractId, (tree) => tree.insertLeaf(leaf));
+    await prepareAdminCall('asp-membership', contractId, (tree) =>
+      tree.insertLeaf(tree.deriveUserLeaf(notePublicKey, aspSecret)),
+    );
 
     allowlistPublicKeyInput.value = '';
     allowlistAspSecretInput.value = '';

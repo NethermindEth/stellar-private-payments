@@ -44,8 +44,10 @@ pub fn generate(
         .collect::<Result<Vec<_>>>()?;
     let context_nonce = match nonce {
         Some(raw) => Field::from_str(raw).context("invalid --nonce")?,
-        None => stellar_private_payments::zk::encryption::generate_random_blinding()
-            .context("generate disclosure nonce")?,
+        None => stellar_private_payments::zk::encryption::generate_random_blinding(
+            config.deployment.curve,
+        )
+        .context("generate disclosure nonce")?,
     };
 
     let account = config.require_account()?;

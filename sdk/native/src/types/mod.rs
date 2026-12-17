@@ -24,6 +24,7 @@ pub use policy_tx::*;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+pub use zk_primitives::Curve;
 
 /// Sibling count of the ASP non-membership circuit. The last sibling must be
 /// zero, so paths of at most `SMT_DEPTH - 1` levels are provable.
@@ -44,6 +45,8 @@ pub struct ContractConfig {
     pub rpc_url: Option<String>,
     /// Privacy key derivation domain.
     pub kdf_domain: String,
+    /// Curve every circuit, key and contract of the deployment is over.
+    pub curve: Curve,
     pub deployer: String,
     pub admin: String,
     /// Address of ASP membership deployed contract
@@ -126,16 +129,16 @@ pub enum AssetDescriptor {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AspMembershipProof {
-    /// Membership leaf (BN254 scalar field element).
+    /// Membership leaf (scalar field element).
     pub leaf: Field,
-    /// Membership blinding used when the leaf was added (BN254 scalar field
+    /// Membership blinding used when the leaf was added (scalar field
     /// element).
     pub blinding: Field,
-    /// Membership Merkle path sibling hashes (BN254 scalar field elements).
+    /// Membership Merkle path sibling hashes (scalar field elements).
     pub path_elements: Vec<Field>,
     /// Membership Merkle path indices packed into a field element.
     pub path_indices: Field,
-    /// Membership tree root (BN254 scalar field element).
+    /// Membership tree root (scalar field element).
     pub root: Field,
 }
 
@@ -175,7 +178,7 @@ pub struct PublicKeyEntry {
     pub address: String,
     /// Encryption public key (hex).
     pub encryption_key: EncryptionPublicKey,
-    /// BN254 note public key (hex).
+    /// Note public key (hex).
     pub note_key: NotePublicKey,
     /// Ledger sequence when registered.
     pub ledger: u32,
@@ -253,7 +256,7 @@ pub struct RecipientLookup {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NoteKeyOwner {
-    /// BN254 note public key, as the field element the circuits and GVK audit
+    /// Note public key, as the field element the circuits and GVK audit
     /// use.
     pub note_key: Field,
     /// Stellar address that registered `note_key`.
@@ -907,7 +910,7 @@ mod pool_config_gvk_tests {
 mod network_config_tests {
     use super::ContractConfig;
     fn legacy() -> ContractConfig {
-        serde_json::from_str(r#"{"network":"custom","kdf_domain":"tests","deployer":"","admin":"","asp_membership":"","asp_non_membership":"","verifiers":{},"public_key_registry":"","pools":[]}"#).expect("valid config fixture")
+        serde_json::from_str(r#"{"network":"custom","kdf_domain":"tests","curve":"bn254","deployer":"","admin":"","asp_membership":"","asp_non_membership":"","verifiers":{},"public_key_registry":"","pools":[]}"#).expect("valid config fixture")
     }
     #[test]
     fn old_schema_loads_but_cannot_skip_network_validation() {
@@ -947,6 +950,7 @@ mod contract_config_tests {
         Ok(serde_json::from_value(json!({
             "network": "test",
             "kdf_domain": "tests",
+            "curve": "bn254",
             "deployer": "GDEPLOYER",
             "admin": "GADMIN",
             "asp_membership": "CMEMBERSHIP",

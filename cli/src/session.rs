@@ -44,7 +44,7 @@ impl ClientSession {
                 &config.circuit_lock()?,
             )?;
             let prover = ProverHandle::from(
-                LocalProver::from_artifacts(&artifacts)
+                LocalProver::from_artifacts(config.deployment.curve, &artifacts)
                     .map_err(|e| anyhow::anyhow!("init transact prover: {e}"))?,
             );
             Client::init(
@@ -89,7 +89,7 @@ impl ClientSession {
             &config.circuit_keys_dir_path(),
             &config.circuit_lock()?,
         )?;
-        let prover = LocalProver::from_key_ownership_artifacts(&artifacts)
+        let prover = LocalProver::from_key_ownership_artifacts(config.deployment.curve, &artifacts)
             .map_err(|e| anyhow::anyhow!("init key ownership prover: {e}"))?;
         let client = client_with_prover(config, network, ProverHandle::from(prover))?;
         let sdk_account = open_account(&client, config, owner, network)?;
@@ -255,7 +255,7 @@ pub fn disclosure_prover(config: &CliConfig) -> Result<LocalProver> {
         &config.circuit_keys_dir_path(),
         &config.circuit_lock()?,
     )?;
-    LocalProver::from_disclosure_artifacts(&artifacts)
+    LocalProver::from_disclosure_artifacts(config.deployment.curve, &artifacts)
         .map_err(|e| anyhow::anyhow!("init disclosure prover: {e}"))
 }
 

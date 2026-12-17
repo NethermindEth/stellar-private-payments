@@ -404,8 +404,8 @@ mod tests {
     fn validate_rejects_a_torsion_shifted_key() -> Result<()> {
         let key = GvkAuthoritySetting::generate()?.public_key;
         let shifted = BabyJubJubPoint {
-            x: scalar_to_field(&-field_to_scalar::<Scalar>(&key.x)),
-            y: scalar_to_field(&-field_to_scalar::<Scalar>(&key.y)),
+            x: scalar_to_field(&-field_to_scalar::<Scalar>(&key.x)?),
+            y: scalar_to_field(&-field_to_scalar::<Scalar>(&key.y)?),
         };
         assert!(validate_json(&serde_json::to_string(&shifted)?).is_err());
         Ok(())

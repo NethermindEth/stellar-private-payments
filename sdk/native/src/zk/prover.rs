@@ -32,7 +32,7 @@ use ark_snark::SNARK;
 use ark_std::rand::rngs::OsRng;
 use core::ops::AddAssign;
 use web_time::Instant;
-use zk_primitives::{ProvingCurve, soroban};
+use zk_primitives::{Curve, ProvingCurve, soroban, with_curve};
 
 use crate::zk::circom_reduction::CircomReduction;
 
@@ -566,6 +566,108 @@ impl<C: ProvingCurve> Prover<C> {
     }
 }
 
+/// The byte-level operations of [`Prover`], for a prover chosen at run time.
+trait Groth16Ops: Send + Sync {
+    fn curve(&self) -> Curve;
+    fn verifying_key(&self) -> Result<Vec<u8>>;
+    fn uncompressed_proving_key(&self) -> Result<Vec<u8>>;
+    fn prove_bytes(&self, witness_bytes: &[u8]) -> Result<Vec<u8>>;
+    fn extract_public_inputs(&self, witness_bytes: &[u8]) -> Result<Vec<u8>>;
+    fn verify(&self, proof_bytes: &[u8], public_inputs_bytes: &[u8]) -> Result<bool>;
+    fn proof_bytes_to_uncompressed(&self, proof_bytes: &[u8]) -> Result<Vec<u8>>;
+}
+
+impl<C: ProvingCurve> Groth16Ops for Prover<C> {
+    fn curve(&self) -> Curve {
+        C::ID
+    }
+
+    fn verifying_key(&self) -> Result<Vec<u8>> {
+        self.get_verifying_key()
+    }
+
+    fn uncompressed_proving_key(&self) -> Result<Vec<u8>> {
+        self.get_uncompressed_proving_key()
+    }
+
+    fn prove_bytes(&self, witness_bytes: &[u8]) -> Result<Vec<u8>> {
+        Prover::prove_bytes(self, witness_bytes)
+    }
+
+    fn extract_public_inputs(&self, witness_bytes: &[u8]) -> Result<Vec<u8>> {
+        Prover::extract_public_inputs(self, witness_bytes)
+    }
+
+    fn verify(&self, proof_bytes: &[u8], public_inputs_bytes: &[u8]) -> Result<bool> {
+        Prover::verify(self, proof_bytes, public_inputs_bytes)
+    }
+
+    fn proof_bytes_to_uncompressed(&self, proof_bytes: &[u8]) -> Result<Vec<u8>> {
+        Prover::proof_bytes_to_uncompressed(self, proof_bytes)
+    }
+}
+
+/// A [`Prover`] over a curve chosen at run time. Proofs, keys and public
+/// inputs are bytes in the encodings [`Prover`] uses.
+pub struct Groth16Prover {
+    inner: Box<dyn Groth16Ops>,
+}
+
+impl Groth16Prover {
+    /// See [`Prover::new`].
+    pub fn new(curve: Curve, pk_bytes: &[u8], r1cs_bytes: &[u8]) -> Result<Self> {
+        let inner: Box<dyn Groth16Ops> =
+            with_curve!(curve, C => Box::new(Prover::<C>::new(pk_bytes, r1cs_bytes)?));
+        Ok(Self { inner })
+    }
+
+    /// See [`Prover::new_from_uncompressed_pk`].
+    pub fn new_from_uncompressed_pk(
+        curve: Curve,
+        pk_bytes: &[u8],
+        r1cs_bytes: &[u8],
+    ) -> Result<Self> {
+        let inner: Box<dyn Groth16Ops> = with_curve!(curve, C => Box::new(
+            Prover::<C>::new_from_uncompressed_pk(pk_bytes, r1cs_bytes)?
+        ));
+        Ok(Self { inner })
+    }
+
+    pub fn curve(&self) -> Curve {
+        self.inner.curve()
+    }
+
+    /// See [`Prover::get_verifying_key`].
+    pub fn get_verifying_key(&self) -> Result<Vec<u8>> {
+        self.inner.verifying_key()
+    }
+
+    /// See [`Prover::get_uncompressed_proving_key`].
+    pub fn get_uncompressed_proving_key(&self) -> Result<Vec<u8>> {
+        self.inner.uncompressed_proving_key()
+    }
+
+    /// See [`Prover::prove_bytes`].
+    pub fn prove_bytes(&self, witness_bytes: &[u8]) -> Result<Vec<u8>> {
+        self.inner.prove_bytes(witness_bytes)
+    }
+
+    /// See [`Prover::extract_public_inputs`].
+    pub fn extract_public_inputs(&self, witness_bytes: &[u8]) -> Result<Vec<u8>> {
+        self.inner.extract_public_inputs(witness_bytes)
+    }
+
+    /// See [`Prover::verify`].
+    pub fn verify(&self, proof_bytes: &[u8], public_inputs_bytes: &[u8]) -> Result<bool> {
+        self.inner.verify(proof_bytes, public_inputs_bytes)
+    }
+
+    /// See [`Prover::proof_bytes_to_uncompressed`].
+    pub fn proof_bytes_to_uncompressed(&self, proof_bytes: &[u8]) -> Result<Vec<u8>> {
+        self.inner.proof_bytes_to_uncompressed(proof_bytes)
+    }
+}
+
 /// Standalone verification function
 #[tracing::instrument(
     name = "verify_proof",
@@ -867,7 +969,7 @@ mod tests {
     #[ignore = "needs target/circuits-artifacts/keyOwnership.r1cs (make circuits)"]
     fn chunked_msm_assembly_equals_ark_groth16_on_key_ownership() {
         use crate::{
-            types::{Field, NotePrivateKey, NotePublicKey},
+            types::{Curve, Field, NotePrivateKey, NotePublicKey},
             zk::{
                 chunked_msm,
                 crypto::derive_public_key,
@@ -890,7 +992,7 @@ mod tests {
 
         let mut note_private_key = [0u8; 32];
         note_private_key[0] = 7;
-        let note_public_key = derive_public_key(&note_private_key)
+        let note_public_key = derive_public_key(Curve::Bn254, &note_private_key)
             .expect("derive public key")
             .try_into()
             .expect("32 bytes");
@@ -898,11 +1000,13 @@ mod tests {
             note_private_key: NotePrivateKey(note_private_key),
             note_public_key: NotePublicKey(note_public_key),
             registration_hash: Field::ONE,
+            curve: Curve::Bn254,
         })
         .expect("circuit inputs");
-        let witness_bytes = WitnessCalculator::from_graph(&read(
-            "deployments/testnet/circuit_keys/keyOwnership.graph.bin",
-        ))
+        let witness_bytes = WitnessCalculator::from_graph(
+            C::ID,
+            &read("deployments/testnet/circuit_keys/keyOwnership.graph.bin"),
+        )
         .expect("witness graph")
         .compute_witness(&serde_json::to_string(&inputs).expect("inputs json"))
         .expect("witness");

@@ -1,6 +1,5 @@
-use crate::types::{BN254_MODULUS_BE, ExtData, U256};
+use crate::types::{Curve, ExtData, Field};
 use anyhow::Result;
-use core::ops::Rem;
 use sha3::{Digest, Keccak256};
 use std::convert::TryInto;
 use stellar_xdr::{Limits, ScAddress, ScMap, ScMapEntry, ScSymbol, ScVal, WriteXdr};
@@ -11,8 +10,14 @@ use crate::chain::conversions::i128_to_i256_scval;
 //
 // `pool` and `token` mirror the on-chain domain binding and must name the
 // pool being called and its configured token, or the pool recomputes a
-// different hash and `transact` fails with `WrongExtHash`.
-pub(crate) fn hash_ext_data_offchain(ext: &ExtData, pool: &str, token: &str) -> Result<[u8; 32]> {
+// different hash and `transact` fails with `WrongExtHash`. The hash is
+// reduced into `curve`'s scalar field.
+pub(crate) fn hash_ext_data_offchain(
+    curve: Curve,
+    ext: &ExtData,
+    pool: &str,
+    token: &str,
+) -> Result<[u8; 32]> {
     // 1. Prepare ScVal entries
     // Soroban structs serialize to XDR Maps sorted alphabetically by key
     let mut entries: Vec<(&str, ScVal)> = vec![
@@ -56,16 +61,6 @@ pub(crate) fn hash_ext_data_offchain(ext: &ExtData, pool: &str, token: &str) -> 
     hasher.update(&payload);
     let digest = hasher.finalize();
 
-    // 5. Modular arithmetic in the BN254 scalar field.
-    //
-    // Soroban's on-chain logic reduces a 256-bit hash modulo the field order.
-    // We mirror that behavior off-chain using `crate::types::U256`.
-    let mut digest_be = [0u8; 32];
-    digest_be.copy_from_slice(digest.as_slice());
-    let digest_u256 = U256::from_big_endian(&digest_be);
-    let modulus = U256::from_big_endian(&BN254_MODULUS_BE);
-    let reduced = Rem::rem(digest_u256, modulus);
-
-    // 6. Convert to 32-byte big-endian array.
-    Ok(reduced.to_big_endian())
+    // 5. Reduce modulo the scalar field order, as the contract does.
+    Ok(Field::from_be_bytes_mod_order(digest.into(), curve).to_be_bytes())
 }

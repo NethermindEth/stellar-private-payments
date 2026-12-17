@@ -123,20 +123,20 @@ pub struct AspNonMembership {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AspNonMembershipProof {
-    /// Lookup key (BN254 scalar field element).
+    /// Lookup key (scalar field element).
     ///
     /// For circuit inputs, convert to little-endian bytes via
     /// `Field::to_le_bytes()`.
     pub key: Field,
-    /// Old key (BN254 scalar field element).
+    /// Old key (scalar field element).
     pub old_key: Field,
-    /// Old value (BN254 scalar field element).
+    /// Old value (scalar field element).
     pub old_value: Field,
     /// Whether the "old" branch is empty (circuit expects 0/1).
     pub is_old0: bool,
-    /// Sibling hashes (SMT proof) as BN254 scalar field elements.
+    /// Sibling hashes (SMT proof) as scalar field elements.
     pub siblings: Vec<Field>,
-    /// SMT root (BN254 scalar field element).
+    /// SMT root (scalar field element).
     pub root: Field,
 }
 
@@ -269,7 +269,7 @@ pub struct NewNullifierEvent {
     // It combines a 19-character TOID and a 10-character, zero-padded event
     // index, separated by a hyphen.
     pub id: String,
-    /// The nullifier that was spent (BN254 field element).
+    /// The nullifier that was spent (field element).
     pub nullifier: Field,
     /// Admin-decryptable ciphertext for the spent input note. Present on
     /// traceable `pool-gvk` deployments only.
@@ -285,7 +285,7 @@ pub struct NewCommitmentEvent {
     // It combines a 19-character TOID and a 10-character, zero-padded event
     // index, separated by a hyphen.
     pub id: String,
-    /// The commitment hash added to the tree (BN254 field element).
+    /// The commitment hash added to the tree (field element).
     pub commitment: Field,
     /// Index position in the Merkle tree
     pub index: u32,
@@ -309,7 +309,7 @@ pub struct PublicKeyEvent {
     pub owner: String,
     /// Encryption public key
     pub encryption_key: EncryptionPublicKey,
-    /// BN254 note public key
+    /// Note public key
     pub note_key: NotePublicKey,
 }
 
@@ -321,11 +321,11 @@ pub struct LeafAddedEvent {
     // It combines a 19-character TOID and a 10-character, zero-padded event
     // index, separated by a hyphen.
     pub id: String,
-    /// The leaf value that was inserted (BN254 field element).
+    /// The leaf value that was inserted (field element).
     pub leaf: Field,
     /// Index position where the leaf was inserted
     pub index: u32,
-    /// New Merkle root after insertion (BN254 field element).
+    /// New Merkle root after insertion (field element).
     pub root: Field,
 }
 

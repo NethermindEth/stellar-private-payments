@@ -12,7 +12,7 @@ use crate::{
     state::SqliteStorage,
     storage::NoteKeyPair,
     types::{
-        ContractConfig, ContractsEventData, EncryptionKeyPair, EncryptionPublicKey, Field,
+        ContractConfig, ContractsEventData, Curve, EncryptionKeyPair, EncryptionPublicKey, Field,
         GvkAuthoritySetting, NoteKeyOwnerLookup, NotePublicKey, OperationalFeedItem,
         PortfolioBalance, PortfolioPoolEntry, RecipientLookup, SyncMetadata, UserNoteSummary,
     },
@@ -167,8 +167,15 @@ impl Storage for LocalStorage {
         pool_contract_id: &str,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
     ) -> Result<Vec<SpendableNote>, Error> {
-        spendable_notes_from_storage(&self.storage(), pool_contract_id, user_address, kdf_domain)
+        spendable_notes_from_storage(
+            &self.storage(),
+            pool_contract_id,
+            user_address,
+            kdf_domain,
+            curve,
+        )
     }
 
     async fn notes(
@@ -176,26 +183,41 @@ impl Storage for LocalStorage {
         pool_contract_id: &str,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
     ) -> Result<Vec<UserNoteSummary>, Error> {
-        pool_notes_from_storage(&self.storage(), pool_contract_id, user_address, kdf_domain)
+        pool_notes_from_storage(
+            &self.storage(),
+            pool_contract_id,
+            user_address,
+            kdf_domain,
+            curve,
+        )
     }
 
     async fn list_portfolio_balances(
         &self,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
         enabled_pools: &[PortfolioPoolEntry],
     ) -> Result<Vec<PortfolioBalance>, Error> {
-        portfolio_balances_from_storage(&self.storage(), user_address, kdf_domain, enabled_pools)
+        portfolio_balances_from_storage(
+            &self.storage(),
+            user_address,
+            kdf_domain,
+            curve,
+            enabled_pools,
+        )
     }
 
     async fn list_user_notes(
         &self,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
         limit: u32,
     ) -> Result<Vec<UserNoteSummary>, Error> {
-        user_notes_from_storage(&self.storage(), user_address, kdf_domain, limit)
+        user_notes_from_storage(&self.storage(), user_address, kdf_domain, curve, limit)
     }
 
     async fn operational_feed(
@@ -247,10 +269,11 @@ impl Storage for LocalStorage {
         &self,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
     ) -> Result<bool, Error> {
         Ok(self
             .storage()
-            .get_private_keys(user_address, kdf_domain)
+            .get_private_keys(user_address, kdf_domain, curve)
             .context("check stored private keys")?
             .is_some())
     }
@@ -259,6 +282,7 @@ impl Storage for LocalStorage {
         &self,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
         note_keypair: &NoteKeyPair,
         encryption_keypair: &EncryptionKeyPair,
         membership_blinding: &Field,
@@ -268,6 +292,7 @@ impl Storage for LocalStorage {
             .save_encryption_and_note_keypairs(
                 user_address,
                 kdf_domain,
+                curve,
                 note_keypair,
                 encryption_keypair,
                 membership_blinding,
@@ -275,16 +300,22 @@ impl Storage for LocalStorage {
             .context("save private keys")?)
     }
 
-    async fn asp_secret(&self, user_address: &str, kdf_domain: &str) -> Result<Field, Error> {
-        Ok(map_private_keys(&self.storage(), user_address, kdf_domain)?.membership_blinding)
+    async fn asp_secret(
+        &self,
+        user_address: &str,
+        kdf_domain: &str,
+        curve: Curve,
+    ) -> Result<Field, Error> {
+        Ok(map_private_keys(&self.storage(), user_address, kdf_domain, curve)?.membership_blinding)
     }
 
     async fn privacy_keys(
         &self,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
     ) -> Result<(NotePublicKey, EncryptionPublicKey), Error> {
-        let keys = map_private_keys(&self.storage(), user_address, kdf_domain)?;
+        let keys = map_private_keys(&self.storage(), user_address, kdf_domain, curve)?;
         Ok((keys.note_keypair.public, keys.encryption_keypair.public))
     }
 

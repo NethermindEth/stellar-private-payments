@@ -21,7 +21,7 @@
 //! let store = CircuitStore::open("./circuits", lock);
 //! store.ensure_blocking()?;
 //! let artifacts = store.transact_artifacts()?;
-//! let prover = LocalProver::from_artifacts(&artifacts)?.into();
+//! let prover = LocalProver::from_artifacts(deployment.curve, &artifacts)?.into();
 //! let signer = LocalSigner::new(
 //!     "S...",
 //!     "Test SDF Network ; September 2015",

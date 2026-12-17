@@ -6,7 +6,7 @@ use crate::{
     planner::{SpendableNote, Transact},
     state::{SqliteStorage, StoredPrivateKeys},
     types::{
-        AspMembershipProof, AspMembershipSync, AspNonMembershipProof, BabyJubJubPoint,
+        AspMembershipProof, AspMembershipSync, AspNonMembershipProof, BabyJubJubPoint, Curve,
         EncryptionKeyPair, EncryptionPublicKey, ExtAmount, ExtData, Field, GlobalViewKeyCiphertext,
         GvkMode, NoteAmount, NoteKeyPair, NotePrivateKey, NotePublicKey, PolicyFlags, PoolInfo,
         SMT_DEPTH, TransactChainContext,
@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 pub struct TransactRequest {
     pub user_address: String,
     pub kdf_domain: String,
+    pub curve: Curve,
     pub pool_root: Option<Field>,
     pub pool_next_index: u32,
     pub pool_address: String,
@@ -100,12 +101,14 @@ pub(crate) fn transact_request_from_step(
     step: &Transact,
     user_address: &str,
     kdf_domain: &str,
+    curve: Curve,
     pool_address: &str,
     chain: &TransactChainContext,
 ) -> TransactRequest {
     TransactRequest {
         user_address: user_address.to_string(),
         kdf_domain: kdf_domain.to_string(),
+        curve,
         pool_root: Some(chain.pool_root),
         pool_next_index: chain.pool_next_index,
         pool_address: pool_address.to_string(),
@@ -303,18 +306,10 @@ pub fn build_transact_params(
     }
 
     let (note_privkey, note_pubkey, encryption_pubkey, membership_blinding) =
-        load_user_key_material(storage, &req.user_address, &req.kdf_domain)?;
+        load_user_key_material(storage, &req.user_address, &req.kdf_domain, req.curve)?;
 
     let membership_proof = if req.policy_flags.requires_membership_proofs() {
-        match build_membership_proof(
-            storage,
-            &req.aspmem_contract_id,
-            &note_pubkey,
-            membership_blinding,
-            req.aspmem_root,
-            req.aspmem_ledger,
-            req.asp_depth,
-        )? {
+        match build_membership_proof(storage, req, &note_pubkey, membership_blinding)? {
             Ok(proof) => Some(proof),
             Err(status) => return Ok(BuildTransactParams::MembershipSync(status)),
         }
@@ -342,7 +337,7 @@ pub fn build_transact_params(
         }
         outputs.push(TransactOutput {
             amount: req.output_amounts[i],
-            blinding: generate_random_blinding()?,
+            blinding: generate_random_blinding(req.curve)?,
             recipient_note_pubkey: note_pk,
             recipient_encryption_pubkey: enc_pk,
         });
@@ -367,6 +362,7 @@ pub fn build_transact_params(
         policy_flags: req.policy_flags,
         gvk_mode: req.gvk_mode,
         admin_view_key: req.admin_view_key.clone(),
+        curve: req.curve,
     })))
 }
 
@@ -374,6 +370,7 @@ pub(crate) fn load_user_key_material(
     storage: &SqliteStorage,
     user_address: &str,
     kdf_domain: &str,
+    curve: Curve,
 ) -> Result<(NotePrivateKey, NotePublicKey, EncryptionPublicKey, Field), Error> {
     let StoredPrivateKeys {
         note_keypair: NoteKeyPair {
@@ -384,35 +381,33 @@ pub(crate) fn load_user_key_material(
             public: enc_pub, ..
         },
         membership_blinding,
-    } = crate::storage::map_private_keys(storage, user_address, kdf_domain)?;
+    } = crate::storage::map_private_keys(storage, user_address, kdf_domain, curve)?;
 
     Ok((private, note_pub, enc_pub, membership_blinding))
 }
 
 fn build_membership_proof(
     storage: &SqliteStorage,
-    aspmem_contract_id: &str,
+    req: &TransactRequest,
     note_pubkey: &NotePublicKey,
     membership_blinding: Field,
-    aspmem_root: Field,
-    aspmem_ledger: u32,
-    asp_depth: u32,
 ) -> Result<Result<AspMembershipProof, AspMembershipSync>, Error> {
-    let user_leaf = asp_membership_leaf(note_pubkey, &membership_blinding)?;
+    let user_leaf = asp_membership_leaf(req.curve, note_pubkey, &membership_blinding)?;
     let user_leaf_index = match storage.check_asp_membership_precondition(
-        aspmem_contract_id,
+        &req.aspmem_contract_id,
         &user_leaf,
-        &aspmem_root,
-        aspmem_ledger,
+        &req.aspmem_root,
+        req.aspmem_ledger,
     )? {
         AspMembershipSync::UserIndex(user_leaf_index) => user_leaf_index,
         status => return Ok(Err(status)),
     };
 
     let asp_membership_merkle_tree_leaves =
-        storage.get_all_asp_membership_leaves_ordered(aspmem_contract_id)?;
+        storage.get_all_asp_membership_leaves_ordered(&req.aspmem_contract_id)?;
     let aspmembership_tree =
-        MerklePrefixTree::new(asp_depth, &asp_membership_merkle_tree_leaves)?.into_built();
+        MerklePrefixTree::new(req.curve, req.asp_depth, &asp_membership_merkle_tree_leaves)?
+            .into_built();
     let MerkleProof {
         path_indices,
         path_elements,
@@ -440,6 +435,7 @@ fn build_pool_inputs(
 
     let tree = match build_validated_pool_tree(
         storage,
+        req.curve,
         &req.pool_address,
         req.pool_next_index,
         req.tree_depth,
@@ -453,6 +449,7 @@ fn build_pool_inputs(
         &req.pool_address,
         &req.user_address,
         &req.kdf_domain,
+        req.curve,
         &req.input_commitments,
     )?;
     let mut out = Vec::with_capacity(req.input_commitments.len());
@@ -477,6 +474,7 @@ fn build_pool_inputs(
 
 pub(crate) fn build_validated_pool_tree(
     storage: &SqliteStorage,
+    curve: Curve,
     pool_address: &str,
     pool_next_index: u32,
     tree_depth: u32,
@@ -493,7 +491,7 @@ pub(crate) fn build_validated_pool_tree(
         return Ok(Err(AspMembershipSync::SyncRequired(None)));
     }
 
-    let tree = MerklePrefixTree::new(tree_depth, &leaves)?.into_built();
+    let tree = MerklePrefixTree::new(curve, tree_depth, &leaves)?.into_built();
     let computed_root = tree.root()?;
     if computed_root != expected_pool_root {
         anyhow::bail!("pool root mismatch: local computed root does not match on-chain root");
@@ -533,8 +531,8 @@ mod tests {
         planner::{SpendableNote, Transact},
         state::SqliteStorage,
         types::{
-            AspMembership, AspMembershipSync, AspNonMembership, ContractsStateData, ExtAmount,
-            Field, GvkMode, NoteAmount, PolicyFlags, PoolInfo, TransactChainContext,
+            AspMembership, AspMembershipSync, AspNonMembership, ContractsStateData, Curve,
+            ExtAmount, Field, GvkMode, NoteAmount, PolicyFlags, PoolInfo, TransactChainContext,
             lock_reveal_flag, pool_info_gvk_tests::pool_info_with_gvk, set_reveal_sensitive,
             transact_chain_context_from_state,
         },
@@ -549,9 +547,12 @@ mod tests {
     #[test]
     fn pool_tree_behind_the_chain_requires_sync() -> anyhow::Result<()> {
         let storage = SqliteStorage::connect_in_memory()?;
-        let empty_root = MerklePrefixTree::new(LEVELS, &[])?.into_built().root()?;
+        let empty_root = MerklePrefixTree::new(Curve::Bn254, LEVELS, &[])?
+            .into_built()
+            .root()?;
 
-        let tree = build_validated_pool_tree(&storage, "CPOOL", 2, LEVELS, empty_root)?;
+        let tree =
+            build_validated_pool_tree(&storage, Curve::Bn254, "CPOOL", 2, LEVELS, empty_root)?;
         assert!(matches!(tree, Err(AspMembershipSync::SyncRequired(None))));
         Ok(())
     }
@@ -562,7 +563,9 @@ mod tests {
     fn pool_tree_with_a_wrong_root_is_refused() -> anyhow::Result<()> {
         let storage = SqliteStorage::connect_in_memory()?;
 
-        let Err(err) = build_validated_pool_tree(&storage, "CPOOL", 0, LEVELS, Field::ZERO) else {
+        let Err(err) =
+            build_validated_pool_tree(&storage, Curve::Bn254, "CPOOL", 0, LEVELS, Field::ZERO)
+        else {
             panic!("a wrong root must be refused");
         };
         assert!(err.to_string().starts_with("pool root mismatch"), "{err}");
@@ -607,7 +610,14 @@ mod tests {
             [None, None],
             [None, None],
         );
-        let req = transact_request_from_step(&step, ADDRESS, "tests", "POOL", &chain(false));
+        let req = transact_request_from_step(
+            &step,
+            ADDRESS,
+            "tests",
+            Curve::Bn254,
+            "POOL",
+            &chain(false),
+        );
         assert_eq!(req.fee, NoteAmount::from(5));
     }
 
@@ -863,8 +873,8 @@ mod tests {
         set_reveal_sensitive(false);
         let storage = SqliteStorage::connect_in_memory().expect("in-memory storage");
 
-        let err =
-            load_user_key_material(&storage, ADDRESS, "tests").expect_err("no keys are stored");
+        let err = load_user_key_material(&storage, ADDRESS, "tests", Curve::Bn254)
+            .expect_err("no keys are stored");
         let rendered = format!("{err:#}");
 
         assert!(!rendered.contains(ADDRESS), "address leaked: {rendered}");

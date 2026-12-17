@@ -7,46 +7,70 @@
 //! the circuit crate. But without std dependencies: Bigint and Hashmap
 //! dependencies mostly. SMT interface.
 
-use std::{collections::BTreeMap, vec::Vec};
+use core::marker::PhantomData;
+use std::{boxed::Box, collections::BTreeMap, vec::Vec};
 
 use anyhow::{Result, anyhow};
-use ark_ff::PrimeField;
-use zk_primitives::{Bn254, ProvingCurve};
+use ark_ff::{BigInteger, PrimeField};
+use zk_primitives::{ProvingCurve, with_curve};
 
 use crate::{
-    types::Field,
+    types::{Curve, Field},
     zk::{
         crypto::{poseidon2_compression, poseidon2_hash2_internal},
         serialization::{field_to_scalar, scalar_to_field},
     },
 };
 
-/// Poseidon2 hash for leaf nodes: Poseidon2(key, value, domain=1)
-fn poseidon2_hash_leaf(key: Field, value: Field) -> Field {
-    let key_s = field_to_scalar(&key);
-    let value_s = field_to_scalar(&value);
-    let hashed = poseidon2_hash2_internal::<Bn254>(key_s, value_s, Some(1u64.into()));
-    scalar_to_field(&hashed)
-}
-
 fn field_to_key(field: &Field) -> [u8; 32] {
     field.to_le_bytes()
 }
 
-/// Split a field element into 256 bits (LSB first)
-fn field_to_bits(field: &Field) -> Vec<bool> {
-    let scalar: <Bn254 as ProvingCurve>::Fr = field_to_scalar(field);
-    let bigint = scalar.into_bigint();
-    let mut bits = Vec::with_capacity(256);
+/// Error of the tree operations for a key, value or node outside the curve's
+/// scalar field.
+const OUT_OF_RANGE: &str = "field element is not below the curve's scalar field modulus";
 
-    for limb in bigint.0.iter() {
-        for i in 0..64 {
-            bits.push((limb >> i) & 1 == 1);
-        }
+/// Node hashing over one curve's scalar field. Each method fails if an input
+/// is not below that field's modulus.
+trait NodeHasher: Send + Sync {
+    /// Poseidon2 hash for leaf nodes: Poseidon2(key, value, domain=1)
+    fn leaf(&self, key: Field, value: Field) -> Result<Field, &'static str>;
+    /// Poseidon2 compression of two child nodes.
+    fn pair(&self, left: Field, right: Field) -> Result<Field, &'static str>;
+    /// Split a key into 256 bits (LSB first)
+    fn key_bits(&self, key: &Field) -> Result<Vec<bool>, &'static str>;
+}
+
+fn scalar<C: ProvingCurve>(field: &Field) -> Result<C::Fr, &'static str> {
+    field_to_scalar(field).map_err(|_| OUT_OF_RANGE)
+}
+
+struct CurveHasher<C>(PhantomData<C>);
+
+impl<C: ProvingCurve> NodeHasher for CurveHasher<C> {
+    fn leaf(&self, key: Field, value: Field) -> Result<Field, &'static str> {
+        let hashed = poseidon2_hash2_internal::<C>(
+            scalar::<C>(&key)?,
+            scalar::<C>(&value)?,
+            Some(1u64.into()),
+        );
+        Ok(scalar_to_field(&hashed))
     }
 
-    bits.truncate(256);
-    bits
+    fn pair(&self, left: Field, right: Field) -> Result<Field, &'static str> {
+        let hashed = poseidon2_compression::<C>(scalar::<C>(&left)?, scalar::<C>(&right)?);
+        Ok(scalar_to_field(&hashed))
+    }
+
+    fn key_bits(&self, key: &Field) -> Result<Vec<bool>, &'static str> {
+        let mut bits = scalar::<C>(key)?.into_bigint().to_bits_le();
+        bits.resize(256, false);
+        Ok(bits)
+    }
+}
+
+fn hasher(curve: Curve) -> Box<dyn NodeHasher> {
+    with_curve!(curve, C => Box::new(CurveHasher::<C>(PhantomData)))
 }
 
 /// Node type in the sparse merkle tree
@@ -100,22 +124,18 @@ pub struct SMTResult {
 
 /// Sparse Merkle Tree using BTreeMap for no_std compatibility
 pub struct SparseMerkleTree {
+    hasher: Box<dyn NodeHasher>,
     /// Database storing nodes by their hash
     db: BTreeMap<[u8; 32], Node>,
     /// Current root hash
     root: Field,
 }
 
-impl Default for SparseMerkleTree {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl SparseMerkleTree {
-    /// Create a new empty sparse merkle tree
-    pub fn new() -> Self {
+    /// Create a new empty sparse merkle tree over `curve`'s scalar field
+    pub fn new(curve: Curve) -> Self {
         SparseMerkleTree {
+            hasher: hasher(curve),
             db: BTreeMap::new(),
             root: Field::ZERO,
         }
@@ -148,7 +168,7 @@ impl SparseMerkleTree {
 
     /// Find a key in the tree
     pub fn find(&self, key: &Field) -> Result<FindResult, &'static str> {
-        let key_bits = field_to_bits(key);
+        let key_bits = self.hasher.key_bits(key)?;
         let mut result = self.find_internal(key, &key_bits, &self.root, 0)?;
         result.siblings.reverse();
         Ok(result)
@@ -236,10 +256,10 @@ impl SparseMerkleTree {
         }
 
         let old_root = self.root;
-        let key_bits = field_to_bits(key);
+        let key_bits = self.hasher.key_bits(key)?;
 
         // Create the new leaf
-        let new_leaf_hash = poseidon2_hash_leaf(*key, *value);
+        let new_leaf_hash = self.hasher.leaf(*key, *value)?;
         self.put_node(
             new_leaf_hash,
             Node::Leaf {
@@ -255,7 +275,7 @@ impl SparseMerkleTree {
         // If there's a collision (not_found_key != 0 and is_old0 == false), we
         // need to extend the path
         if !find_result.is_old0 {
-            let old_key_bits = field_to_bits(&find_result.not_found_key);
+            let old_key_bits = self.hasher.key_bits(&find_result.not_found_key)?;
 
             // Find where the paths diverge
             let mut diverge_level = siblings.len();
@@ -265,8 +285,9 @@ impl SparseMerkleTree {
             }
 
             // Add the old leaf as a sibling at the divergence point
-            let old_leaf_hash =
-                poseidon2_hash_leaf(find_result.not_found_key, find_result.not_found_value);
+            let old_leaf_hash = self
+                .hasher
+                .leaf(find_result.not_found_key, find_result.not_found_value)?;
             siblings.push(old_leaf_hash);
         }
 
@@ -278,7 +299,7 @@ impl SparseMerkleTree {
                 (current_hash, *sibling)
             };
 
-            current_hash = smt_hash_pair_field(left, right);
+            current_hash = self.hasher.pair(left, right)?;
             self.put_node(current_hash, Node::Internal { left, right });
         }
 
@@ -316,10 +337,10 @@ impl SparseMerkleTree {
 
         let old_root = self.root;
         let old_value = find_result.found_value;
-        let key_bits = field_to_bits(key);
+        let key_bits = self.hasher.key_bits(key)?;
 
         // Create the new leaf
-        let new_leaf_hash = poseidon2_hash_leaf(*key, *new_value);
+        let new_leaf_hash = self.hasher.leaf(*key, *new_value)?;
         self.put_node(
             new_leaf_hash,
             Node::Leaf {
@@ -337,7 +358,7 @@ impl SparseMerkleTree {
                 (current_hash, *sibling)
             };
 
-            current_hash = smt_hash_pair_field(left, right);
+            current_hash = self.hasher.pair(left, right)?;
             self.put_node(current_hash, Node::Internal { left, right });
         }
 
@@ -362,10 +383,10 @@ pub struct WasmSparseMerkleTree {
 }
 
 impl WasmSparseMerkleTree {
-    /// Create a new empty sparse merkle tree
-    pub fn new() -> WasmSparseMerkleTree {
+    /// Create a new empty sparse merkle tree over `curve`'s scalar field
+    pub fn new(curve: Curve) -> WasmSparseMerkleTree {
         WasmSparseMerkleTree {
-            inner: SparseMerkleTree::new(),
+            inner: SparseMerkleTree::new(curve),
         }
     }
 
@@ -432,12 +453,6 @@ impl WasmSparseMerkleTree {
             root: self.inner.root().to_le_bytes().to_vec(),
             num_siblings: siblings.len(),
         })
-    }
-}
-
-impl Default for WasmSparseMerkleTree {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -586,13 +601,6 @@ impl WasmFindResult {
     }
 }
 
-fn smt_hash_pair_field(left: Field, right: Field) -> Field {
-    let left_s = field_to_scalar(&left);
-    let right_s = field_to_scalar(&right);
-    let hashed = poseidon2_compression::<Bn254>(left_s, right_s);
-    scalar_to_field(&hashed)
-}
-
 fn bytes_to_field(bytes: &[u8]) -> Result<Field> {
     let arr: [u8; 32] = bytes.try_into().map_err(|_| anyhow!("expected 32 bytes"))?;
     Field::try_from_le_bytes(arr)
@@ -653,17 +661,17 @@ impl SMTProof {
 }
 
 /// Compute Poseidon2 compression hash of two field elements
-pub fn smt_hash_pair(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
+pub fn smt_hash_pair(curve: Curve, left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
     let l = bytes_to_field(left)?;
     let r = bytes_to_field(right)?;
-    let result = smt_hash_pair_field(l, r);
+    let result = hasher(curve).pair(l, r).map_err(|e| anyhow!(e))?;
     Ok(result.to_le_bytes().to_vec())
 }
 
 /// Compute Poseidon2 hash for leaf nodes: hash(key, value, 1)
-pub fn smt_hash_leaf(key: &[u8], value: &[u8]) -> Result<Vec<u8>> {
+pub fn smt_hash_leaf(curve: Curve, key: &[u8], value: &[u8]) -> Result<Vec<u8>> {
     let k = bytes_to_field(key)?;
     let v = bytes_to_field(value)?;
-    let result = poseidon2_hash_leaf(k, v);
+    let result = hasher(curve).leaf(k, v).map_err(|e| anyhow!(e))?;
     Ok(result.to_le_bytes().to_vec())
 }

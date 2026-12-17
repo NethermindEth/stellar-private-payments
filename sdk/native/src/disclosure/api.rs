@@ -15,8 +15,8 @@ pub use crate::{
 use crate::{
     state::SqliteStorage,
     types::{
-        AspMembershipSync, DisclosureReceipt, DisclosureVerificationReport, Field, NoteAmount,
-        NotePrivateKey,
+        AspMembershipSync, Curve, DisclosureReceipt, DisclosureVerificationReport, Field,
+        NoteAmount, NotePrivateKey,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,7 @@ pub struct DisclosureRequest {
 pub struct DisclosureInputsRequest {
     pub user_address: String,
     pub kdf_domain: String,
+    pub curve: Curve,
     pub pool_address: String,
     pub selected_commitments: Vec<Field>,
     pub pool_root: Option<Field>,
@@ -68,6 +69,8 @@ pub struct DisclosureInputs {
 pub struct DisclosureProveParams {
     pub notes: Vec<DisclosureInputs>,
     pub context: DisclosureContext,
+    /// Curve of the deployment the notes are in.
+    pub curve: Curve,
 }
 
 pub enum BuildDisclosureInputs {
@@ -90,10 +93,11 @@ pub fn build_disclosure_inputs(
         .ok_or_else(|| anyhow::anyhow!("missing pool_root"))?;
 
     let (note_privkey, _note_pubkey, _encryption_pubkey, _membership_blinding) =
-        load_user_key_material(storage, &req.user_address, &req.kdf_domain)?;
+        load_user_key_material(storage, &req.user_address, &req.kdf_domain, req.curve)?;
 
     let tree = match build_validated_pool_tree(
         storage,
+        req.curve,
         &req.pool_address,
         req.pool_next_index,
         req.tree_depth,
@@ -110,6 +114,7 @@ pub fn build_disclosure_inputs(
                 &req.pool_address,
                 &req.user_address,
                 &req.kdf_domain,
+                req.curve,
                 commitment,
             )?
             .ok_or_else(|| {
@@ -207,8 +212,9 @@ pub async fn verify_disclosure_receipt(
         expected_authority,
     )?;
 
-    let context_verified = crate::zk::disclosure::verify_receipt_context(receipt)
-        .context("context verification failed")?;
+    let context_verified =
+        crate::zk::disclosure::verify_receipt_context(fetcher.contract_config().curve, receipt)
+            .context("context verification failed")?;
 
     let proof_verified = prover
         .verify_disclosure_proof(receipt, expected_vk_hash)

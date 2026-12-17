@@ -259,7 +259,7 @@ async fn allowlist_repoint() -> Result<()> {
     let client = Client::init(
         network.rpc_url(),
         session.account.storage().fork()?,
-        LocalProver::from_artifacts(&[(stem, artifacts)])?.into(),
+        LocalProver::from_artifacts(named.curve, &[(stem, artifacts)])?.into(),
         named,
         None,
     )?;

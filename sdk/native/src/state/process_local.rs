@@ -33,6 +33,7 @@ pub(super) fn derive_user_note(
         return Ok(None);
     }
     let opt = try_decrypt_and_derive_user_note(
+        account.curve,
         &account.keys.note_keypair,
         account.decryptor()?,
         &row.commitment,

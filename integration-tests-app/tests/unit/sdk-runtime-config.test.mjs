@@ -7,7 +7,7 @@ const mockSource = `
 export const configured = [];
 export const clients = [];
 export const ProverBridge = { spawn() { return {
-  async configureCircuitsBase(base, json) { configured.push({base, lock: JSON.parse(json)}); },
+  async configureCircuitsBase(base, json, curve) { configured.push({base, lock: JSON.parse(json), curve}); },
   async ping() {}, toHandle() { return {free() {}}; }, fork() { return this; }, free() {}
 }; }};
 export const Storage = {encryptedStorageEnabled() { return true; }, async open() { return {
@@ -47,16 +47,17 @@ const mock = await import(mockUrl);
 
 test('one package passes each deployment and circuit lock to its own worker', async () => {
   for (const network of ['first', 'second']) {
-    const contractConfig = { network, networkPassphrase: `identity ${network}` };
+    const contractConfig = { network, networkPassphrase: `identity ${network}`, curve: 'bn254' };
     const circuitLock = { version: network, meta: {}, circuit: { 'proving_key.bin': network } };
     const circuitsBaseUrl = `https://example.test/${network}/`;
     const keyProvider = async () => new Uint8Array(32);
     const client = await sdk.Client.new({rpcUrl: 'https://rpc.example', contractConfig, circuitLock, circuitsBaseUrl, keyProvider});
     assert.deepEqual(client.contractConfig(), contractConfig);
-    assert.deepEqual(mock.configured.at(-1), {base: circuitsBaseUrl, lock: circuitLock});
+    assert.deepEqual(mock.configured.at(-1), {base: circuitsBaseUrl, lock: circuitLock, curve: 'bn254'});
     const report = await sdk.verifySelectiveDisclosure('rpc', '{}', 'hash', {contractConfig, circuitLock, circuitsBaseUrl});
     assert.deepEqual(report, contractConfig);
     assert.deepEqual(mock.configured.at(-1).lock, circuitLock);
+    assert.equal(mock.configured.at(-1).curve, 'bn254');
     client.dispose();
   }
 });

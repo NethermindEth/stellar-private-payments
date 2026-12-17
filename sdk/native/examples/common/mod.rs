@@ -244,7 +244,7 @@ pub fn build_client_for_pool(
     let rpc_url = env_or("SPP_RPC_URL", "https://soroban-testnet.stellar.org");
     let artifacts = read_artifacts_for_pool(pool)?;
     let prover = ProverHandle::from(
-        LocalProver::from_artifacts(&[(pool.circuit_stem(), artifacts)])
+        LocalProver::from_artifacts(config.curve, &[(pool.circuit_stem(), artifacts)])
             .map_err(|e| format!("init local prover: {e}"))?,
     );
     Client::init(&rpc_url, storage, prover, config, bootnode_url())
@@ -262,7 +262,7 @@ pub fn build_registration_client(
         .key_ownership_artifacts()
         .map_err(|e| format!("circuit artifacts: {e}"))?;
     let prover = ProverHandle::from(
-        LocalProver::from_key_ownership_artifacts(&artifacts)
+        LocalProver::from_key_ownership_artifacts(config.curve, &artifacts)
             .map_err(|e| format!("init key ownership prover: {e}"))?,
     );
     Client::init(&rpc_url, storage, prover, config, bootnode_url())

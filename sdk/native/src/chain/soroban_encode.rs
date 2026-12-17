@@ -231,7 +231,7 @@ mod tests {
     };
 
     const TEST_ACCOUNT: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
-    use crate::types::{BabyJubJubPoint, ExtAmount, GlobalViewKeyCiphertext, U256};
+    use crate::types::{BabyJubJubPoint, Curve, ExtAmount, GlobalViewKeyCiphertext, U256};
     use stellar_xdr::{Limits, ReadXdr, WriteXdr};
 
     fn scval_xdr(sc: &ScVal) -> std::vec::Vec<u8> {
@@ -387,8 +387,8 @@ mod tests {
             encrypted_output0: vec![1, 2, 3],
             encrypted_output1: vec![4, 5],
         };
-        let off_chain_hash =
-            hash_ext_data_offchain(&app, &pool_str, &token_str).expect("offchain hash");
+        let off_chain_hash = hash_ext_data_offchain(Curve::Bn254, &app, &pool_str, &token_str)
+            .expect("offchain hash");
 
         assert_eq!(
             on_chain_hash.to_array(),
@@ -424,8 +424,8 @@ mod tests {
             encrypted_output0: vec![9, 8, 7],
             encrypted_output1: vec![],
         };
-        let off_chain_hash =
-            hash_ext_data_offchain(&app, &pool_str, &token_str).expect("offchain hash");
+        let off_chain_hash = hash_ext_data_offchain(Curve::Bn254, &app, &pool_str, &token_str)
+            .expect("offchain hash");
 
         assert_eq!(on_chain_hash.to_array(), off_chain_hash);
     }

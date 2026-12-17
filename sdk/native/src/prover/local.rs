@@ -15,7 +15,7 @@ use crate::{
     },
     error::Error,
     transact::PreparedProverTx,
-    types::ProverArtifacts,
+    types::{Curve, ProverArtifacts},
 };
 
 /// In-process Groth16 prover for pool transact, selective-disclosure and
@@ -24,22 +24,28 @@ use crate::{
 /// Transact engines are keyed by [`CircuitStem`]. Disclosure engines are keyed
 /// by their registered circuit name.
 pub struct LocalProver {
+    curve: Curve,
     transact: Mutex<HashMap<CircuitStem, ProverEngine>>,
     disclosure: Mutex<HashMap<&'static str, ProverEngine>>,
     key_ownership: Mutex<Option<ProverEngine>>,
 }
 
 impl LocalProver {
-    pub fn from_artifacts(artifacts: &[(CircuitStem, ProverArtifacts)]) -> Result<Self, Error> {
+    /// Every constructor takes the curve all of its circuits were built for.
+    pub fn from_artifacts(
+        curve: Curve,
+        artifacts: &[(CircuitStem, ProverArtifacts)],
+    ) -> Result<Self, Error> {
         if artifacts.is_empty() {
             return Err(Error::Other(anyhow::anyhow!(
                 "at least one transact circuit is required"
             )));
         }
-        Self::from_all_artifacts(artifacts, &[])
+        Self::from_all_artifacts(curve, artifacts, &[])
     }
 
     pub fn from_disclosure_artifacts(
+        curve: Curve,
         artifacts: &[(&'static RegisteredCircuit, ProverArtifacts)],
     ) -> Result<Self, Error> {
         if artifacts.is_empty() {
@@ -47,10 +53,11 @@ impl LocalProver {
                 "at least one disclosure circuit is required"
             )));
         }
-        Self::from_all_artifacts(&[], artifacts)
+        Self::from_all_artifacts(curve, &[], artifacts)
     }
 
     pub fn from_all_artifacts(
+        curve: Curve,
         transact_artifacts: &[(CircuitStem, ProverArtifacts)],
         disclosure_artifacts: &[(&'static RegisteredCircuit, ProverArtifacts)],
     ) -> Result<Self, Error> {
@@ -62,7 +69,7 @@ impl LocalProver {
 
         let mut transact = HashMap::with_capacity(transact_artifacts.len());
         for (stem, bundle) in transact_artifacts {
-            let engine = init_engine(bundle, stem)?;
+            let engine = init_engine(curve, bundle, stem)?;
             if transact.insert(*stem, engine).is_some() {
                 return Err(Error::Other(anyhow::anyhow!(
                     "duplicate transact circuit for {stem}"
@@ -72,7 +79,7 @@ impl LocalProver {
 
         let mut disclosure = HashMap::with_capacity(disclosure_artifacts.len());
         for (circuit, bundle) in disclosure_artifacts {
-            let engine = init_engine(bundle, circuit.name)?;
+            let engine = init_engine(curve, bundle, circuit.name)?;
             if disclosure.insert(circuit.name, engine).is_some() {
                 return Err(Error::Other(anyhow::anyhow!(
                     "duplicate disclosure circuit for {}",
@@ -82,6 +89,7 @@ impl LocalProver {
         }
 
         Ok(Self {
+            curve,
             transact: Mutex::new(transact),
             disclosure: Mutex::new(disclosure),
             key_ownership: Mutex::new(None),
@@ -89,18 +97,26 @@ impl LocalProver {
     }
 
     /// A prover for the `keyOwnership` circuit only.
-    pub fn from_key_ownership_artifacts(artifacts: &ProverArtifacts) -> Result<Self, Error> {
+    pub fn from_key_ownership_artifacts(
+        curve: Curve,
+        artifacts: &ProverArtifacts,
+    ) -> Result<Self, Error> {
         Ok(Self {
+            curve,
             transact: Mutex::new(HashMap::new()),
             disclosure: Mutex::new(HashMap::new()),
-            key_ownership: Mutex::new(Some(init_engine(artifacts, KEY_OWNERSHIP_CIRCUIT)?)),
+            key_ownership: Mutex::new(Some(init_engine(curve, artifacts, KEY_OWNERSHIP_CIRCUIT)?)),
         })
     }
 
     /// Adds the `keyOwnership` circuit.
     pub fn with_key_ownership_artifacts(self, artifacts: &ProverArtifacts) -> Result<Self, Error> {
         Ok(Self {
-            key_ownership: Mutex::new(Some(init_engine(artifacts, KEY_OWNERSHIP_CIRCUIT)?)),
+            key_ownership: Mutex::new(Some(init_engine(
+                self.curve,
+                artifacts,
+                KEY_OWNERSHIP_CIRCUIT,
+            )?)),
             ..self
         })
     }
@@ -120,8 +136,13 @@ impl LocalProver {
     }
 }
 
-fn init_engine(artifacts: &ProverArtifacts, circuit: impl Display) -> Result<ProverEngine, Error> {
+fn init_engine(
+    curve: Curve,
+    artifacts: &ProverArtifacts,
+    circuit: impl Display,
+) -> Result<ProverEngine, Error> {
     Ok(ProverEngine::new(
+        curve,
         &artifacts.proving_key,
         &artifacts.circuit_graph,
         &artifacts.circuit_r1cs,

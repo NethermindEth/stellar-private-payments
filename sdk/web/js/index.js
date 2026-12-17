@@ -74,13 +74,14 @@ function canShareMemory() {
  * pool does not start, the serial worker takes over, so a proof never fails for
  * want of threads; if a request to it later times out, the bridge switches to
  * the serial worker for good. An explicit `proverWorkerUrl` is spawned as
- * given, with no thread selection. `requested` is `parseProverThreads`' result.
+ * given, with no thread selection. `requested` is `parseProverThreads`' result,
+ * `curve` the deployment config's.
  */
-async function spawnProver(options, requested, circuitsBaseUrl, lockJson) {
+async function spawnProver(options, requested, circuitsBaseUrl, lockJson, curve) {
   // Takes ownership of `prover`: frees it if it cannot be configured.
   async function configure(prover, info) {
     try {
-      await prover.configureCircuitsBase(circuitsBaseUrl, lockJson);
+      await prover.configureCircuitsBase(circuitsBaseUrl, lockJson, curve);
       await prover.ping();
     } catch (error) {
       prover.free();
@@ -108,7 +109,7 @@ async function spawnProver(options, requested, circuitsBaseUrl, lockJson) {
       console.warn('[stellar-private-payments] threaded prover worker unavailable, proving on one thread:', error);
     }
     if (threads > 1) {
-      threaded.fallBackToSerialOnTimeout(proverWorkerUrl, circuitsBaseUrl, lockJson);
+      threaded.fallBackToSerialOnTimeout(proverWorkerUrl, circuitsBaseUrl, lockJson, curve);
       return configure(threaded, { mode: 'threaded', threads });
     }
     threaded.free();
@@ -185,7 +186,11 @@ function prepareProvers(preparation) {
     if (stems.length === 0) return;
     const worker = ProverBridge.spawn(preparation.proverWorkerUrl);
     try {
-      await worker.configureCircuitsBase(preparation.circuitsBaseUrl, preparation.lockJson);
+      await worker.configureCircuitsBase(
+        preparation.circuitsBaseUrl,
+        preparation.lockJson,
+        preparation.contractConfig.curve,
+      );
       await worker.prepareCircuits(stems);
     } finally {
       worker.free();
@@ -290,7 +295,13 @@ async function newClient(options) {
   let preparation = null;
   if (!prover) {
     const circuitsBaseUrl = requireField(options.circuitsBaseUrl, 'circuitsBaseUrl');
-    ({ prover, info: proverInfo } = await spawnProver(options, proverThreads, circuitsBaseUrl, lockJson));
+    ({ prover, info: proverInfo } = await spawnProver(
+      options,
+      proverThreads,
+      circuitsBaseUrl,
+      lockJson,
+      contractConfig.curve,
+    ));
     ownedProver = prover;
     // Decompression runs on one thread, so the serial worker does it.
     preparation = { proverWorkerUrl: options.proverWorkerUrl ?? proverWorkerUrl, circuitsBaseUrl, lockJson, contractConfig, running: null };
@@ -325,7 +336,7 @@ async function verifySelectiveDisclosure(rpcUrl, receiptJson, expectedVkHash, op
   // Verifying needs no thread pool: the serial worker, unless the caller asks for threads.
   const proverThreads = parseProverThreads(options?.proverThreads ?? false);
 
-  const { prover } = await spawnProver(options, proverThreads, circuitsBaseUrl, lockJson);
+  const { prover } = await spawnProver(options, proverThreads, circuitsBaseUrl, lockJson, contractConfig.curve);
   try {
     const proverHandle = prover.toHandle();
     try {

@@ -113,6 +113,7 @@ impl Account {
             .list_portfolio_balances(
                 self.user_address.as_str(),
                 &self.contract_config.key_derivation_message()?,
+                self.contract_config.curve,
                 &self.contract_config.portfolio_pools(),
             )
             .await
@@ -142,7 +143,11 @@ impl Account {
     pub async fn privacy_keys(&self) -> Result<(NotePublicKey, EncryptionPublicKey), Error> {
         let message = self.contract_config.key_derivation_message()?;
         self.storage
-            .privacy_keys(self.user_address.as_str(), &message)
+            .privacy_keys(
+                self.user_address.as_str(),
+                &message,
+                self.contract_config.curve,
+            )
             .await
     }
 
@@ -159,7 +164,11 @@ impl Account {
         let message = self.contract_config.key_derivation_message()?;
         if self
             .storage
-            .privacy_keys_exist(self.user_address.as_str(), &message)
+            .privacy_keys_exist(
+                self.user_address.as_str(),
+                &message,
+                self.contract_config.curve,
+            )
             .await?
         {
             return self.privacy_keys().await;
@@ -178,9 +187,13 @@ impl Account {
         )
         .context("check the key-derivation signature")?;
         let (note_keypair, encryption_keypair) =
-            crate::zk::encryption::derive_encryption_and_note_keypairs(signature.clone())
-                .context("derive privacy keypairs")?;
+            crate::zk::encryption::derive_encryption_and_note_keypairs(
+                self.contract_config.curve,
+                signature.clone(),
+            )
+            .context("derive privacy keypairs")?;
         let membership_blinding = crate::zk::encryption::derive_membership_blinding(
+            self.contract_config.curve,
             &signature,
             &self.contract_config.network,
         )
@@ -190,6 +203,7 @@ impl Account {
             .save_private_keys(
                 self.user_address.as_str(),
                 &message,
+                self.contract_config.curve,
                 &note_keypair,
                 &encryption_keypair,
                 &membership_blinding,
@@ -203,7 +217,11 @@ impl Account {
     pub async fn asp_secret(&self) -> Result<Field, Error> {
         let message = self.contract_config.key_derivation_message()?;
         self.storage
-            .asp_secret(self.user_address.as_str(), &message)
+            .asp_secret(
+                self.user_address.as_str(),
+                &message,
+                self.contract_config.curve,
+            )
             .await
     }
 
@@ -212,14 +230,22 @@ impl Account {
         let message = self.contract_config.key_derivation_message()?;
         let note = self
             .storage
-            .privacy_keys(self.user_address.as_str(), &message)
+            .privacy_keys(
+                self.user_address.as_str(),
+                &message,
+                self.contract_config.curve,
+            )
             .await?
             .0;
         let blinding = self
             .storage
-            .asp_secret(self.user_address.as_str(), &message)
+            .asp_secret(
+                self.user_address.as_str(),
+                &message,
+                self.contract_config.curve,
+            )
             .await?;
-        crate::crypto::derive_asp_user_leaf(&note, &blinding)
+        crate::crypto::derive_asp_user_leaf(self.contract_config.curve, &note, &blinding)
     }
 
     /// Notes for this account across all pools (newest first).
@@ -231,6 +257,7 @@ impl Account {
             .list_user_notes(
                 self.user_address.as_str(),
                 &self.contract_config.key_derivation_message()?,
+                self.contract_config.curve,
                 limit,
             )
             .await
@@ -285,6 +312,7 @@ impl Account {
             .build_registration_inputs(&RegistrationRequest {
                 user_address: self.user_address.as_str().to_string(),
                 kdf_domain: self.contract_config.key_derivation_message()?,
+                curve: self.contract_config.curve,
                 public_key_registry: self.contract_config.public_key_registry.clone(),
             })
             .await?;
@@ -474,6 +502,7 @@ mod derive_privacy_keys_tests {
 
                 network: PASSPHRASE.to_string(),
                 kdf_domain: String::new(),
+                curve: crate::types::Curve::Bn254,
                 deployer: String::new(),
                 admin: String::new(),
                 asp_membership: String::new(),
@@ -676,6 +705,7 @@ mod register_public_keys_tests {
                 rpc_url: None,
                 network: "Test SDF Network ; September 2015".to_string(),
                 kdf_domain: kdf_domain.to_string(),
+                curve: crate::types::Curve::Bn254,
                 deployer: OWNER.to_string(),
                 admin: String::new(),
                 asp_membership: String::new(),

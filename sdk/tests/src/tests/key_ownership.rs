@@ -4,7 +4,7 @@
 use anyhow::Result;
 use stellar_private_payments::{
     prover::ProverEngine,
-    types::{Field, KEY_OWNERSHIP_CIRCUIT, NotePrivateKey, NotePublicKey},
+    types::{Curve, Field, KEY_OWNERSHIP_CIRCUIT, NotePrivateKey, NotePublicKey},
     zk::{
         crypto::derive_public_key,
         encryption::{registration_digest, registration_hash},
@@ -17,6 +17,7 @@ fn engine() -> Result<ProverEngine> {
     let keys = repo.join("deployments/testnet/circuit_keys");
     let circuits = repo.join("target/circuits-artifacts");
     ProverEngine::new(
+        Curve::Bn254,
         &std::fs::read(keys.join(format!("{KEY_OWNERSHIP_CIRCUIT}_proving_key.bin")))?,
         &std::fs::read(keys.join(format!("{KEY_OWNERSHIP_CIRCUIT}.graph.bin")))?,
         &std::fs::read(circuits.join(format!("{KEY_OWNERSHIP_CIRCUIT}.r1cs")))?,
@@ -26,13 +27,14 @@ fn engine() -> Result<ProverEngine> {
 fn params(private_key: u8, registration_hash: Field) -> Result<KeyOwnershipParams> {
     let mut note_private_key = [0u8; 32];
     note_private_key[0] = private_key;
-    let note_public_key: [u8; 32] = derive_public_key(&note_private_key)?
+    let note_public_key: [u8; 32] = derive_public_key(Curve::Bn254, &note_private_key)?
         .try_into()
         .map_err(|_| anyhow::anyhow!("public key is not 32 bytes"))?;
     Ok(KeyOwnershipParams {
         note_private_key: NotePrivateKey(note_private_key),
         note_public_key: NotePublicKey(note_public_key),
         registration_hash,
+        curve: Curve::Bn254,
     })
 }
 
@@ -42,11 +44,11 @@ fn committed_artifacts_prove_key_ownership() -> Result<()> {
     let digest = registration_digest("Privacy Pool Key Registration [v1]");
     // [0xff; 32] is above r, so the hash is reduced as on-chain.
     for (private_key, hash) in [
-        (1, registration_hash(&digest)),
-        (7, registration_hash(&[0xff; 32])),
+        (1, registration_hash(Curve::Bn254, &digest)),
+        (7, registration_hash(Curve::Bn254, &[0xff; 32])),
     ] {
         let proof = engine.prove_key_ownership(params(private_key, hash)?)?;
-        assert_eq!(proof.len(), 256);
+        assert_eq!(proof.len(), engine.curve().proof_bytes());
     }
     Ok(())
 }

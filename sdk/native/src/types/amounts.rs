@@ -11,7 +11,7 @@ use core::{
     str::FromStr,
 };
 
-use super::{encode_0x_hex, parse_0x_hex_32};
+use super::{Curve, encode_0x_hex, parse_0x_hex_32};
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -29,29 +29,6 @@ mod biguint {
     }
 }
 pub use biguint::U256;
-
-/// The BN254 scalar field modulus, as big-endian bytes.
-///
-/// This value is used to map signed `ext_amount` values into a field element
-/// for the circuit: `FE(x) = x` if `x >= 0`, otherwise `FE(x) = p - |x|`.
-///
-/// Source: matches `BN256_MOD_BYTES` in `prover::crypto`.
-pub const BN254_MODULUS_BE: [u8; 32] = [
-    48, 100, 78, 114, 225, 49, 160, 41, 184, 80, 69, 182, 129, 129, 88, 93, 40, 51, 232, 72, 121,
-    185, 112, 145, 67, 225, 245, 147, 240, 0, 0, 1,
-];
-
-fn bn254_modulus_u256() -> U256 {
-    U256::from_big_endian(&BN254_MODULUS_BE)
-}
-
-/// The BN254 scalar field modulus as a [`U256`] constant (little-endian limbs).
-pub const BN254_PRIME: U256 = U256([
-    0x43e1f593f0000001,
-    0x2833e84879b97091,
-    0xb85045b68181585d,
-    0x30644e72e131a029,
-]);
 
 fn parse_decimal_amount(raw: &str, decimals: u32) -> Result<(bool, u128)> {
     let raw = raw.trim();
@@ -242,6 +219,29 @@ impl ExtAmount {
     /// Zero amount.
     pub const ZERO: ExtAmount = ExtAmount(0);
 
+    /// Maps this amount into `curve`'s scalar field: `x` if `x >= 0`,
+    /// otherwise `p - |x|`.
+    pub fn to_field(self, curve: Curve) -> Result<Field> {
+        let m = Field::modulus(curve);
+        if self.0 >= 0 {
+            let v =
+                U256::from(u128::try_from(self.0).map_err(|_| anyhow!("ext amount out of range"))?);
+            if v >= m {
+                return Err(anyhow!("ext amount out of field range"));
+            }
+            return Ok(Field(v));
+        }
+
+        let abs_u256 = U256::from(self.0.unsigned_abs());
+        if abs_u256 >= m {
+            return Err(anyhow!("ext amount abs out of field range"));
+        }
+        let v = m
+            .checked_sub(abs_u256)
+            .expect("Field negative mapping underflow");
+        Ok(Field(v))
+    }
+
     /// Parse signed token units exactly, rejecting excess precision and
     /// overflow.
     pub fn from_decimal(raw: &str, decimals: u32) -> Result<Self> {
@@ -378,12 +378,13 @@ impl<'de> Deserialize<'de> for ExtAmount {
     }
 }
 
-/// BN254 scalar field element backed by a 256-bit unsigned integer.
+/// Scalar field element of a deployment's curve, backed by a 256-bit unsigned
+/// integer.
 ///
-/// This is primarily used for "public input" style values where the circuit
-/// expects a field element, but the application wants to handle signed values
-/// (`ExtAmount`) and map them into the field (see `TryFrom<ExtAmount> for
-/// Field`). It is a lightweight app wrapper (to avoid pulling and locking into
+/// It does not record its curve. Constructors that parse a value only check it
+/// against [`Field::bound`]; conversions into one curve's field (and the
+/// circuit's witness calculator) reject values at or above that curve's
+/// modulus. It is a lightweight app wrapper (to avoid pulling and locking into
 /// specific implementations from ark crates etc.)
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Field(pub U256);
@@ -397,9 +398,22 @@ impl Field {
     /// The additive identity in the field.
     pub const ZERO: Field = Field(U256([0, 0, 0, 0]));
 
-    /// Returns the field modulus `p` as a [`U256`].
-    pub fn modulus() -> U256 {
-        bn254_modulus_u256()
+    /// Returns `curve`'s scalar field modulus.
+    pub fn modulus(curve: Curve) -> U256 {
+        U256::from_big_endian(&curve.fr_modulus_be())
+    }
+
+    /// The largest scalar field modulus of the supported curves. Every
+    /// parsed [`Field`] is below it.
+    pub fn bound() -> U256 {
+        static BOUND: std::sync::LazyLock<U256> = std::sync::LazyLock::new(|| {
+            Curve::ALL
+                .into_iter()
+                .map(Field::modulus)
+                .max()
+                .expect("at least one curve")
+        });
+        *BOUND
     }
 
     /// Returns true if this field element is zero.
@@ -419,7 +433,7 @@ impl Field {
 
     /// Builds a field element from a 32-byte big-endian representation.
     ///
-    /// Fails if the value is not `< p`.
+    /// Fails if the value is not below [`Field::bound`].
     pub fn try_from_be_bytes(bytes: [u8; 32]) -> Result<Self> {
         let v = U256::from_big_endian(&bytes);
         Field::try_from_u256(v)
@@ -427,29 +441,38 @@ impl Field {
 
     /// Builds a field element from a 32-byte little-endian representation.
     ///
-    /// Fails if the value is not `< p`.
+    /// Fails if the value is not below [`Field::bound`].
     pub fn try_from_le_bytes(bytes: [u8; 32]) -> Result<Self> {
         let v = U256::from_little_endian(&bytes);
         Field::try_from_u256(v)
     }
 
-    /// Builds a field element from a 32-byte little-endian representation,
-    /// reducing modulo the BN254 prime.
+    /// Builds an element of `curve`'s scalar field from a 32-byte
+    /// little-endian representation, reducing modulo its modulus.
     ///
     /// This accepts arbitrary 32-byte values (e.g. SHA-256 outputs) that may
     /// exceed the field modulus.
-    pub fn from_le_bytes_mod_order(bytes: [u8; 32]) -> Self {
-        let v = U256::from_little_endian(&bytes);
-        let reduced = v.checked_rem(BN254_PRIME).expect("BN254_PRIME is non-zero");
-        Field(reduced)
+    pub fn from_le_bytes_mod_order(bytes: [u8; 32], curve: Curve) -> Self {
+        Self::reduce(U256::from_little_endian(&bytes), curve)
+    }
+
+    /// Big-endian counterpart of [`Field::from_le_bytes_mod_order`].
+    pub fn from_be_bytes_mod_order(bytes: [u8; 32], curve: Curve) -> Self {
+        Self::reduce(U256::from_big_endian(&bytes), curve)
+    }
+
+    fn reduce(v: U256, curve: Curve) -> Self {
+        Field(
+            v.checked_rem(Field::modulus(curve))
+                .expect("modulus is non-zero"),
+        )
     }
 
     /// Builds a field element from a `U256`.
     ///
-    /// Fails if the value is not `< p`.
+    /// Fails if the value is not below [`Field::bound`].
     pub fn try_from_u256(v: U256) -> Result<Self> {
-        let m = Self::modulus();
-        if v >= m {
+        if v >= Self::bound() {
             return Err(anyhow!("field element out of range"));
         }
         Ok(Field(v))
@@ -514,7 +537,7 @@ impl<'de> Deserialize<'de> for Field {
 
 impl From<NoteAmount> for Field {
     fn from(value: NoteAmount) -> Self {
-        // `u64` is always < BN254 modulus.
+        // `u64` is below every supported modulus.
         Field(U256::from(value.0))
     }
 }
@@ -530,82 +553,6 @@ impl TryFrom<Field> for NoteAmount {
         Ok(NoteAmount::from(u128::from_le_bytes(
             le[..16].try_into().expect("16-byte slice"),
         )))
-    }
-}
-
-impl TryFrom<ExtAmount> for Field {
-    type Error = anyhow::Error;
-
-    fn try_from(value: ExtAmount) -> Result<Self> {
-        let m = Field::modulus();
-        if value.0 >= 0 {
-            let v = U256::from(
-                u128::try_from(value.0).map_err(|_| anyhow!("ext amount out of range"))?,
-            );
-            // For i128, v is always < modulus in practice; keep a guard for
-            // completeness.
-            if v >= m {
-                return Err(anyhow!("ext amount out of field range"));
-            }
-            return Ok(Field(v));
-        }
-
-        // Negative mapping: FE(x) = p - |x|
-        let abs: u128 = value.0.unsigned_abs();
-        let abs_u256 = U256::from(abs);
-        if abs_u256 >= m {
-            return Err(anyhow!("ext amount abs out of field range"));
-        }
-        let v = m
-            .checked_sub(abs_u256)
-            .expect("Field negative mapping underflow");
-        Ok(Field(v))
-    }
-}
-
-impl Add for Field {
-    type Output = Field;
-
-    fn add(self, rhs: Self) -> Self::Output {
-        let m = Field::modulus();
-        let mut v = self.0.checked_add(rhs.0).expect("Field addition overflow");
-        if v >= m {
-            v = v.checked_sub(m).expect("Field reduction underflow");
-        }
-        Field(v)
-    }
-}
-
-impl AddAssign for Field {
-    fn add_assign(&mut self, rhs: Self) {
-        *self = Self::add(*self, rhs);
-    }
-}
-
-impl Sub for Field {
-    type Output = Field;
-
-    fn sub(self, rhs: Self) -> Self::Output {
-        let m = Field::modulus();
-        if self.0 >= rhs.0 {
-            Field(
-                self.0
-                    .checked_sub(rhs.0)
-                    .expect("Field subtraction underflow"),
-            )
-        } else {
-            let diff = rhs
-                .0
-                .checked_sub(self.0)
-                .expect("Field subtraction underflow");
-            Field(m.checked_sub(diff).expect("Field reduction underflow"))
-        }
-    }
-}
-
-impl SubAssign for Field {
-    fn sub_assign(&mut self, rhs: Self) {
-        *self = Self::sub(*self, rhs);
     }
 }
 
@@ -767,7 +714,7 @@ mod tests {
 
     #[test]
     fn field_hex_roundtrip_and_range_check() -> Result<()> {
-        let f = Field::try_from(ExtAmount(5))?;
+        let f = ExtAmount(5).to_field(Curve::Bn254)?;
         let s = f.to_0x_hex_be();
         let parsed = Field::from_0x_hex_be(&s)?;
         assert_eq!(f, parsed);
@@ -778,13 +725,13 @@ mod tests {
         assert_eq!(z, Field(U256::from(0u64)));
 
         // p-1 is valid.
-        let p = Field::modulus();
+        let p = Field::modulus(Curve::Bn254);
         let pm1 = Field(p - U256::from(1u64));
         let pm1_roundtrip = Field::from_0x_hex_be(&pm1.to_0x_hex_be())?;
         assert_eq!(pm1_roundtrip, pm1);
 
         // Modulus itself is out of range (field elements must be < p).
-        let mod_hex = encode_0x_hex(&BN254_MODULUS_BE);
+        let mod_hex = encode_0x_hex(&Curve::Bn254.fr_modulus_be());
         assert!(Field::from_0x_hex_be(&mod_hex).is_err());
         Ok(())
     }
@@ -793,42 +740,13 @@ mod tests {
     fn field_try_from_ext_amount_negative_mapping_matches_js() -> Result<()> {
         // JS toFieldElement(-1) => p - 1
         let one = U256::from(1u64);
-        let p = Field::modulus();
+        let p = Field::modulus(Curve::Bn254);
 
-        let fe_neg1 = Field::try_from(ExtAmount(-1))?;
+        let fe_neg1 = ExtAmount(-1).to_field(Curve::Bn254)?;
         assert_eq!(U256::from(fe_neg1), p - one);
 
-        let fe_zero = Field::try_from(ExtAmount(0))?;
+        let fe_zero = ExtAmount(0).to_field(Curve::Bn254)?;
         assert_eq!(U256::from(fe_zero), U256::from(0u64));
-        Ok(())
-    }
-
-    #[test]
-    fn field_add_sub_are_modular() -> Result<()> {
-        let p = Field::modulus();
-        let one = Field(U256::from(1u64));
-        let pm1 = Field(p - U256::from(1u64));
-
-        assert_eq!(pm1 + one, Field(U256::from(0u64)));
-        assert_eq!(Field(U256::from(0u64)) - one, pm1);
-        Ok(())
-    }
-
-    #[test]
-    fn field_add_sub_edge_cases() -> Result<()> {
-        let p = Field::modulus();
-        let one = Field(U256::from(1u64));
-        let two = Field(U256::from(2u64));
-        let zero = Field(U256::from(0u64));
-        let pm1 = Field(p - U256::from(1u64));
-        let pm2 = Field(p - U256::from(2u64));
-        let pm4 = Field(p - U256::from(4u64));
-
-        assert_eq!(zero + zero, zero);
-        assert_eq!(zero - zero, zero);
-        assert_eq!(pm1 + pm1, pm2);
-        assert_eq!(one - pm1, two);
-        assert_eq!(pm2 + pm2, pm4);
         Ok(())
     }
 
@@ -841,18 +759,18 @@ mod tests {
         assert_eq!(U256::from(nmax), U256::from(u128::MAX));
 
         // ExtAmount maps signed values into the field.
-        let p = Field::modulus();
-        let e0 = Field::try_from(ExtAmount(0))?;
+        let p = Field::modulus(Curve::Bn254);
+        let e0 = ExtAmount(0).to_field(Curve::Bn254)?;
         assert_eq!(U256::from(e0), U256::from(0u64));
 
-        let epos = Field::try_from(ExtAmount(123))?;
+        let epos = ExtAmount(123).to_field(Curve::Bn254)?;
         assert_eq!(U256::from(epos), U256::from(123u64));
 
-        let eneg = Field::try_from(ExtAmount(-123))?;
+        let eneg = ExtAmount(-123).to_field(Curve::Bn254)?;
         assert_eq!(U256::from(eneg), p - U256::from(123u64));
 
         // i128::MIN maps to p - 2^127.
-        let emin = Field::try_from(ExtAmount(i128::MIN))?;
+        let emin = ExtAmount(i128::MIN).to_field(Curve::Bn254)?;
         let abs = U256::from(1u128 << 127);
         assert_eq!(U256::from(emin), p - abs);
         Ok(())
@@ -860,7 +778,7 @@ mod tests {
 
     #[test]
     fn field_try_from_le_bytes_roundtrip() -> Result<()> {
-        let f = Field::try_from(ExtAmount(-123))?;
+        let f = ExtAmount(-123).to_field(Curve::Bn254)?;
         let le = f.to_le_bytes();
         let parsed = Field::try_from_le_bytes(le)?;
         assert_eq!(parsed, f);
@@ -868,27 +786,22 @@ mod tests {
     }
 
     #[test]
-    fn bn254_prime_matches_modulus() {
-        assert_eq!(BN254_PRIME, Field::modulus());
-    }
-
-    #[test]
     fn field_from_le_bytes_mod_order_reduces_correctly() -> Result<()> {
         // A value one greater than the prime should reduce to 1.
-        let p_plus_one = BN254_PRIME + U256::from(1u64);
-        let le = p_plus_one.to_little_endian();
-        let f = Field::from_le_bytes_mod_order(le);
+        let p = Field::modulus(Curve::Bn254);
+        let le = (p + U256::from(1u64)).to_little_endian();
+        let f = Field::from_le_bytes_mod_order(le, Curve::Bn254);
         assert_eq!(f, Field::ONE);
 
         // A value equal to the prime should reduce to 0.
-        let le = BN254_PRIME.to_little_endian();
-        let f = Field::from_le_bytes_mod_order(le);
+        let le = p.to_little_endian();
+        let f = Field::from_le_bytes_mod_order(le, Curve::Bn254);
         assert_eq!(f, Field::ZERO);
 
         // A value below the prime should remain unchanged.
         let small = U256::from(42u64);
         let le = small.to_little_endian();
-        let f = Field::from_le_bytes_mod_order(le);
+        let f = Field::from_le_bytes_mod_order(le, Curve::Bn254);
         assert_eq!(U256::from(f), small);
 
         Ok(())
@@ -923,7 +836,7 @@ mod tests {
         }
 
         // Field as BLOB(32).
-        let f = Field::try_from(ExtAmount(-1))?;
+        let f = ExtAmount(-1).to_field(Curve::Bn254)?;
         let out = f.to_sql()?;
         match out {
             rusqlite::types::ToSqlOutput::Owned(Value::Blob(b)) => {

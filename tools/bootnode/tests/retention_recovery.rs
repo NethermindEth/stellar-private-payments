@@ -13,7 +13,7 @@ use std::{
 use stellar_private_payments::{
     Client, LocalStorage, Storage, StorageHandle,
     chain::EventChain,
-    types::{ContractConfig, Field, KeyDerivationSignature, NoteAmount},
+    types::{ContractConfig, Curve, Field, KeyDerivationSignature, NoteAmount},
     zk::{crypto, encryption},
 };
 use stellar_xdr::{
@@ -104,12 +104,14 @@ async fn recover_deposit(extra_pools: bool, port: u16) {
     }
     let signature = KeyDerivationSignature(vec![1; 64]);
     let (note_keys, enc_keys) =
-        encryption::derive_encryption_and_note_keypairs(signature.clone()).expect("keys");
-    let membership =
-        encryption::derive_membership_blinding(&signature, "testnet").expect("membership");
+        encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature.clone())
+            .expect("keys");
+    let membership = encryption::derive_membership_blinding(Curve::Bn254, &signature, "testnet")
+        .expect("membership");
     let amount = NoteAmount::from(5);
     let blinding = Field::from(NoteAmount::from(7));
     let commitment = crypto::compute_commitment(
+        Curve::Bn254,
         &Field::from(amount).to_le_bytes(),
         note_keys.public.as_ref(),
         &blinding.to_le_bytes(),
@@ -240,6 +242,7 @@ async fn recover_deposit(extra_pools: bool, port: u16) {
                 .save_private_keys(
                     "GTESTACCOUNT",
                     &config.kdf_domain,
+                    config.curve,
                     &note_keys,
                     &enc_keys,
                     &membership,
@@ -268,6 +271,7 @@ async fn recover_deposit(extra_pools: bool, port: u16) {
                 &config.pools[0].pool_contract_id,
                 "GTESTACCOUNT",
                 &config.kdf_domain,
+                config.curve,
             )
             .await
             .expect("notes");
@@ -277,6 +281,7 @@ async fn recover_deposit(extra_pools: bool, port: u16) {
             .list_portfolio_balances(
                 "GTESTACCOUNT",
                 &config.kdf_domain,
+                config.curve,
                 &config.portfolio_pools(),
             )
             .await

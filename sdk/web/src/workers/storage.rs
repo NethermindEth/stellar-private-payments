@@ -23,12 +23,12 @@ use stellar_private_payments::{
     state::{SqliteStorage, process_local_state_batch},
     transact::{BuildTransactParams, TransactRequest, build_transact_params},
     types::{
-        AspMembershipSync, ContractConfig, ContractsEventData, EncryptionKeyPair,
+        AspMembershipSync, ContractConfig, ContractsEventData, Curve, EncryptionKeyPair,
         EncryptionPublicKey, Field, NoteKeyOwnerLookup, NoteKeyPair, NotePublicKey,
         OperationalFeedItem, PortfolioBalance, PortfolioPoolEntry, RecipientLookup, Sensitive,
         SyncMetadata, UserNoteSummary, UserOperation,
     },
-    zk::{crypto::asp_membership_leaf, flows::TransactParams},
+    zk::flows::TransactParams,
 };
 use tracing::Instrument;
 use wasm_bindgen::prelude::*;
@@ -107,13 +107,6 @@ pub(crate) struct DisclaimerStatePayload {
     accepted: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AdminASPRequest {
-    membership_blinding: Field,
-    pubkey: NotePublicKey,
-}
-
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) enum StorageWorkerRequest {
@@ -138,7 +131,14 @@ pub(crate) enum StorageWorkerRequest {
     },
     ClearIndexingCursors,
     ClampLastFullyIndexedLedger(u32),
-    SavePrivateKeys(Address, KdfDomain, NoteKeyPair, EncryptionKeyPair, Field),
+    SavePrivateKeys(
+        Address,
+        KdfDomain,
+        Curve,
+        NoteKeyPair,
+        EncryptionKeyPair,
+        Field,
+    ),
     DisclaimerState(Address),
     AcceptDisclaimer(Address, String),
     GetSetting(String),
@@ -146,12 +146,13 @@ pub(crate) enum StorageWorkerRequest {
         key: String,
         value_json: String,
     },
-    PrivacyKeys(Address, KdfDomain),
-    AspSecret(Address, KdfDomain),
-    UserNotes(Address, KdfDomain, u32),
+    PrivacyKeys(Address, KdfDomain, Curve),
+    AspSecret(Address, KdfDomain, Curve),
+    UserNotes(Address, KdfDomain, Curve, u32),
     PortfolioBalances {
         address: Address,
         kdf_domain: KdfDomain,
+        curve: Curve,
         enabled_pools: Vec<PortfolioPoolEntry>,
     },
     RecordOperation {
@@ -171,11 +172,13 @@ pub(crate) enum StorageWorkerRequest {
     UnspentUserNotes {
         user_address: Address,
         kdf_domain: KdfDomain,
+        curve: Curve,
         pool_contract_id: Address,
     },
     PoolUserNotes {
         user_address: Address,
         kdf_domain: KdfDomain,
+        curve: Curve,
         pool_contract_id: Address,
     },
     RecipientLookup {
@@ -194,7 +197,6 @@ pub(crate) enum StorageWorkerRequest {
     DisclosureInputs(DisclosureInputsRequest),
     Transact(TransactRequest),
     Registration(RegistrationRequest),
-    DeriveASPleaf(AdminASPRequest),
     ConfigureTelemetry(WorkerTelemetryConfig),
     DumpLogs,
     ListPoolGvkEvents {
@@ -234,7 +236,6 @@ pub(crate) enum StorageWorkerResponse {
     DisclosureNotes(Vec<DisclosureInputs>),
     TransactParams(TransactParams),
     RegistrationInputs(RegistrationInputs),
-    DeriveASPleaf(Field),
     Logs(String),
     PoolGvkEvents(Vec<GvkEvent>),
     PoolHasCommitments(Vec<Field>),
@@ -753,6 +754,7 @@ pub(crate) async fn router(req: StorageWorkerRequest) -> Result<StorageWorkerRes
         StorageWorkerRequest::SavePrivateKeys(
             address,
             kdf_domain,
+            curve,
             note_keypair,
             encryption_keypair,
             membership_blinding,
@@ -761,7 +763,7 @@ pub(crate) async fn router(req: StorageWorkerRequest) -> Result<StorageWorkerRes
                 "[{WORKER_NAME}] saving private keys for the account {}",
                 Sensitive(&address)
             );
-            with_storage_mut!(s => s.save_encryption_and_note_keypairs(&address, &kdf_domain, &note_keypair, &encryption_keypair, &membership_blinding)?)?;
+            with_storage_mut!(s => s.save_encryption_and_note_keypairs(&address, &kdf_domain, curve, &note_keypair, &encryption_keypair, &membership_blinding)?)?;
             tracing::trace!(
                 "[{WORKER_NAME}] saved notes, encryption keys, and ASP secret for the account {}",
                 Sensitive(&address)
@@ -801,12 +803,12 @@ pub(crate) async fn router(req: StorageWorkerRequest) -> Result<StorageWorkerRes
             with_storage_mut!(s => s.set_setting_json(&key, &value)?)?;
             StorageWorkerResponse::Saved
         }
-        StorageWorkerRequest::PrivacyKeys(address, kdf_domain) => {
+        StorageWorkerRequest::PrivacyKeys(address, kdf_domain, curve) => {
             tracing::trace!(
                 "[{WORKER_NAME}] fetch privacy keys for the account {}",
                 Sensitive(&address)
             );
-            let opt = with_storage!(s => s.get_private_keys(&address, &kdf_domain)?)?;
+            let opt = with_storage!(s => s.get_private_keys(&address, &kdf_domain, curve)?)?;
             if opt.is_some() {
                 tracing::trace!(
                     "[{WORKER_NAME}] fetched notes and encryption keys for the account {}",
@@ -827,22 +829,22 @@ pub(crate) async fn router(req: StorageWorkerRequest) -> Result<StorageWorkerRes
                 },
             }))
         }
-        StorageWorkerRequest::AspSecret(address, kdf_domain) => {
+        StorageWorkerRequest::AspSecret(address, kdf_domain, curve) => {
             tracing::trace!(
                 "[{WORKER_NAME}] fetch ASP secret for the account {}",
                 Sensitive(&address)
             );
-            let opt = with_storage!(s => s.get_private_keys(&address, &kdf_domain)?)?;
+            let opt = with_storage!(s => s.get_private_keys(&address, &kdf_domain, curve)?)?;
             StorageWorkerResponse::AspSecret(opt.map(|keys| AspSecret {
                 membership_blinding: keys.membership_blinding,
             }))
         }
-        StorageWorkerRequest::UserNotes(address, kdf_domain, limit) => {
+        StorageWorkerRequest::UserNotes(address, kdf_domain, curve, limit) => {
             tracing::trace!(
                 "[{WORKER_NAME}] list user notes for the account {}",
                 Sensitive(&address)
             );
-            let list = with_storage!(s => s.list_user_notes(&address, &kdf_domain, limit)?)?;
+            let list = with_storage!(s => s.list_user_notes(&address, &kdf_domain, curve, limit)?)?;
             tracing::trace!(
                 "[{WORKER_NAME}] fetched {} notes for the account {}",
                 list.len(),
@@ -853,13 +855,14 @@ pub(crate) async fn router(req: StorageWorkerRequest) -> Result<StorageWorkerRes
         StorageWorkerRequest::PortfolioBalances {
             address,
             kdf_domain,
+            curve,
             enabled_pools,
         } => {
             tracing::trace!(
                 "[{WORKER_NAME}] list portfolio balances for the account {}",
                 Sensitive(&address)
             );
-            let list = with_storage!(s => s.list_portfolio_balances(&address, &kdf_domain, &enabled_pools)?)?;
+            let list = with_storage!(s => s.list_portfolio_balances(&address, &kdf_domain, curve, &enabled_pools)?)?;
             StorageWorkerResponse::PortfolioBalances(list)
         }
         StorageWorkerRequest::RecordOperation {
@@ -893,6 +896,7 @@ pub(crate) async fn router(req: StorageWorkerRequest) -> Result<StorageWorkerRes
         StorageWorkerRequest::UnspentUserNotes {
             user_address,
             kdf_domain,
+            curve,
             pool_contract_id,
         } => {
             tracing::trace!(
@@ -900,7 +904,7 @@ pub(crate) async fn router(req: StorageWorkerRequest) -> Result<StorageWorkerRes
                 Sensitive(&user_address)
             );
             let list = with_storage!(s =>
-                s.list_unspent_user_notes(&pool_contract_id, &user_address, &kdf_domain)?
+                s.list_unspent_user_notes(&pool_contract_id, &user_address, &kdf_domain, curve)?
             )?;
             tracing::trace!(
                 "[{WORKER_NAME}] fetched {} unspent notes for the account {}",
@@ -912,6 +916,7 @@ pub(crate) async fn router(req: StorageWorkerRequest) -> Result<StorageWorkerRes
         StorageWorkerRequest::PoolUserNotes {
             user_address,
             kdf_domain,
+            curve,
             pool_contract_id,
         } => {
             tracing::trace!(
@@ -919,7 +924,7 @@ pub(crate) async fn router(req: StorageWorkerRequest) -> Result<StorageWorkerRes
                 Sensitive(&user_address)
             );
             let list = with_storage!(s =>
-                s.list_pool_user_notes(&pool_contract_id, &user_address, &kdf_domain)?
+                s.list_pool_user_notes(&pool_contract_id, &user_address, &kdf_domain, curve)?
             )?;
             tracing::trace!(
                 "[{WORKER_NAME}] fetched {} notes for the account {}",
@@ -983,15 +988,6 @@ pub(crate) async fn router(req: StorageWorkerRequest) -> Result<StorageWorkerRes
                     StorageWorkerResponse::AspMembershipSync(status)
                 }
             })?
-        }
-        StorageWorkerRequest::DeriveASPleaf(AdminASPRequest {
-            membership_blinding,
-            pubkey,
-        }) => {
-            tracing::trace!("[{WORKER_NAME}] derive user leaf from the pubkey for the admin");
-            let user_leaf = asp_membership_leaf(&pubkey, &membership_blinding)?;
-            tracing::trace!("[{WORKER_NAME}] derived user leaf from the pubkey for the admin");
-            StorageWorkerResponse::DeriveASPleaf(user_leaf)
         }
         StorageWorkerRequest::ConfigureTelemetry(config) => {
             let _ = crate::telemetry::set_log_level(&config.level);
@@ -1437,12 +1433,14 @@ impl Storage for StorageBridge {
         pool_contract_id: &str,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
     ) -> Result<Vec<SpendableNote>, Error> {
         match self
             .call(
                 StorageWorkerRequest::UnspentUserNotes {
                     user_address: user_address.to_string(),
                     kdf_domain: kdf_domain.to_string(),
+                    curve,
                     pool_contract_id: pool_contract_id.to_string(),
                 },
                 5_000,
@@ -1468,12 +1466,14 @@ impl Storage for StorageBridge {
         pool_contract_id: &str,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
     ) -> Result<Vec<UserNoteSummary>, Error> {
         match self
             .call(
                 StorageWorkerRequest::PoolUserNotes {
                     user_address: user_address.to_string(),
                     kdf_domain: kdf_domain.to_string(),
+                    curve,
                     pool_contract_id: pool_contract_id.to_string(),
                 },
                 5_000,
@@ -1492,6 +1492,7 @@ impl Storage for StorageBridge {
         &self,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
         enabled_pools: &[PortfolioPoolEntry],
     ) -> Result<Vec<PortfolioBalance>, Error> {
         match self
@@ -1499,6 +1500,7 @@ impl Storage for StorageBridge {
                 StorageWorkerRequest::PortfolioBalances {
                     address: user_address.to_string(),
                     kdf_domain: kdf_domain.to_string(),
+                    curve,
                     enabled_pools: enabled_pools.to_vec(),
                 },
                 5_000,
@@ -1517,6 +1519,7 @@ impl Storage for StorageBridge {
         &self,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
         limit: u32,
     ) -> Result<Vec<UserNoteSummary>, Error> {
         match self
@@ -1524,6 +1527,7 @@ impl Storage for StorageBridge {
                 StorageWorkerRequest::UserNotes(
                     user_address.to_string(),
                     kdf_domain.to_string(),
+                    curve,
                     limit,
                 ),
                 5_000,
@@ -1663,10 +1667,15 @@ impl Storage for StorageBridge {
         &self,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
     ) -> Result<bool, Error> {
         match self
             .call(
-                StorageWorkerRequest::PrivacyKeys(user_address.to_string(), kdf_domain.to_string()),
+                StorageWorkerRequest::PrivacyKeys(
+                    user_address.to_string(),
+                    kdf_domain.to_string(),
+                    curve,
+                ),
                 1_000,
             )
             .await
@@ -1683,6 +1692,7 @@ impl Storage for StorageBridge {
         &self,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
         note_keypair: &NoteKeyPair,
         encryption_keypair: &EncryptionKeyPair,
         membership_blinding: &Field,
@@ -1692,6 +1702,7 @@ impl Storage for StorageBridge {
                 StorageWorkerRequest::SavePrivateKeys(
                     user_address.to_string(),
                     kdf_domain.to_string(),
+                    curve,
                     note_keypair.clone(),
                     encryption_keypair.clone(),
                     *membership_blinding,
@@ -1708,10 +1719,19 @@ impl Storage for StorageBridge {
         }
     }
 
-    async fn asp_secret(&self, user_address: &str, kdf_domain: &str) -> Result<Field, Error> {
+    async fn asp_secret(
+        &self,
+        user_address: &str,
+        kdf_domain: &str,
+        curve: Curve,
+    ) -> Result<Field, Error> {
         match self
             .call(
-                StorageWorkerRequest::AspSecret(user_address.to_string(), kdf_domain.to_string()),
+                StorageWorkerRequest::AspSecret(
+                    user_address.to_string(),
+                    kdf_domain.to_string(),
+                    curve,
+                ),
                 1_000,
             )
             .await
@@ -1732,10 +1752,15 @@ impl Storage for StorageBridge {
         &self,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
     ) -> Result<(NotePublicKey, EncryptionPublicKey), Error> {
         match self
             .call(
-                StorageWorkerRequest::PrivacyKeys(user_address.to_string(), kdf_domain.to_string()),
+                StorageWorkerRequest::PrivacyKeys(
+                    user_address.to_string(),
+                    kdf_domain.to_string(),
+                    curve,
+                ),
                 1_000,
             )
             .await
@@ -1757,8 +1782,9 @@ impl Storage for StorageBridge {
         &self,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
     ) -> Result<NotePublicKey, Error> {
-        Ok(self.privacy_keys(user_address, kdf_domain).await?.0)
+        Ok(self.privacy_keys(user_address, kdf_domain, curve).await?.0)
     }
 
     async fn registered_privacy_keys(

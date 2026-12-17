@@ -50,7 +50,7 @@ use stellar_private_payments::{
     state::database_key::OpenPurpose,
     transact::{PreparedTxPublic, TransactRequest},
     types::{
-        AspMembershipSync, ContractConfig, ContractsEventData, DisclosureReceipt,
+        AspMembershipSync, ContractConfig, ContractsEventData, Curve, DisclosureReceipt,
         EncryptionKeyPair, EncryptionPublicKey, ExtData, Field, NoteKeyOwnerLookup, NoteKeyPair,
         NoteOwnerAddress, NotePublicKey, OperationalFeedItem, PortfolioBalance, PortfolioPoolEntry,
         RecipientLookup, SignedTransaction, SignerAddress, SyncMetadata, UserNoteSummary,
@@ -1222,9 +1222,10 @@ impl Storage for FaultyStorage {
         pool_contract_id: &str,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
     ) -> Result<Vec<SpendableNote>, Error> {
         self.inner
-            .spendable_notes(pool_contract_id, user_address, kdf_domain)
+            .spendable_notes(pool_contract_id, user_address, kdf_domain, curve)
             .await
     }
 
@@ -1233,9 +1234,10 @@ impl Storage for FaultyStorage {
         pool_contract_id: &str,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
     ) -> Result<Vec<UserNoteSummary>, Error> {
         self.inner
-            .notes(pool_contract_id, user_address, kdf_domain)
+            .notes(pool_contract_id, user_address, kdf_domain, curve)
             .await
     }
 
@@ -1243,10 +1245,11 @@ impl Storage for FaultyStorage {
         &self,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
         enabled_pools: &[PortfolioPoolEntry],
     ) -> Result<Vec<PortfolioBalance>, Error> {
         self.inner
-            .list_portfolio_balances(user_address, kdf_domain, enabled_pools)
+            .list_portfolio_balances(user_address, kdf_domain, curve, enabled_pools)
             .await
     }
 
@@ -1254,10 +1257,11 @@ impl Storage for FaultyStorage {
         &self,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
         limit: u32,
     ) -> Result<Vec<UserNoteSummary>, Error> {
         self.inner
-            .list_user_notes(user_address, kdf_domain, limit)
+            .list_user_notes(user_address, kdf_domain, curve, limit)
             .await
     }
 
@@ -1320,9 +1324,10 @@ impl Storage for FaultyStorage {
         &self,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
     ) -> Result<bool, Error> {
         self.inner
-            .privacy_keys_exist(user_address, kdf_domain)
+            .privacy_keys_exist(user_address, kdf_domain, curve)
             .await
     }
 
@@ -1330,6 +1335,7 @@ impl Storage for FaultyStorage {
         &self,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
         note_keypair: &NoteKeyPair,
         encryption_keypair: &EncryptionKeyPair,
         membership_blinding: &Field,
@@ -1338,6 +1344,7 @@ impl Storage for FaultyStorage {
             .save_private_keys(
                 user_address,
                 kdf_domain,
+                curve,
                 note_keypair,
                 encryption_keypair,
                 membership_blinding,
@@ -1345,16 +1352,24 @@ impl Storage for FaultyStorage {
             .await
     }
 
-    async fn asp_secret(&self, user_address: &str, kdf_domain: &str) -> Result<Field, Error> {
-        self.inner.asp_secret(user_address, kdf_domain).await
+    async fn asp_secret(
+        &self,
+        user_address: &str,
+        kdf_domain: &str,
+        curve: Curve,
+    ) -> Result<Field, Error> {
+        self.inner.asp_secret(user_address, kdf_domain, curve).await
     }
 
     async fn privacy_keys(
         &self,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
     ) -> Result<(NotePublicKey, EncryptionPublicKey), Error> {
-        self.inner.privacy_keys(user_address, kdf_domain).await
+        self.inner
+            .privacy_keys(user_address, kdf_domain, curve)
+            .await
     }
 
     async fn registered_privacy_keys(

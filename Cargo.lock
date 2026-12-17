@@ -5467,7 +5467,6 @@ dependencies = [
  "sqlite-wasm-rs",
  "sqlite-wasm-vfs",
  "stellar-private-payments",
- "stellar-private-payments-zk",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -5491,6 +5490,7 @@ dependencies = [
  "postcard",
  "ruint",
  "serde",
+ "serde_json",
  "taceo-poseidon2",
 ]
 

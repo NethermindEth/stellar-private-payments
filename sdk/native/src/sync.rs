@@ -928,6 +928,7 @@ mod tests {
     const TEST_CONFIG_JSON: &str = r#"{
         "network": "test",
         "kdf_domain": "tests",
+        "curve": "bn254",
         "deployer": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
         "admin": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
         "asp_membership": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
@@ -1182,6 +1183,7 @@ mod tests {
             "network": "test",
             "networkPassphrase": "Test SDF Network ; September 2015",
             "kdf_domain": "tests",
+            "curve": "bn254",
             "deployer": "GDEPLOYER",
             "admin": "GADMIN",
             "asp_membership": "CMEMBERSHIP",
@@ -2129,7 +2131,7 @@ mod tests {
         use crate::{
             Client, LocalSigner, SignerHandle,
             chain::field_to_scval_u256,
-            types::{Field, NoteAmount, NoteOwnerAddress, SignerAddress},
+            types::{Curve, Field, NoteAmount, NoteOwnerAddress, SignerAddress},
             zk::{crypto::compute_commitment, encryption},
         };
         use stellar_xdr::{self as xdr, WriteXdr};
@@ -2160,8 +2162,9 @@ mod tests {
 
         // The forged note, built from the victim's public keys only.
         let forged_amount = NoteAmount::from(1_000_000_000u128);
-        let blinding = encryption::generate_random_blinding().expect("blinding");
+        let blinding = encryption::generate_random_blinding(Curve::Bn254).expect("blinding");
         let commitment: [u8; 32] = compute_commitment(
+            Curve::Bn254,
             &Field::from(forged_amount).to_le_bytes(),
             note_public_key.as_ref(),
             &blinding.to_le_bytes(),

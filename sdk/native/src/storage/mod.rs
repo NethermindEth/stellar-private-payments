@@ -6,7 +6,7 @@ use crate::{
     planner::SpendableNote,
     state::{SqliteStorage, StoredPrivateKeys},
     types::{
-        ContractConfig, EncryptionKeyPair, EncryptionPublicKey, Field, NoteKeyOwnerLookup,
+        ContractConfig, Curve, EncryptionKeyPair, EncryptionPublicKey, Field, NoteKeyOwnerLookup,
         NoteKeyPair, NotePublicKey, OperationalFeedItem, PortfolioBalance, PortfolioPoolEntry,
         RecipientLookup, UserNoteSummary,
     },
@@ -39,9 +39,10 @@ pub(crate) fn map_private_keys(
     storage: &SqliteStorage,
     user_address: &str,
     kdf_domain: &str,
+    curve: Curve,
 ) -> Result<StoredPrivateKeys, Error> {
     storage
-        .get_private_keys(user_address, kdf_domain)?
+        .get_private_keys(user_address, kdf_domain, curve)?
         .ok_or_else(|| Error::PrivacyKeysNotFound {
             user_address: user_address.to_string(),
         })
@@ -52,9 +53,10 @@ pub(crate) fn spendable_notes_from_storage(
     pool_contract_id: &str,
     user_address: &str,
     kdf_domain: &str,
+    curve: Curve,
 ) -> Result<Vec<SpendableNote>, Error> {
     Ok(storage
-        .list_unspent_user_notes(pool_contract_id, user_address, kdf_domain)?
+        .list_unspent_user_notes(pool_contract_id, user_address, kdf_domain, curve)?
         .into_iter()
         .map(|n| SpendableNote {
             commitment: n.id,
@@ -68,26 +70,29 @@ pub(crate) fn pool_notes_from_storage(
     pool_contract_id: &str,
     user_address: &str,
     kdf_domain: &str,
+    curve: Curve,
 ) -> Result<Vec<UserNoteSummary>, Error> {
-    Ok(storage.list_pool_user_notes(pool_contract_id, user_address, kdf_domain)?)
+    Ok(storage.list_pool_user_notes(pool_contract_id, user_address, kdf_domain, curve)?)
 }
 
 pub(crate) fn portfolio_balances_from_storage(
     storage: &SqliteStorage,
     user_address: &str,
     kdf_domain: &str,
+    curve: Curve,
     enabled_pools: &[PortfolioPoolEntry],
 ) -> Result<Vec<PortfolioBalance>, Error> {
-    Ok(storage.list_portfolio_balances(user_address, kdf_domain, enabled_pools)?)
+    Ok(storage.list_portfolio_balances(user_address, kdf_domain, curve, enabled_pools)?)
 }
 
 pub(crate) fn user_notes_from_storage(
     storage: &SqliteStorage,
     user_address: &str,
     kdf_domain: &str,
+    curve: Curve,
     limit: u32,
 ) -> Result<Vec<UserNoteSummary>, Error> {
-    Ok(storage.list_user_notes(user_address, kdf_domain, limit)?)
+    Ok(storage.list_user_notes(user_address, kdf_domain, curve, limit)?)
 }
 
 pub(crate) fn operational_feed_from_storage(
@@ -116,8 +121,9 @@ pub(crate) fn note_key_owner_lookup_from_storage(
 
 /// Wallet reads and sync lifecycle for [`crate::pool::PrivatePool`].
 ///
-/// A `kdf_domain` argument takes [`ContractConfig::key_derivation_message`],
-/// the key [`crate::Account`] stores privacy keys under.
+/// A `kdf_domain` argument takes [`ContractConfig::key_derivation_message`]
+/// and a `curve` argument [`ContractConfig::curve`]: together with the
+/// address, they are the key [`crate::Account`] stores privacy keys under.
 #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
 pub trait Storage: crate::chain::ContractDataStorage {
@@ -131,6 +137,7 @@ pub trait Storage: crate::chain::ContractDataStorage {
         pool_contract_id: &str,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
     ) -> Result<Vec<SpendableNote>, Error>;
 
     async fn notes(
@@ -138,12 +145,14 @@ pub trait Storage: crate::chain::ContractDataStorage {
         pool_contract_id: &str,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
     ) -> Result<Vec<UserNoteSummary>, Error>;
 
     async fn list_portfolio_balances(
         &self,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
         enabled_pools: &[PortfolioPoolEntry],
     ) -> Result<Vec<PortfolioBalance>, Error>;
 
@@ -151,6 +160,7 @@ pub trait Storage: crate::chain::ContractDataStorage {
         &self,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
         limit: u32,
     ) -> Result<Vec<UserNoteSummary>, Error>;
 
@@ -188,8 +198,12 @@ pub trait Storage: crate::chain::ContractDataStorage {
 
     /// Whether privacy keys are already stored for `user_address` under
     /// `kdf_domain`.
-    async fn privacy_keys_exist(&self, user_address: &str, kdf_domain: &str)
-    -> Result<bool, Error>;
+    async fn privacy_keys_exist(
+        &self,
+        user_address: &str,
+        kdf_domain: &str,
+        curve: Curve,
+    ) -> Result<bool, Error>;
 
     /// Persist freshly derived private keys for `user_address` under
     /// `kdf_domain`.
@@ -197,25 +211,33 @@ pub trait Storage: crate::chain::ContractDataStorage {
         &self,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
         note_keypair: &NoteKeyPair,
         encryption_keypair: &EncryptionKeyPair,
         membership_blinding: &Field,
     ) -> Result<(), Error>;
 
-    async fn asp_secret(&self, user_address: &str, kdf_domain: &str) -> Result<Field, Error>;
+    async fn asp_secret(
+        &self,
+        user_address: &str,
+        kdf_domain: &str,
+        curve: Curve,
+    ) -> Result<Field, Error>;
 
     async fn privacy_keys(
         &self,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
     ) -> Result<(NotePublicKey, EncryptionPublicKey), Error>;
 
     async fn user_note_pubkey(
         &self,
         user_address: &str,
         kdf_domain: &str,
+        curve: Curve,
     ) -> Result<NotePublicKey, Error> {
-        Ok(self.privacy_keys(user_address, kdf_domain).await?.0)
+        Ok(self.privacy_keys(user_address, kdf_domain, curve).await?.0)
     }
 
     async fn registered_privacy_keys(
@@ -297,7 +319,8 @@ mod tests {
         set_reveal_sensitive(false);
         let storage = SqliteStorage::connect_in_memory().expect("in-memory storage");
 
-        let err = map_private_keys(&storage, ADDRESS, "tests").expect_err("no keys are stored");
+        let err = map_private_keys(&storage, ADDRESS, "tests", crate::types::Curve::Bn254)
+            .expect_err("no keys are stored");
         let rendered = err.to_string();
 
         assert!(!rendered.contains(ADDRESS), "address leaked: {rendered}");

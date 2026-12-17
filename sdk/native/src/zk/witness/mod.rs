@@ -6,7 +6,7 @@
 //! `wasm32-unknown-unknown`.
 
 use anyhow::{Context as _, Result, bail, ensure};
-use ark_ff::{BigInteger as _, Field as _, PrimeField as _};
+use ark_ff::BigInteger as _;
 use ruint::aliases::U256;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -15,17 +15,13 @@ use std::{
     vec::Vec,
 };
 use zk_primitives::{
-    Bn254, ProvingCurve,
-    witness::{Graph, calculate_witness, init_graph, modulus},
+    Curve, ProvingCurve, with_curve,
+    witness::{BlackBoxFunction, Graph, WitnessField, calculate_witness, init_graph, modulus},
 };
-
-type BbfFr = <Bn254 as ProvingCurve>::Fr;
-type BlackBoxFunction = zk_primitives::witness::BlackBoxFunction<BbfFr>;
 
 /// Witness calculator backed by a `circom-witness-rs` operation graph.
 pub struct WitnessCalculator {
-    graph: Graph<BbfFr>,
-    bbfs: HashMap<String, BlackBoxFunction>,
+    evaluator: Box<dyn Evaluate>,
     /// Every input name the graph declares, by fnv1a hash.
     ///
     /// A bus input is declared under several names that cover the same
@@ -54,10 +50,42 @@ impl InputSpan {
     }
 }
 
+/// Graph evaluation over the scalar field of one curve.
+trait Evaluate: Send + Sync {
+    fn modulus(&self) -> U256;
+    fn signal_count(&self) -> usize;
+    fn evaluate(&self, inputs: HashMap<String, Vec<U256>>) -> Result<Vec<U256>>;
+}
+
+struct Evaluator<F: WitnessField> {
+    graph: Graph<F>,
+    bbfs: HashMap<String, BlackBoxFunction<F>>,
+}
+
+impl<F: WitnessField> Evaluate for Evaluator<F> {
+    fn modulus(&self) -> U256 {
+        modulus::<F>()
+    }
+
+    fn signal_count(&self) -> usize {
+        self.graph.signals.len()
+    }
+
+    fn evaluate(&self, inputs: HashMap<String, Vec<U256>>) -> Result<Vec<U256>> {
+        calculate_witness(inputs, &self.graph, Some(&self.bbfs))
+            .map_err(|e| anyhow::anyhow!("Witness calculation failed: {e}"))
+    }
+}
+
 impl WitnessCalculator {
-    /// Build a calculator from a serialized operation-graph blob.
-    pub fn from_graph(graph_bytes: &[u8]) -> Result<WitnessCalculator> {
-        let graph = init_graph(graph_bytes)
+    /// Build a calculator from a serialized operation-graph blob generated for
+    /// `curve`'s scalar field.
+    pub fn from_graph(curve: Curve, graph_bytes: &[u8]) -> Result<WitnessCalculator> {
+        with_curve!(curve, C => Self::from_graph_over::<C>(graph_bytes))
+    }
+
+    fn from_graph_over<C: ProvingCurve>(graph_bytes: &[u8]) -> Result<WitnessCalculator> {
+        let graph = init_graph::<C::Fr>(graph_bytes)
             .map_err(|e| anyhow::anyhow!("Failed to load witness graph: {e}"))?;
         // `input_mapping` is circom's open-addressing hash table. A slot is
         // empty when its signal id is 0, the same test circom's own
@@ -76,8 +104,10 @@ impl WitnessCalculator {
             .collect::<Result<HashMap<_, _>>>()?;
         let inputs_end = inputs.values().map(|span| span.end).max().unwrap_or(0);
         Ok(WitnessCalculator {
-            graph,
-            bbfs: circomlib_black_box_functions(),
+            evaluator: Box::new(Evaluator {
+                graph,
+                bbfs: circomlib_black_box_functions(),
+            }),
             inputs,
             inputs_end,
         })
@@ -89,11 +119,9 @@ impl WitnessCalculator {
     /// The inputs must assign every input signal of the circuit exactly once.
     /// See [`WitnessCalculator::check_inputs`].
     pub fn compute_witness(&self, inputs_json: &str) -> Result<Vec<u8>> {
-        let inputs = parse_inputs(inputs_json)?;
+        let inputs = parse_inputs(inputs_json, self.evaluator.modulus())?;
         self.check_inputs(&inputs)?;
-        let witness = calculate_witness(inputs, &self.graph, Some(&self.bbfs))
-            .map_err(|e| anyhow::anyhow!("Witness calculation failed: {e}"))?;
-        Ok(witness_to_bytes(&witness))
+        Ok(witness_to_bytes(&self.evaluator.evaluate(inputs)?))
     }
 
     /// Reject inputs the graph evaluator would not report itself, or not by
@@ -216,7 +244,7 @@ impl WitnessCalculator {
 
     /// Number of field elements in the computed witness.
     pub fn witness_size(&self) -> usize {
-        self.graph.signals.len()
+        self.evaluator.signal_count()
     }
 }
 
@@ -224,20 +252,20 @@ impl WitnessCalculator {
 /// `bbf_*` hints injected into circomlib during graph generation
 /// (`inject_black_box_hints` in `tools/circuit-compiler`). These implement the
 /// non-quadratic (`<--`) assignments the graph cannot express directly.
-fn circomlib_black_box_functions() -> HashMap<String, BlackBoxFunction> {
-    let mut bbfs: HashMap<String, BlackBoxFunction> = HashMap::new();
+fn circomlib_black_box_functions<F: WitnessField>() -> HashMap<String, BlackBoxFunction<F>> {
+    let mut bbfs: HashMap<String, BlackBoxFunction<F>> = HashMap::new();
 
     // `bbf_inv(in) = in != 0 ? 1/in : 0` — circomlib `IsZero`.
-    let bbf_inv: BlackBoxFunction =
-        Arc::new(|params: &[BbfFr]| params[0].inverse().unwrap_or_else(|| BbfFr::from(0u64)));
+    let bbf_inv: BlackBoxFunction<F> =
+        Arc::new(|params: &[F]| params[0].inverse().unwrap_or_else(|| F::from(0u64)));
     bbfs.insert(String::from("bbf_inv"), bbf_inv);
 
     // `bbf_bit(in, bit) = (in >> bit) & 1` — circomlib `Num2Bits`.
-    let bbf_bit: BlackBoxFunction = Arc::new(|params: &[BbfFr]| {
+    let bbf_bit: BlackBoxFunction<F> = Arc::new(|params: &[F]| {
         let value = params[0].into_bigint();
         let bit_index = usize::try_from(params[1].into_bigint().as_ref()[0])
             .expect("bbf_bit index fits in usize");
-        BbfFr::from(u64::from(value.get_bit(bit_index)))
+        F::from(u64::from(value.get_bit(bit_index)))
     });
     bbfs.insert(String::from("bbf_bit"), bbf_bit);
 
@@ -250,7 +278,7 @@ fn circomlib_black_box_functions() -> HashMap<String, BlackBoxFunction> {
 /// The prover already emits each signal flat — a hex string or a flat array of
 /// hex strings (`prover::types::InputValue`) — so we parse straight into field
 /// elements without the multi-dimensional flattening the wasm path performs.
-fn parse_inputs(inputs_json: &str) -> Result<HashMap<String, Vec<U256>>> {
+fn parse_inputs(inputs_json: &str, modulus: U256) -> Result<HashMap<String, Vec<U256>>> {
     use serde_json::Value;
 
     let value: Value = serde_json::from_str(inputs_json).context("Invalid JSON")?;
@@ -259,11 +287,11 @@ fn parse_inputs(inputs_json: &str) -> Result<HashMap<String, Vec<U256>>> {
     let mut out = HashMap::with_capacity(obj.len());
     for (key, val) in obj {
         let values = match val {
-            Value::String(s) => vec![parse_field(s)?],
+            Value::String(s) => vec![parse_field(s, modulus)?],
             Value::Array(items) => items
                 .iter()
                 .map(|item| match item {
-                    Value::String(s) => parse_field(s),
+                    Value::String(s) => parse_field(s, modulus),
                     other => bail!("signal {key} has a non-string element: {other}"),
                 })
                 .collect::<Result<Vec<_>>>()?,
@@ -286,8 +314,8 @@ fn fnv1a(s: &str) -> u64 {
 }
 
 /// Parse one field element from a decimal or `0x`-prefixed hex string,
-/// rejecting anything outside the BN254 scalar field.
-fn parse_field(s: &str) -> Result<U256> {
+/// rejecting anything not below `modulus`.
+fn parse_field(s: &str, modulus: U256) -> Result<U256> {
     let s = s.trim();
     let value = match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
         Some(hex) => U256::from_str_radix(hex, 16),
@@ -295,7 +323,7 @@ fn parse_field(s: &str) -> Result<U256> {
     }
     .map_err(|e| anyhow::anyhow!("invalid field element {s:?}: {e}"))?;
     ensure!(
-        value < modulus::<BbfFr>(),
+        value < modulus,
         "witness input exceeds the scalar field modulus"
     );
     Ok(value)
@@ -318,6 +346,14 @@ fn witness_to_bytes(witness: &[U256]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ark_ff::Field as _;
+    use zk_primitives::Bn254;
+
+    type BbfFr = <Bn254 as ProvingCurve>::Fr;
+
+    fn bn254_modulus() -> U256 {
+        modulus::<BbfFr>()
+    }
 
     /// BN254 scalar field modulus, decimal.
     const MODULUS_DEC: &str =
@@ -350,23 +386,32 @@ mod tests {
     #[test]
     fn parse_field_rejects_value_at_or_above_modulus() {
         // p is not a valid field element; p - 1 is the largest valid one.
-        assert!(parse_field(MODULUS_DEC).is_err());
-        assert!(parse_field(MODULUS_MINUS_ONE_DEC).is_ok());
+        assert!(parse_field(MODULUS_DEC, bn254_modulus()).is_err());
+        assert!(parse_field(MODULUS_MINUS_ONE_DEC, bn254_modulus()).is_ok());
     }
 
     #[test]
     fn parse_field_accepts_decimal_and_hex() {
-        assert_eq!(parse_field("255").expect("decimal"), U256::from(255u64));
-        assert_eq!(parse_field("0xff").expect("hex"), U256::from(255u64));
-        assert!(parse_field("-1").is_err());
-        assert!(parse_field("0xnope").is_err());
+        assert_eq!(
+            parse_field("255", bn254_modulus()).expect("decimal"),
+            U256::from(255u64)
+        );
+        assert_eq!(
+            parse_field("0xff", bn254_modulus()).expect("hex"),
+            U256::from(255u64)
+        );
+        assert!(parse_field("-1", bn254_modulus()).is_err());
+        assert!(parse_field("0xnope", bn254_modulus()).is_err());
     }
 
     #[test]
     fn parse_inputs_handles_single_and_flat_array_signals() {
         // Matches the prover's InputValue: Single(hex) and Array(Vec<hex>).
-        let parsed = parse_inputs("{\"root\": \"0x05\", \"inAmount\": [\"0x01\", \"2\"]}")
-            .expect("valid inputs");
+        let parsed = parse_inputs(
+            "{\"root\": \"0x05\", \"inAmount\": [\"0x01\", \"2\"]}",
+            bn254_modulus(),
+        )
+        .expect("valid inputs");
         assert_eq!(parsed["root"], vec![U256::from(5u64)]);
         assert_eq!(parsed["inAmount"], vec![U256::from(1u64), U256::from(2u64)]);
     }
@@ -375,17 +420,17 @@ mod tests {
     fn parse_inputs_rejects_nested_arrays() {
         // The prover never emits nested arrays; reject rather than silently
         // flatten.
-        assert!(parse_inputs("{\"m\": [[1, 2], [3, 4]]}").is_err());
+        assert!(parse_inputs("{\"m\": [[1, 2], [3, 4]]}", bn254_modulus()).is_err());
     }
 
     #[test]
     fn parse_inputs_rejects_non_object() {
-        assert!(parse_inputs("[1, 2, 3]").is_err());
+        assert!(parse_inputs("[1, 2, 3]", bn254_modulus()).is_err());
     }
 
     #[test]
     fn bbf_inv_matches_circom_semantics() {
-        let bbfs = circomlib_black_box_functions();
+        let bbfs = circomlib_black_box_functions::<BbfFr>();
         let inv = &bbfs["bbf_inv"];
 
         // Non-zero inputs map to the field inverse.
@@ -399,7 +444,7 @@ mod tests {
 
     #[test]
     fn bbf_bit_extracts_bits_lsb_first() {
-        let bbfs = circomlib_black_box_functions();
+        let bbfs = circomlib_black_box_functions::<BbfFr>();
         let bit = &bbfs["bbf_bit"];
 
         // 5 = 0b101 -> bit0=1, bit1=0, bit2=1, bit3=0.
@@ -419,7 +464,7 @@ mod tests {
             "/../../deployments/testnet/circuit_keys/policy_tx_2_2.graph.bin"
         );
         let bytes = std::fs::read(path).expect("committed policy_tx_2_2.graph.bin");
-        let calc = WitnessCalculator::from_graph(&bytes).expect("init graph");
+        let calc = WitnessCalculator::from_graph(Curve::Bn254, &bytes).expect("init graph");
         let err = calc
             .compute_witness(r#"{"notARealSignal":"0x01"}"#)
             .expect_err("unknown signal must fail");
@@ -453,8 +498,11 @@ mod tests {
                 continue;
             }
 
-            let calc = WitnessCalculator::from_graph(&std::fs::read(&path).expect("read graph"))
-                .unwrap_or_else(|e| panic!("init {}: {e}", path.display()));
+            let calc = WitnessCalculator::from_graph(
+                Curve::Bn254,
+                &std::fs::read(&path).expect("read graph"),
+            )
+            .unwrap_or_else(|e| panic!("init {}: {e}", path.display()));
             assert!(calc.witness_size() > 1, "{}: empty witness", path.display());
             loaded += 1;
         }
@@ -483,7 +531,7 @@ mod tests {
 
     fn load_graph(path: &str) -> WitnessCalculator {
         let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
-        WitnessCalculator::from_graph(&bytes).expect("init graph")
+        WitnessCalculator::from_graph(Curve::Bn254, &bytes).expect("init graph")
     }
 
     /// Every input signal of `selectiveDisclosure_1`, sized from the graph

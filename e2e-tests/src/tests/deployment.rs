@@ -12,7 +12,7 @@ use pool_core::policy;
 use public_key_registry::PublicKeyRegistry;
 use soroban_sdk::{Address, Env, U256, testutils::Address as _};
 use stellar_private_payments::types::{
-    AssetDescriptor, ContractConfig, GvkMode, PolicyFlags, PoolConfigEntry,
+    AssetDescriptor, ContractConfig, Curve, GvkMode, PolicyFlags, PoolConfigEntry,
 };
 use stellar_xdr::{Limits, WriteXdr};
 
@@ -141,6 +141,7 @@ pub fn config_for(deployment: &Deployment, uri: &str) -> (ContractConfig, PoolCo
         rpc_url: None,
         network: uri.to_string(),
         kdf_domain: "tests".to_string(),
+        curve: Curve::Bn254,
         deployer: strkey(&deployment.admin),
         admin: strkey(&deployment.admin),
         asp_membership: strkey(&deployment.asp_membership),

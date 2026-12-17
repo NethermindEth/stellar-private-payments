@@ -445,6 +445,7 @@ async fn ciphertext_field_oor() -> Result<()> {
         ..PoolOptions::NONE
     };
     let (config, identity) = deploy(&[options]).await?;
+    let curve = config.curve;
     let alice = session((config, identity)).await?;
     let pool = alice.pool()?;
 
@@ -457,7 +458,7 @@ async fn ciphertext_field_oor() -> Result<()> {
         .output_gvk_ciphertexts
         .as_mut()
         .context("view-only pool must encrypt every output note")?;
-    outputs[0].c1 = Field(Field::modulus());
+    outputs[0].c1 = Field(Field::modulus(curve));
 
     let simulated = pool.simulate(&mut prepared).await;
     assert!(

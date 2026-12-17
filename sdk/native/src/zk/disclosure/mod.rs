@@ -11,13 +11,13 @@ use crate::{
         SELECTIVE_DISCLOSURE_4_CIRCUIT, SELECTIVE_DISCLOSURE_4_LEVELS,
         SELECTIVE_DISCLOSURE_4_N_NOTES, Sensitive, correlation_id_or_new,
     },
-    zk::prover::{Prover, verify_proof},
+    zk::prover::{Groth16Prover, verify_proof},
 };
 use anyhow::{Context, Result, anyhow};
 use sha2::{Digest, Sha256};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use web_time::Instant;
-use zk_primitives::{Bn254, ProvingCurve};
+use zk_primitives::{Curve, with_curve};
 
 /// Domain prefix for `ext_context_hash` derivation.
 const CONTEXT_HASH_DOMAIN: &[u8] = b"disclosure-context-v1";
@@ -37,11 +37,12 @@ pub fn vk_hash_hex(vk_bytes: &[u8]) -> String {
 /// Derives the `ext_context_hash` from disclosure context fields.
 ///
 /// The derivation is deterministic and uses SHA-256 over a canonical,
-/// length-delimited encoding of all context fields, reduced modulo the BN254
-/// prime. Both the prover and verifier must use this exact function to stay
-/// in sync.
+/// length-delimited encoding of all context fields, reduced modulo `curve`'s
+/// scalar field. Both the prover and verifier must use this exact function to
+/// stay in sync.
 ///
 /// # Arguments
+/// * `curve` - Curve of the deployment the receipt is for.
 /// * `context` - Disclosure context containing network, pool address,
 ///   authority, purpose, and nonce.
 ///
@@ -51,7 +52,7 @@ pub fn vk_hash_hex(vk_bytes: &[u8]) -> String {
 /// # Errors
 /// Returns an error if context validation fails.
 #[tracing::instrument(level = "debug", skip_all, fields(correlation_id = %correlation_id_or_new(), context_fields = 6usize))]
-pub fn derive_ext_context_hash(context: &DisclosureContext) -> Result<Field> {
+pub fn derive_ext_context_hash(curve: Curve, context: &DisclosureContext) -> Result<Field> {
     context.validate()?;
 
     let mut hasher = Sha256::new();
@@ -71,13 +72,14 @@ pub fn derive_ext_context_hash(context: &DisclosureContext) -> Result<Field> {
     hasher.update(context.context_nonce.to_le_bytes());
 
     let hash: [u8; 32] = hasher.finalize().into();
-    Ok(Field::from_le_bytes_mod_order(hash))
+    Ok(Field::from_le_bytes_mod_order(hash, curve))
 }
 
 /// Verifies that a receipt's `ext_context_hash` is internally consistent with
 /// its declared [`DisclosureContext`].
 ///
 /// # Arguments
+/// * `curve` - Curve of the deployment the receipt is for.
 /// * `receipt` - Receipt to verify.
 ///
 /// # Returns
@@ -85,8 +87,8 @@ pub fn derive_ext_context_hash(context: &DisclosureContext) -> Result<Field> {
 ///
 /// # Errors
 /// Returns an error if the receipt context is invalid.
-pub fn verify_receipt_context(receipt: &DisclosureReceipt) -> Result<bool> {
-    let expected = derive_ext_context_hash(&receipt.context)?;
+pub fn verify_receipt_context(curve: Curve, receipt: &DisclosureReceipt) -> Result<bool> {
+    let expected = derive_ext_context_hash(curve, &receipt.context)?;
     Ok(expected == receipt.public_inputs.ext_context_hash)
 }
 
@@ -437,6 +439,7 @@ pub struct ProvedReceiptProof {
 /// Proves a disclosure witness using the real Groth16 prover.
 ///
 /// # Arguments
+/// * `curve` - Curve the proving key and R1CS were built for.
 /// * `proving_key_bytes` - Serialized compressed Groth16 proving key.
 /// * `r1cs_bytes` - R1CS bytes for the disclosure circuit.
 /// * `witness_bytes` - Witness bytes produced by the circuit witness
@@ -451,12 +454,13 @@ pub struct ProvedReceiptProof {
 /// locally.
 #[tracing::instrument(skip(proving_key_bytes, r1cs_bytes, witness_bytes), fields(correlation_id = %correlation_id_or_new(), stage = "disclosure_proof_generation", pk_size = proving_key_bytes.len(), r1cs_size = r1cs_bytes.len(), witness_size = witness_bytes.len()))]
 pub fn prove_receipt_proof(
+    curve: Curve,
     proving_key_bytes: &[u8],
     r1cs_bytes: &[u8],
     witness_bytes: &[u8],
 ) -> Result<ProvedReceiptProof> {
     let start = Instant::now();
-    let result = Prover::<Bn254>::new(proving_key_bytes, r1cs_bytes)
+    let result = Groth16Prover::new(curve, proving_key_bytes, r1cs_bytes)
         .and_then(|prover| prove_receipt_proof_with_prover(&prover, witness_bytes));
     tracing::debug!(
         elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -468,8 +472,8 @@ pub fn prove_receipt_proof(
 /// Proves a disclosure witness using an existing Groth16 prover.
 ///
 /// This is identical to [`prove_receipt_proof`] but reuses an already
-/// initialised [`Prover`] instance, avoiding the cost of re-deserialising
-/// the proving key and R1CS for each request.
+/// initialised [`Groth16Prover`] instance, avoiding the cost of
+/// re-deserialising the proving key and R1CS for each request.
 ///
 /// # Arguments
 /// * `prover` - Initialised Groth16 prover holding the disclosure circuit
@@ -484,8 +488,8 @@ pub fn prove_receipt_proof(
 /// Returns an error if proving fails, public input extraction fails, or the
 /// generated proof does not verify locally.
 #[tracing::instrument(skip(prover, witness_bytes), fields(correlation_id = %correlation_id_or_new(), stage = "disclosure_proof_generation_cached", witness_size = witness_bytes.len()))]
-pub fn prove_receipt_proof_with_prover<C: ProvingCurve>(
-    prover: &Prover<C>,
+pub fn prove_receipt_proof_with_prover(
+    prover: &Groth16Prover,
     witness_bytes: &[u8],
 ) -> Result<ProvedReceiptProof> {
     let start = Instant::now();
@@ -543,6 +547,7 @@ pub fn validate_and_serialize_receipt_public_inputs(
 /// Verifies the Groth16 proof carried by a disclosure receipt.
 ///
 /// # Arguments
+/// * `curve` - Curve of the verifying key.
 /// * `receipt` - Receipt containing proof bytes and named public inputs.
 /// * `vk_bytes` - Serialized compressed arkworks verifying key.
 /// * `expected_vk_hash` - Verifying-key hash expected by the caller.
@@ -557,6 +562,7 @@ pub fn validate_and_serialize_receipt_public_inputs(
 /// contains malformed proof bytes.
 #[tracing::instrument(skip(receipt, vk_bytes), fields(correlation_id = %correlation_id_or_new(), stage = "disclosure_receipt_proof_verification", circuit_name = %receipt.circuit.name, expected_vk_hash = ?Sensitive(expected_vk_hash)))]
 pub fn verify_receipt_proof(
+    curve: Curve,
     receipt: &DisclosureReceipt,
     vk_bytes: &[u8],
     expected_vk_hash: &str,
@@ -568,7 +574,7 @@ pub fn verify_receipt_proof(
         let circuit = validate_registered_receipt(receipt, expected_vk_hash)?;
         let proof_bytes = receipt.proof_compressed_bytes()?;
         let public_inputs = circuit.public_inputs_bytes(receipt)?;
-        verify_proof::<Bn254>(vk_bytes, &proof_bytes, &public_inputs)
+        with_curve!(curve, C => verify_proof::<C>(vk_bytes, &proof_bytes, &public_inputs))
     })();
     tracing::debug!(
         elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -975,8 +981,8 @@ mod tests {
     #[test]
     fn derive_ext_context_hash_is_deterministic() -> Result<()> {
         let ctx = valid_receipt().context;
-        let a = derive_ext_context_hash(&ctx)?;
-        let b = derive_ext_context_hash(&ctx)?;
+        let a = derive_ext_context_hash(Curve::Bn254, &ctx)?;
+        let b = derive_ext_context_hash(Curve::Bn254, &ctx)?;
         assert_eq!(a, b);
         Ok(())
     }
@@ -984,32 +990,32 @@ mod tests {
     #[test]
     fn derive_ext_context_hash_is_sensitive_to_every_field() -> Result<()> {
         let base = valid_receipt().context;
-        let base_hash = derive_ext_context_hash(&base)?;
+        let base_hash = derive_ext_context_hash(Curve::Bn254, &base)?;
 
         let mut mutated = base.clone();
         mutated.network = "mainnet".to_string();
-        assert_ne!(derive_ext_context_hash(&mutated)?, base_hash);
+        assert_ne!(derive_ext_context_hash(Curve::Bn254, &mutated)?, base_hash);
 
         mutated = base.clone();
         mutated.pool_address =
             "CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB".to_string();
-        assert_ne!(derive_ext_context_hash(&mutated)?, base_hash);
+        assert_ne!(derive_ext_context_hash(Curve::Bn254, &mutated)?, base_hash);
 
         mutated = base.clone();
         mutated.authority_label = "Authority ABC".to_string();
-        assert_ne!(derive_ext_context_hash(&mutated)?, base_hash);
+        assert_ne!(derive_ext_context_hash(Curve::Bn254, &mutated)?, base_hash);
 
         mutated = base.clone();
         mutated.authority_identity_payload_hex = "0xdeadbeef".to_string();
-        assert_ne!(derive_ext_context_hash(&mutated)?, base_hash);
+        assert_ne!(derive_ext_context_hash(Curve::Bn254, &mutated)?, base_hash);
 
         mutated = base.clone();
         mutated.purpose = "aml-check".to_string();
-        assert_ne!(derive_ext_context_hash(&mutated)?, base_hash);
+        assert_ne!(derive_ext_context_hash(Curve::Bn254, &mutated)?, base_hash);
 
         mutated = base.clone();
         mutated.context_nonce = field(99);
-        assert_ne!(derive_ext_context_hash(&mutated)?, base_hash);
+        assert_ne!(derive_ext_context_hash(Curve::Bn254, &mutated)?, base_hash);
 
         Ok(())
     }
@@ -1017,16 +1023,16 @@ mod tests {
     #[test]
     fn verify_receipt_context_succeeds_when_hash_matches() -> Result<()> {
         let mut receipt = valid_receipt();
-        let expected = derive_ext_context_hash(&receipt.context)?;
+        let expected = derive_ext_context_hash(Curve::Bn254, &receipt.context)?;
         receipt.public_inputs.ext_context_hash = expected;
-        assert!(verify_receipt_context(&receipt)?);
+        assert!(verify_receipt_context(Curve::Bn254, &receipt)?);
         Ok(())
     }
 
     #[test]
     fn verify_receipt_context_fails_when_hash_mismatches() -> Result<()> {
         let receipt = valid_receipt();
-        assert!(!verify_receipt_context(&receipt)?);
+        assert!(!verify_receipt_context(Curve::Bn254, &receipt)?);
         Ok(())
     }
 
@@ -1034,7 +1040,7 @@ mod tests {
     fn derive_ext_context_hash_rejects_invalid_context() {
         let mut ctx = valid_receipt().context;
         ctx.network = "".to_string();
-        assert!(derive_ext_context_hash(&ctx).is_err());
+        assert!(derive_ext_context_hash(Curve::Bn254, &ctx).is_err());
     }
 
     #[test]
@@ -1069,7 +1075,7 @@ mod tests {
         let vk_bytes = [1u8, 2, 3];
         let expected_vk_hash = VK_HASH;
 
-        let err = verify_receipt_proof(&receipt, &vk_bytes, expected_vk_hash)
+        let err = verify_receipt_proof(Curve::Bn254, &receipt, &vk_bytes, expected_vk_hash)
             .expect_err("mismatched vk_bytes should fail");
         let msg = format!("{err:#}");
         assert!(
@@ -1096,7 +1102,7 @@ mod tests {
         // serialization and then to the underlying verify_proof. The dummy
         // vk_bytes are not a valid compressed verifying key, so the error must
         // come from the verifier, not from the VK-hash guard.
-        let err = verify_receipt_proof(&receipt, &vk_bytes, &expected_vk_hash)
+        let err = verify_receipt_proof(Curve::Bn254, &receipt, &vk_bytes, &expected_vk_hash)
             .expect_err("dummy vk_bytes should fail proof verification");
         let msg = format!("{err:#}");
         assert!(

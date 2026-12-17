@@ -308,7 +308,11 @@ fn threaded_forks_retain_shared_key() -> Result<()> {
         .expect("fork thread")?;
     assert_eq!(value.as_deref(), Some(MARKER));
     assert!(!futures::executor::block_on(
-        shared_fork.privacy_keys_exist("GTESTACCOUNTWITHNOSTOREDKEYS", "test")
+        shared_fork.privacy_keys_exist(
+            "GTESTACCOUNTWITHNOSTOREDKEYS",
+            "test",
+            crate::types::Curve::Bn254
+        )
     )?);
     Ok(())
 }

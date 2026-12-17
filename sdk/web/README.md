@@ -81,7 +81,7 @@ import init, { AllowlistOperator, BlocklistOperator, PoolAdmin } from 'stellar-p
 await init();
 const tree = AllowlistOperator.open(rpcUrl, contractConfig, contractConfig.asp_membership);
 const { admin, pendingAdmin } = await tree.admin();
-const leaf = AllowlistOperator.deriveUserLeaf(notePublicKey, aspSecret);
+const leaf = tree.deriveUserLeaf(notePublicKey, aspSecret);
 const { envelopeXdr, call } = await tree.insertLeaf(leaf);
 // Each signer of call.source adds a signature to envelopeXdr, then anyone sends it.
 ```
@@ -103,7 +103,8 @@ Migrating:
 
 | Removed | Use |
 | --- | --- |
-| `deriveAspUserLeaf(noteKey, secret)` | `AllowlistOperator.deriveUserLeaf(noteKey, secret)` |
+| `deriveAspUserLeaf(noteKey, secret)` | `tree.deriveUserLeaf(noteKey, secret)` on an `AllowlistOperator` |
+| `AllowlistOperator.deriveUserLeaf(noteKey, secret)` | `tree.deriveUserLeaf(noteKey, secret)` on an `AllowlistOperator` |
 | `client.aspState()` | `client.allowlistOperator(id).state()` and `client.blocklistOperator(id).state()` |
 | `pool.audit(keyHex)` | `client.gvkAuthority(keyHex).audit(poolContractId)` |
 

@@ -307,6 +307,7 @@ pub(crate) mod test_support {
             rpc_url: None,
             network: "Test SDF Network ; September 2015".to_string(),
             kdf_domain: String::new(),
+            curve: crate::types::Curve::Bn254,
             deployer: String::new(),
             admin: String::new(),
             asp_membership: MEMBERSHIP.to_string(),

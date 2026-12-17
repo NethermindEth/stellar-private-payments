@@ -1,15 +1,18 @@
 //! What `build_membership_proof` and `build_pool_inputs` actually cost.
 //!
-//! Both call `MerklePrefixTree::new(depth, &leaves).into_built()` once per
-//! transaction (`sdk/native/src/transact.rs:236` for the ASP membership tree,
-//! `:313` for the pool tree), so the whole prefix is re-hashed every time.
-//! Issue #167 asks how many leaves correspond to how much build time before
-//! deciding whether to build once and append.
+//! Both call `MerklePrefixTree::new(curve, depth, &leaves).into_built()` once
+//! per transaction (`sdk/native/src/transact.rs:236` for the ASP membership
+//! tree, `:313` for the pool tree), so the whole prefix is re-hashed every
+//! time. Issue #167 asks how many leaves correspond to how much build time
+//! before deciding whether to build once and append.
 //!
 //! Depths are the ones the SDK actually uses, not round numbers.
 
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use stellar_private_payments::{types::Field, zk::merkle::MerklePrefixTree};
+use stellar_private_payments::{
+    types::{Curve, Field},
+    zk::merkle::MerklePrefixTree,
+};
 
 /// Distinct leaves. Values do not affect the shape of the work, only the count
 /// does, but making them distinct avoids any chance of a hash cache flattering
@@ -35,7 +38,11 @@ fn bench_build(c: &mut Criterion) {
             let l = leaves(n);
             group.throughput(Throughput::Elements(n.max(1) as u64));
             group.bench_with_input(BenchmarkId::from_parameter(n), &l, |b, l| {
-                b.iter(|| MerklePrefixTree::new(depth, l).expect("new").into_built())
+                b.iter(|| {
+                    MerklePrefixTree::new(Curve::Bn254, depth, l)
+                        .expect("new")
+                        .into_built()
+                })
             });
         }
         group.finish();
@@ -50,7 +57,7 @@ fn bench_new_only(c: &mut Criterion) {
     for n in [0usize, 1_024, 16_384] {
         let l = leaves(n);
         group.bench_with_input(BenchmarkId::from_parameter(n), &l, |b, l| {
-            b.iter(|| MerklePrefixTree::new(20, l).expect("new"))
+            b.iter(|| MerklePrefixTree::new(Curve::Bn254, 20, l).expect("new"))
         });
     }
     group.finish();
@@ -68,10 +75,16 @@ fn bench_append_vs_rebuild(c: &mut Criterion) {
     for n in [256usize, 1_024, 16_384] {
         let all = leaves(n.checked_add(NEW).expect("leaf count"));
         let (old, new) = all.split_at(n);
-        let built = MerklePrefixTree::new(DEPTH, old).expect("new").into_built();
+        let built = MerklePrefixTree::new(Curve::Bn254, DEPTH, old)
+            .expect("new")
+            .into_built();
 
         group.bench_with_input(BenchmarkId::new("rebuild", n), &all, |b, all| {
-            b.iter(|| MerklePrefixTree::new(DEPTH, all).expect("new").into_built())
+            b.iter(|| {
+                MerklePrefixTree::new(Curve::Bn254, DEPTH, all)
+                    .expect("new")
+                    .into_built()
+            })
         });
         group.bench_with_input(BenchmarkId::new("append", n), &new, |b, new| {
             b.iter_batched_ref(

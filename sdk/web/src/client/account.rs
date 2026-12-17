@@ -75,8 +75,8 @@ impl Account {
 
     /// Derive the ASP membership tree leaf for this account's stored keys.
     ///
-    /// For explicit inputs without a session, use the free
-    /// [`derive_asp_user_leaf`](super::derive_asp_user_leaf) export.
+    /// For explicit inputs without a session, use an `AllowlistOperator`'s
+    /// `deriveUserLeaf`.
     #[wasm_bindgen(js_name = deriveAspUserLeaf)]
     pub async fn derive_asp_user_leaf(&self) -> Result<String, JsError> {
         let leaf = self.inner.derive_asp_user_leaf().await.map_err(pool_err)?;

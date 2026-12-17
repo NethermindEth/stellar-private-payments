@@ -88,7 +88,7 @@ pub fn run(config: &CliConfig, command: AllowlistCommands, json: bool) -> Result
         AllowlistCommands::Leaf {
             note_key,
             asp_secret_file,
-        } => leaf(&note_key, &asp_secret_file, json),
+        } => leaf(config, &note_key, &asp_secret_file, json),
         AllowlistCommands::Add { leaf, tree, write } => {
             let leaf = Field::from_str(&leaf).context("parse --leaf")?;
             let network = config.resolve_network()?;
@@ -179,7 +179,7 @@ fn show(config: &CliConfig, tree: Option<&str>, json: bool) -> Result<()> {
     Ok(())
 }
 
-fn leaf(note_key: &str, asp_secret_file: &Path, json: bool) -> Result<()> {
+fn leaf(config: &CliConfig, note_key: &str, asp_secret_file: &Path, json: bool) -> Result<()> {
     let note = NotePublicKey::parse(note_key).context("parse --note-key")?;
     let mut secret = String::new();
     if asp_secret_file == Path::new("-") {
@@ -191,7 +191,7 @@ fn leaf(note_key: &str, asp_secret_file: &Path, json: bool) -> Result<()> {
             .with_context(|| format!("read {}", asp_secret_file.display()))?;
     }
     let blinding = Field::from_str(secret.trim()).context("parse the ASP secret")?;
-    let leaf = derive_asp_user_leaf(&note, &blinding)?.to_string();
+    let leaf = derive_asp_user_leaf(config.deployment.curve, &note, &blinding)?.to_string();
 
     #[derive(Serialize)]
     struct LeafOut {
