@@ -600,6 +600,9 @@ case "$CURVE" in
   bls12-381) CURVE_VARIANT=Bls12_381; CURVE_PRIME=bls12381 ;;
   *) die "unknown --curve '$CURVE' (use bn254 or bls12-381)" ;;
 esac
+# The text of zk_primitives::Curve::warning.
+[[ "$CURVE" != bn254 ]] \
+  || warn "BN254 is deprecated: tower number field sieve attacks put its security below 100 bits, short of the 128 it was designed for. Use BLS12-381 unless you need BN254."
 
 if [[ -n "$VK_JSON" && -n "$VK_FILE" ]]; then
   die "use only one of --vk-json or --vk-file"

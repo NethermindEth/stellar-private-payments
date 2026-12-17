@@ -33,6 +33,16 @@ impl Curve {
         }
     }
 
+    /// Why a deployment should not use this curve, if it is deprecated.
+    pub const fn warning(self) -> Option<&'static str> {
+        match self {
+            Curve::Bn254 => Some(
+                "BN254 is deprecated: tower number field sieve attacks put its security below 100 bits, short of the 128 it was designed for. Use BLS12-381 unless you need BN254.",
+            ),
+            Curve::Bls12_381 => None,
+        }
+    }
+
     /// Bytes of a canonical scalar-field element.
     pub const fn fr_bytes(self) -> usize {
         match self {

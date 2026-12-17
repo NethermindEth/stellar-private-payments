@@ -13,6 +13,7 @@ import { startAutoLock, loadAutoLockSetting, clearAutoLockSetting, autoLockMinut
 import init, {
   Client,
   parseTokenAmount,
+  curveWarning,
   readTokenDecimals as sdkReadTokenDecimals,
   DisclosureRequest,
   Storage,
@@ -144,6 +145,12 @@ export async function ensureWasmInit() {
         await init();
         wasmReady = true;
     }
+}
+
+/** Why the deployment should not be used, if its curve is deprecated; otherwise null. */
+export async function deploymentWarning() {
+    const [config] = await Promise.all([loadDeploymentConfig(), ensureWasmInit()]);
+    return curveWarning(config.curve) ?? null;
 }
 
 /** Load the app deployment config served at `/deployments.json`. */

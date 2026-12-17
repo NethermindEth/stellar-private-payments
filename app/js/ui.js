@@ -14,6 +14,7 @@ import { isolationReady } from './service-worker.js';
 import { getConnectedAddress } from './wallet.js';
 import { rememberedNoteOwner } from './account-session.js';
 import { localStoreExists } from './wasm-facade.js';
+import { showCurveWarning } from './curve-warning.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
     Templates.init();
@@ -33,6 +34,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Before the reconnect below can open storage: a page that sw.js is about
     // to take over reloads once to become cross-origin isolated.
     await isolationReady();
+    void showCurveWarning();
 
     // Reconnect on load only to an owner the user connected before. Without
     // one, connecting would take Varial's active account as the owner, and

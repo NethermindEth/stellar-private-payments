@@ -5,6 +5,7 @@ import init, {
   PoolAdmin,
   DisclosureRequest,
   readTokenDecimals,
+  curveWarning,
   parseTokenAmount as wasmParseTokenAmount,
   Storage as WasmStorage,
   ProverBridge,
@@ -355,7 +356,7 @@ export const Storage = { open: openStorage, openPlaintext: openPlaintextStorage 
 export const Client = {
   new: newClient,
 };
-export { AllowlistOperator, BlocklistOperator, PoolAdmin, DisclosureRequest, readTokenDecimals, parseTokenAmount, ProverBridge, bootnodeRequired, verifySelectiveDisclosure };
+export { AllowlistOperator, BlocklistOperator, PoolAdmin, DisclosureRequest, readTokenDecimals, curveWarning, parseTokenAmount, ProverBridge, bootnodeRequired, verifySelectiveDisclosure };
 export {
   configureTelemetry,
   set_log_level,

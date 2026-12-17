@@ -36,6 +36,7 @@ export type {
 export {
   AllowlistOperator,
   BlocklistOperator,
+  curveWarning,
   DisclosureRequest,
   parseTokenAmount,
   PoolAdmin,
