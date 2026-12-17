@@ -3,7 +3,7 @@ use crate::circom_compat::{
     CircomCircuit, CircomReduction, circuit_with_witness, read_r1cs, setup_circuit, witness,
 };
 use anyhow::{Context, Result, anyhow, bail};
-use ark_bn254::{Bn254, Fr};
+use ark_ff::PrimeField;
 use ark_groth16::{Groth16, PreparedVerifyingKey, Proof, ProvingKey, VerifyingKey};
 use ark_relations::gr1cs::{ConstraintSynthesizer, ConstraintSystem};
 use ark_serialize::CanonicalDeserialize;
@@ -11,6 +11,7 @@ use ark_snark::SNARK;
 use ark_std::rand::thread_rng;
 use num_bigint::BigInt;
 use std::{collections::HashMap, fmt, fmt::Display, fs::File, io::BufReader, path::Path};
+use zk_primitives::ProvingCurve;
 
 #[derive(Clone, Debug)]
 pub struct SignalKey(String);
@@ -44,40 +45,44 @@ impl Display for SignalKey {
     }
 }
 
-/// Allow common types to be converted into InputValue.
-impl From<BigInt> for InputValue {
-    fn from(value: BigInt) -> Self {
-        InputValue::Single(value)
+/// A value that can be a circuit input signal: an integer or a field element.
+pub trait InputScalar {
+    fn to_input(&self) -> BigInt;
+}
+
+impl InputScalar for BigInt {
+    fn to_input(&self) -> BigInt {
+        self.clone()
     }
 }
 
-impl From<&BigInt> for InputValue {
-    fn from(value: &BigInt) -> Self {
-        InputValue::Single(value.clone())
+impl InputScalar for ark_bn254::Fr {
+    fn to_input(&self) -> BigInt {
+        scalar_to_bigint(*self)
     }
 }
 
-impl From<Vec<BigInt>> for InputValue {
-    fn from(value: Vec<BigInt>) -> Self {
-        InputValue::Array(value)
+impl InputScalar for ark_bls12_381::Fr {
+    fn to_input(&self) -> BigInt {
+        scalar_to_bigint(*self)
     }
 }
 
-impl From<Fr> for InputValue {
-    fn from(value: Fr) -> Self {
-        InputValue::Single(scalar_to_bigint(value))
+/// A [`ProvingCurve`] whose field elements can be circuit inputs. Every curve
+/// is one; generic tests bound on it to set inputs from `C::Fr`.
+pub trait CircomCurve: ProvingCurve<Fr: InputScalar> {}
+
+impl<C: ProvingCurve<Fr: InputScalar>> CircomCurve for C {}
+
+impl<T: InputScalar> From<T> for InputValue {
+    fn from(value: T) -> Self {
+        InputValue::Single(value.to_input())
     }
 }
 
-impl From<&Fr> for InputValue {
-    fn from(value: &Fr) -> Self {
-        InputValue::Single(scalar_to_bigint(*value))
-    }
-}
-
-impl From<Vec<Fr>> for InputValue {
-    fn from(values: Vec<Fr>) -> Self {
-        InputValue::Array(values.into_iter().map(scalar_to_bigint).collect())
+impl<T: InputScalar> From<Vec<T>> for InputValue {
+    fn from(values: Vec<T>) -> Self {
+        InputValue::Array(values.iter().map(InputScalar::to_input).collect())
     }
 }
 
@@ -219,36 +224,35 @@ pub enum InputValue {
 /// Contains the Groth16 proving key (pk),
 /// verifying key (vk), and the *processed* verifying key (pvk).
 #[derive(Clone)]
-pub struct CircuitKeys {
-    pub pk: ProvingKey<Bn254>,
-    pub vk: VerifyingKey<Bn254>,
-    pub pvk: PreparedVerifyingKey<Bn254>,
+pub struct CircuitKeys<C: ProvingCurve> {
+    pub pk: ProvingKey<C::Engine>,
+    pub vk: VerifyingKey<C::Engine>,
+    pub pvk: PreparedVerifyingKey<C::Engine>,
 }
 
 /// Result of proving + verifying a Circom circuit
 #[derive(Clone, Debug)]
-pub struct CircomResult {
+pub struct CircomResult<C: ProvingCurve> {
     pub verified: bool,
-    pub public_inputs: Vec<Fr>, /* this can be a trait but we dont care about generalising that
-                                 * much now */
-    pub proof: Proof<Bn254>,
-    pub vk: VerifyingKey<Bn254>,
+    pub public_inputs: Vec<C::Fr>,
+    pub proof: Proof<C::Engine>,
+    pub vk: VerifyingKey<C::Engine>,
 }
 
 /// Generates Groth16 proving + verifying keys for a Circom circuit.
 /// This operation is expensive and should be done once when testing
 /// many input combinations.
-pub fn generate_keys(r1cs_path: impl AsRef<Path>) -> Result<CircuitKeys> {
+pub fn generate_keys<C: ProvingCurve>(r1cs_path: impl AsRef<Path>) -> Result<CircuitKeys<C>> {
     // No inputs: just the empty circuit for setup
-    let empty = setup_circuit(read_r1cs(r1cs_path)?);
+    let empty = setup_circuit(read_r1cs::<C::Fr>(r1cs_path)?);
     let mut rng = thread_rng();
 
     // Match Circom's reduction (also used in `tools/circuit-compiler` key
     // generation).
-    let (pk, vk) = Groth16::<Bn254, CircomReduction>::circuit_specific_setup(empty, &mut rng)
+    let (pk, vk) = Groth16::<C::Engine, CircomReduction>::circuit_specific_setup(empty, &mut rng)
         .map_err(|e| anyhow!("circuit_specific_setup failed: {e}"))?;
 
-    let pvk = Groth16::<Bn254, CircomReduction>::process_vk(&vk)
+    let pvk = Groth16::<C::Engine, CircomReduction>::process_vk(&vk)
         .map_err(|e| anyhow!("process_vk failed: {e}"))?;
 
     Ok(CircuitKeys { pk, vk, pvk })
@@ -269,12 +273,12 @@ pub fn generate_keys(r1cs_path: impl AsRef<Path>) -> Result<CircuitKeys> {
 ///
 /// Returns `Ok(CircuitKeys)` containing the proving key, verification key,
 /// and prepared verification key, or an error if loading fails.
-pub fn load_keys(pk_path: impl AsRef<Path>) -> Result<CircuitKeys> {
+pub fn load_keys<C: ProvingCurve>(pk_path: impl AsRef<Path>) -> Result<CircuitKeys<C>> {
     let file = File::open(pk_path.as_ref())
         .with_context(|| format!("Failed to open proving key file: {:?}", pk_path.as_ref()))?;
     let mut reader = BufReader::new(file);
 
-    let pk: ProvingKey<Bn254> = ProvingKey::deserialize_compressed(&mut reader)
+    let pk: ProvingKey<C::Engine> = ProvingKey::deserialize_compressed(&mut reader)
         .map_err(|e| anyhow!("Failed to deserialize proving key: {e}"))?;
 
     // Extract verification key from proving key
@@ -282,7 +286,7 @@ pub fn load_keys(pk_path: impl AsRef<Path>) -> Result<CircuitKeys> {
 
     // Compute prepared verification key for efficient verification
     // Must use the same reduction as the proving setup / proof generation.
-    let pvk = Groth16::<Bn254, CircomReduction>::process_vk(&vk)
+    let pvk = Groth16::<C::Engine, CircomReduction>::process_vk(&vk)
         .map_err(|e| anyhow!("process_vk failed: {e}"))?;
 
     Ok(CircuitKeys { pk, vk, pvk })
@@ -292,11 +296,11 @@ pub fn load_keys(pk_path: impl AsRef<Path>) -> Result<CircuitKeys> {
 ///
 /// The witness is indexed by R1CS wire (no wire mapping), so callers can
 /// tamper with individual wires before synthesizing constraints.
-pub fn build_circuit(
+pub fn build_circuit<F: PrimeField>(
     wasm_path: impl AsRef<Path>,
     r1cs_path: impl AsRef<Path>,
     inputs: &Inputs,
-) -> Result<CircomCircuit<Fr>> {
+) -> Result<CircomCircuit<F>> {
     let witness = witness::calculate_witness(wasm_path.as_ref(), &inputs.to_witness_json()?)?;
     Ok(circuit_with_witness(read_r1cs(r1cs_path)?, witness))
 }
@@ -305,11 +309,11 @@ pub fn build_circuit(
 ///
 /// Fails on a circuit without a witness, such as the one from
 /// `setup_circuit`, which assigns one to every wire.
-pub fn r1cs_satisfied(circuit: CircomCircuit<Fr>) -> Result<bool> {
+pub fn r1cs_satisfied<F: PrimeField>(circuit: CircomCircuit<F>) -> Result<bool> {
     if circuit.witness.is_none() {
         bail!("circuit has no witness; build it with build_circuit");
     }
-    let cs = ConstraintSystem::<Fr>::new_ref();
+    let cs = ConstraintSystem::<F>::new_ref();
     circuit
         .generate_constraints(cs.clone())
         .map_err(|e| anyhow!("generate_constraints failed: {e}"))?;
@@ -327,24 +331,24 @@ pub fn r1cs_satisfied(circuit: CircomCircuit<Fr>) -> Result<bool> {
 /// 4. Verify the proof using fast `pvk`
 ///
 /// Returns `CircomResult`.
-pub fn prove_and_verify_with_keys(
+pub fn prove_and_verify_with_keys<C: ProvingCurve>(
     wasm_path: impl AsRef<Path>,
     r1cs_path: impl AsRef<Path>,
     inputs: &Inputs,
-    keys: &CircuitKeys,
-) -> Result<CircomResult> {
-    let circuit = build_circuit(wasm_path, r1cs_path, inputs)?;
+    keys: &CircuitKeys<C>,
+) -> Result<CircomResult<C>> {
+    let circuit = build_circuit::<C::Fr>(wasm_path, r1cs_path, inputs)?;
 
     let mut rng = thread_rng();
 
-    let proof = Groth16::<Bn254, CircomReduction>::prove(&keys.pk, circuit.clone(), &mut rng)
+    let proof = Groth16::<C::Engine, CircomReduction>::prove(&keys.pk, circuit.clone(), &mut rng)
         .map_err(|e| anyhow!("prove failed: {e}"))?;
 
     let public_inputs = circuit
         .get_public_inputs()
         .ok_or_else(|| anyhow!("get_public_inputs returned None"))?;
 
-    let verified = Groth16::<Bn254, CircomReduction>::verify_with_processed_vk(
+    let verified = Groth16::<C::Engine, CircomReduction>::verify_with_processed_vk(
         &keys.pvk,
         &public_inputs,
         &proof,
@@ -378,11 +382,11 @@ pub fn prove_and_verify_with_keys(
 /// Returns `Ok(CircomResult)` containing the verification result, proof, public
 /// inputs, and verifying key, or an error if key generation, proving, or
 /// verification fails.
-pub fn prove_and_verify(
+pub fn prove_and_verify<C: ProvingCurve>(
     wasm_path: impl AsRef<Path>,
     r1cs_path: impl AsRef<Path>,
     inputs: &Inputs,
-) -> Result<CircomResult> {
-    let keys = generate_keys(&r1cs_path)?;
+) -> Result<CircomResult<C>> {
+    let keys = generate_keys::<C>(&r1cs_path)?;
     prove_and_verify_with_keys(wasm_path, r1cs_path, inputs, &keys)
 }

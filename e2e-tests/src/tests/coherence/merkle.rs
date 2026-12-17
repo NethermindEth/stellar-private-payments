@@ -134,7 +134,7 @@ fn contract_zero_hashes_match_circuits() {
 
     // poseidon2("XLM"): the t=4 permutation over the three ASCII bytes with a
     // zero domain separator.
-    let xlm = poseidon2_hash3(
+    let xlm = poseidon2_hash3::<Bn254>(
         Scalar::from(u64::from(b'X')),
         Scalar::from(u64::from(b'L')),
         Scalar::from(u64::from(b'M')),

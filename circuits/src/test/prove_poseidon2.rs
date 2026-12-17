@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
     use crate::test::utils::{
-        circom_tester::{Inputs, prove_and_verify},
+        circom_tester::{CircomCurve, Inputs, prove_and_verify},
         general::load_artifacts,
     };
     use anyhow::{Context, Result};
@@ -25,7 +25,7 @@ mod tests {
     ///
     /// Returns `Ok(())` if the proof verifies successfully, or an error
     /// otherwise.
-    fn run_case_hash(
+    fn run_case_hash<C: CircomCurve>(
         wasm: &PathBuf,
         r1cs: &PathBuf,
         inputs_pair: (u64, u64),
@@ -39,8 +39,8 @@ mod tests {
         inputs.set("inputs", value_inputs);
         inputs.set("domainSeparation", domain_separation);
 
-        let res =
-            prove_and_verify(wasm, r1cs, &inputs).context("Failed to prove and verify circuit")?;
+        let res = prove_and_verify::<C>(wasm, r1cs, &inputs)
+            .context("Failed to prove and verify circuit")?;
 
         assert!(
             res.verified,
@@ -65,14 +65,18 @@ mod tests {
     ///
     /// Returns `Ok(())` if the proof verifies successfully, or an error
     /// otherwise.
-    fn run_case_compress(wasm: &PathBuf, r1cs: &PathBuf, inputs_pair: (u64, u64)) -> Result<()> {
+    fn run_case_compress<C: CircomCurve>(
+        wasm: &PathBuf,
+        r1cs: &PathBuf,
+        inputs_pair: (u64, u64),
+    ) -> Result<()> {
         // Prepare circuit inputs
         let mut inputs = Inputs::new();
         let value_inputs: Vec<BigInt> =
             vec![BigInt::from(inputs_pair.0), BigInt::from(inputs_pair.1)];
         inputs.set("inputs", value_inputs);
 
-        let res = prove_and_verify(wasm, r1cs, &inputs)?;
+        let res = prove_and_verify::<C>(wasm, r1cs, &inputs)?;
 
         assert!(
             res.verified,
@@ -82,11 +86,9 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    #[ignore]
-    fn test_poseidon2_hash_2_matrix() -> Result<()> {
+    fn test_poseidon2_hash_2_matrix<C: CircomCurve>() -> Result<()> {
         // === PATH SETUP ===
-        let (wasm, r1cs) = load_artifacts("poseidon2_hash_2")?;
+        let (wasm, r1cs) = load_artifacts::<C>("poseidon2_hash_2")?;
 
         // === TEST MATRIX ===
         let cases: &[((u64, u64), u64)] = &[
@@ -100,17 +102,15 @@ mod tests {
         ];
 
         for (pair, domain_separation) in cases {
-            run_case_hash(&wasm, &r1cs, *pair, *domain_separation)
+            run_case_hash::<C>(&wasm, &r1cs, *pair, *domain_separation)
                 .with_context(|| format!("Poseidon2 case failed: {pair:?}",))?;
         }
 
         Ok(())
     }
 
-    #[test]
-    #[ignore]
-    fn test_poseidon2_compression() -> Result<()> {
-        let (wasm, r1cs) = load_artifacts("poseidon2_compress")?;
+    fn test_poseidon2_compression<C: CircomCurve>() -> Result<()> {
+        let (wasm, r1cs) = load_artifacts::<C>("poseidon2_compress")?;
 
         // === TEST MATRIX ===
         let cases: &[(u64, u64)] = &[
@@ -124,10 +124,16 @@ mod tests {
         ];
 
         for pair in cases {
-            run_case_compress(&wasm, &r1cs, *pair)
+            run_case_compress::<C>(&wasm, &r1cs, *pair)
                 .with_context(|| format!("Poseidon2 case failed: {pair:?}",))?;
         }
 
         Ok(())
     }
+
+    zk_primitives::for_each_selected_curve!(
+        #[ignore]
+        test_poseidon2_hash_2_matrix,
+        test_poseidon2_compression
+    );
 }

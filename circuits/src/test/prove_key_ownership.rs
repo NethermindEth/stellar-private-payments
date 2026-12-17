@@ -4,14 +4,14 @@ mod tests {
         circom_compat::CircomReduction,
         test::utils::{
             circom_tester::{
-                Inputs, build_circuit, generate_keys, prove_and_verify_with_keys, r1cs_satisfied,
+                CircomCurve, Inputs, build_circuit, generate_keys, prove_and_verify_with_keys,
+                r1cs_satisfied,
             },
             general::load_artifacts,
             keypair::derive_public_key,
         },
     };
     use anyhow::{Result, anyhow};
-    use ark_bn254::{Bn254, Fr as Scalar};
     use ark_groth16::Groth16;
     use ark_snark::SNARK;
 
@@ -22,7 +22,11 @@ mod tests {
     const REGISTRATION_HASH_WIRE: usize = 2;
     const PRIVATE_KEY_WIRE: usize = 3;
 
-    fn inputs(private_key: Scalar, public_key: Scalar, registration_hash: Scalar) -> Inputs {
+    fn inputs<C: CircomCurve>(
+        private_key: C::Fr,
+        public_key: C::Fr,
+        registration_hash: C::Fr,
+    ) -> Inputs {
         let mut inputs = Inputs::new();
         inputs.set("publicKey", public_key);
         inputs.set("registrationHash", registration_hash);
@@ -30,37 +34,34 @@ mod tests {
         inputs
     }
 
-    #[test]
-    #[ignore]
-    fn test_key_ownership_valid() -> Result<()> {
-        let (wasm, r1cs) = load_artifacts(CIRCUIT)?;
-        let keys = generate_keys(&r1cs)?;
+    fn test_key_ownership_valid<C: CircomCurve>() -> Result<()> {
+        let (wasm, r1cs) = load_artifacts::<C>(CIRCUIT)?;
+        let keys = generate_keys::<C>(&r1cs)?;
 
         for (sk, hash) in [(1u64, 0u64), (7, 0xC0FFEE), (123_456_789, u64::MAX)] {
-            let sk = Scalar::from(sk);
-            let pk = derive_public_key(sk);
-            let hash = Scalar::from(hash);
+            let sk = C::Fr::from(sk);
+            let pk = derive_public_key::<C>(sk);
+            let hash = C::Fr::from(hash);
 
-            let res = prove_and_verify_with_keys(&wasm, &r1cs, &inputs(sk, pk, hash), &keys)?;
+            let res =
+                prove_and_verify_with_keys::<C>(&wasm, &r1cs, &inputs::<C>(sk, pk, hash), &keys)?;
             assert!(res.verified, "key ownership proof did not verify");
             assert_eq!(res.public_inputs, vec![pk, hash]);
         }
         Ok(())
     }
 
-    #[test]
-    #[ignore]
-    fn test_key_ownership_wrong_private_key_fails() -> Result<()> {
-        let (wasm, r1cs) = load_artifacts(CIRCUIT)?;
+    fn test_key_ownership_wrong_private_key_fails<C: CircomCurve>() -> Result<()> {
+        let (wasm, r1cs) = load_artifacts::<C>(CIRCUIT)?;
 
-        let real_pk = derive_public_key(Scalar::from(7u64));
-        let wrong_sk = Scalar::from(8u64);
-        let wrong_pk = derive_public_key(wrong_sk);
-        let hash = Scalar::from(1u64);
+        let real_pk = derive_public_key::<C>(C::Fr::from(7u64));
+        let wrong_sk = C::Fr::from(8u64);
+        let wrong_pk = derive_public_key::<C>(wrong_sk);
+        let hash = C::Fr::from(1u64);
 
         // Compute an honest witness for the wrong key and swap in the real
         // public key afterwards.
-        let mut circuit = build_circuit(&wasm, &r1cs, &inputs(wrong_sk, wrong_pk, hash))?;
+        let mut circuit = build_circuit(&wasm, &r1cs, &inputs::<C>(wrong_sk, wrong_pk, hash))?;
         assert!(r1cs_satisfied(circuit.clone())?);
 
         let witness = circuit
@@ -79,17 +80,15 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    #[ignore]
-    fn test_key_ownership_registration_hash_constrained() -> Result<()> {
-        let (wasm, r1cs) = load_artifacts(CIRCUIT)?;
+    fn test_key_ownership_registration_hash_constrained<C: CircomCurve>() -> Result<()> {
+        let (wasm, r1cs) = load_artifacts::<C>(CIRCUIT)?;
 
-        let sk = Scalar::from(7u64);
-        let pk = derive_public_key(sk);
-        let hash = Scalar::from(1u64);
-        let other_hash = Scalar::from(2u64);
+        let sk = C::Fr::from(7u64);
+        let pk = derive_public_key::<C>(sk);
+        let hash = C::Fr::from(1u64);
+        let other_hash = C::Fr::from(2u64);
 
-        let mut circuit = build_circuit(&wasm, &r1cs, &inputs(sk, pk, hash))?;
+        let mut circuit = build_circuit(&wasm, &r1cs, &inputs::<C>(sk, pk, hash))?;
         assert!(r1cs_satisfied(circuit.clone())?);
 
         let witness = circuit
@@ -108,24 +107,22 @@ mod tests {
     }
 
     // The verifying key rejects any changed public input, constrained or not.
-    #[test]
-    #[ignore]
-    fn test_key_ownership_proof_fails_under_other_public_inputs() -> Result<()> {
-        let (wasm, r1cs) = load_artifacts(CIRCUIT)?;
-        let keys = generate_keys(&r1cs)?;
+    fn test_key_ownership_proof_fails_under_other_public_inputs<C: CircomCurve>() -> Result<()> {
+        let (wasm, r1cs) = load_artifacts::<C>(CIRCUIT)?;
+        let keys = generate_keys::<C>(&r1cs)?;
 
-        let sk = Scalar::from(7u64);
-        let pk = derive_public_key(sk);
-        let hash = Scalar::from(1u64);
-        let res = prove_and_verify_with_keys(&wasm, &r1cs, &inputs(sk, pk, hash), &keys)?;
+        let sk = C::Fr::from(7u64);
+        let pk = derive_public_key::<C>(sk);
+        let hash = C::Fr::from(1u64);
+        let res = prove_and_verify_with_keys::<C>(&wasm, &r1cs, &inputs::<C>(sk, pk, hash), &keys)?;
         assert!(res.verified);
 
-        let other_pk = derive_public_key(Scalar::from(8u64));
+        let other_pk = derive_public_key::<C>(C::Fr::from(8u64));
         for (public_inputs, what) in [
-            ([pk, Scalar::from(2u64)], "registration hash"),
+            ([pk, C::Fr::from(2u64)], "registration hash"),
             ([other_pk, hash], "public key"),
         ] {
-            let replayed = Groth16::<Bn254, CircomReduction>::verify_with_processed_vk(
+            let replayed = Groth16::<C::Engine, CircomReduction>::verify_with_processed_vk(
                 &keys.pvk,
                 &public_inputs,
                 &res.proof,
@@ -135,4 +132,12 @@ mod tests {
         }
         Ok(())
     }
+
+    zk_primitives::for_each_selected_curve!(
+        #[ignore]
+        test_key_ownership_valid,
+        test_key_ownership_wrong_private_key_fails,
+        test_key_ownership_registration_hash_constrained,
+        test_key_ownership_proof_fails_under_other_public_inputs
+    );
 }

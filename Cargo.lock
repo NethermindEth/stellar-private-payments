@@ -1191,6 +1191,7 @@ name = "circuits"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ark-bls12-381 0.6.0",
  "ark-bn254 0.6.0",
  "ark-ff 0.6.0",
  "ark-groth16",

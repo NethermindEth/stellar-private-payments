@@ -31,7 +31,11 @@ jobs:
           key: ignored
       # compiled under --release for faster run times
       - name: Build circuit artifacts
-        run: make circuits TESTS=1
+        run: |
+          for curve in bn254 bls12-381; do
+            CURVE="$curve" sh deployments/scripts/circuit-artifacts.sh seed
+            make circuits CURVE="$curve" TESTS=1
+          done
       - name: Build
         run: cargo test --release --workspace --no-run
       - name: Run tests

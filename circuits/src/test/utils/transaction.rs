@@ -1,5 +1,4 @@
-use ark_bn254::Fr as Scalar;
-use zk_primitives::Bn254;
+use zk_primitives::ProvingCurve;
 
 use super::{general::poseidon2_hash3, merkle_tree::zero_leaf};
 
@@ -18,8 +17,8 @@ use super::{general::poseidon2_hash3, merkle_tree::zero_leaf};
 ///
 /// Returns the commitment scalar value.
 #[inline]
-pub fn commitment(amount: Scalar, pubkey: Scalar, blinding: Scalar) -> Scalar {
-    poseidon2_hash3(amount, pubkey, blinding, Some(Scalar::from(1))) // We use 1 as domain separation for Commitment
+pub fn commitment<C: ProvingCurve>(amount: C::Fr, pubkey: C::Fr, blinding: C::Fr) -> C::Fr {
+    poseidon2_hash3::<C>(amount, pubkey, blinding, Some(C::Fr::from(1))) // We use 1 as domain separation for Commitment
 }
 
 /// Compute a nullifier using Poseidon2 hash
@@ -37,8 +36,12 @@ pub fn commitment(amount: Scalar, pubkey: Scalar, blinding: Scalar) -> Scalar {
 ///
 /// Returns the nullifier scalar value.
 #[inline]
-pub fn nullifier(commitment: Scalar, path_indices: Scalar, signature: Scalar) -> Scalar {
-    poseidon2_hash3(commitment, path_indices, signature, Some(Scalar::from(2))) // We use 2 as domain separation for Nullifier
+pub fn nullifier<C: ProvingCurve>(
+    commitment: C::Fr,
+    path_indices: C::Fr,
+    signature: C::Fr,
+) -> C::Fr {
+    poseidon2_hash3::<C>(commitment, path_indices, signature, Some(C::Fr::from(2))) // We use 2 as domain separation for Nullifier
 }
 
 // --- tiny deterministic RNG (xorshift64) ---
@@ -71,12 +74,11 @@ impl Rng64 {
 /// # Returns
 ///
 /// Returns a randomly generated commitment scalar value.
-fn rand_commitment(rng: &mut Rng64) -> Scalar {
-    let amount = Scalar::from(rng.next() % 1_000_000); // keep small-ish
-    let pubkey = Scalar::from(rng.next());
-    let blinding = Scalar::from(rng.next());
-    // Reuse your commitment function
-    commitment(amount, pubkey, blinding)
+fn rand_commitment<C: ProvingCurve>(rng: &mut Rng64) -> C::Fr {
+    let amount = C::Fr::from(rng.next() % 1_000_000); // keep small-ish
+    let pubkey = C::Fr::from(rng.next());
+    let blinding = C::Fr::from(rng.next());
+    commitment::<C>(amount, pubkey, blinding)
 }
 
 /// Build a pre-populated leaves vector of length 2^levels
@@ -98,14 +100,14 @@ fn rand_commitment(rng: &mut Rng64) -> Scalar {
 ///
 /// Returns a vector of scalar values representing the leaves, with zeros for
 /// empty positions and random commitments for filled positions.
-pub fn prepopulated_leaves(
+pub fn prepopulated_leaves<C: ProvingCurve>(
     levels: usize,
     seed: u64,
     exclude_indices: &[usize],
     fill_count: usize,
-) -> Vec<Scalar> {
+) -> Vec<C::Fr> {
     let n = 1usize << levels;
-    let mut leaves = vec![Scalar::from(0u64); n];
+    let mut leaves = vec![C::Fr::from(0u64); n];
 
     let capacity = n.saturating_sub(exclude_indices.len());
     assert!(
@@ -121,11 +123,11 @@ pub fn prepopulated_leaves(
             .expect("cast to usize failed in prepopulated_leaves")
             .checked_rem(n)
             .expect("n must not be zero");
-        if exclude_indices.contains(&idx) || leaves[idx] != Scalar::from(0u64) {
+        if exclude_indices.contains(&idx) || leaves[idx] != C::Fr::from(0u64) {
             continue;
         }
 
-        leaves[idx] = rand_commitment(&mut rng);
+        leaves[idx] = rand_commitment::<C>(&mut rng);
         placed = placed.checked_add(1).expect("placed counter overflowed");
     }
 
@@ -146,7 +148,11 @@ pub fn prepopulated_leaves(
 /// # Panics
 ///
 /// Panics if any excluded index falls outside the prefix.
-pub fn prepopulated_prefix(seed: u64, exclude_indices: &[usize], prefix_len: usize) -> Vec<Scalar> {
+pub fn prepopulated_prefix<C: ProvingCurve>(
+    seed: u64,
+    exclude_indices: &[usize],
+    prefix_len: usize,
+) -> Vec<C::Fr> {
     assert!(
         exclude_indices.iter().all(|&idx| idx < prefix_len),
         "exclude_indices must fall inside a prefix of {prefix_len} leaves",
@@ -156,9 +162,9 @@ pub fn prepopulated_prefix(seed: u64, exclude_indices: &[usize], prefix_len: usi
     (0..prefix_len)
         .map(|idx| {
             if exclude_indices.contains(&idx) {
-                zero_leaf::<Bn254>()
+                zero_leaf::<C>()
             } else {
-                rand_commitment(&mut rng)
+                rand_commitment::<C>(&mut rng)
             }
         })
         .collect()

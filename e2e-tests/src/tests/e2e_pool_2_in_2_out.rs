@@ -27,6 +27,7 @@ use pool_core::totals::TotalsDataKey;
 use soroban_sdk::{Address, Env, InvokeError, U256, Vec as SorobanVec, testutils::Address as _};
 use soroban_utils::constants::scalar_modulus;
 use stellar_private_payments::types::PolicyFlags;
+use zk_primitives::Bn254;
 
 /// A pool transaction that is ready for `transact`, with its proof made from
 /// the committed witness graph.
@@ -273,7 +274,7 @@ fn a_blocklist_write_voids_a_real_proof_built_before_it() -> Result<()> {
 fn transact_rejects_tampered_output_commitment() -> Result<()> {
     let mut fixture = transact_fixture([0, 13], [13, 0], 0, 0, 0)?;
 
-    let tampered = commitment(
+    let tampered = commitment::<Bn254>(
         Scalar::from(13u64),
         Scalar::from(501u64),
         Scalar::from(999u64),
@@ -356,7 +357,7 @@ fn all_transact_graphs_prove_and_verify() -> Result<()> {
         ],
     );
 
-    let leaves = prepopulated_prefix(
+    let leaves = prepopulated_prefix::<Bn254>(
         0xDEAD_BEEFu64,
         &[case.inputs[0].leaf_index, case.inputs[1].leaf_index],
         LEAF_PREFIX,
@@ -366,7 +367,7 @@ fn all_transact_graphs_prove_and_verify() -> Result<()> {
         .inputs
         .iter()
         .map(|input| NonMembership {
-            key_non_inclusion: scalar_to_bigint(derive_public_key(input.priv_key)),
+            key_non_inclusion: scalar_to_bigint(derive_public_key::<Bn254>(input.priv_key)),
         })
         .collect::<Vec<_>>();
 

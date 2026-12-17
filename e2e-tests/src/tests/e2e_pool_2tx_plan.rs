@@ -33,7 +33,7 @@ const USER_SKEY: u64 = 1001;
 const POOL_ADDRESS: &str = "POOL";
 
 struct TestNote {
-    input: InputNote,
+    input: InputNote<Scalar>,
 }
 
 impl TestNote {
@@ -49,9 +49,9 @@ impl TestNote {
     }
 
     fn commitment(&self) -> Field {
-        scalar_to_field(commitment(
+        scalar_to_field(commitment::<Bn254>(
             self.input.amount,
-            derive_public_key(self.input.priv_key),
+            derive_public_key::<Bn254>(self.input.priv_key),
             self.input.blinding,
         ))
     }
@@ -64,8 +64,9 @@ impl TestNote {
     }
 
     fn set_in_tree(&self, leaves: &mut [Scalar]) {
-        let pub_key = derive_public_key(self.input.priv_key);
-        leaves[self.input.leaf_index] = commitment(self.input.amount, pub_key, self.input.blinding);
+        let pub_key = derive_public_key::<Bn254>(self.input.priv_key);
+        leaves[self.input.leaf_index] =
+            commitment::<Bn254>(self.input.amount, pub_key, self.input.blinding);
     }
 }
 
@@ -100,7 +101,7 @@ fn tx_case_for_transact(
     consolidate: bool,
     wallet: &[TestNote],
     user_pub: Scalar,
-) -> TxCase {
+) -> TxCase<Scalar> {
     let find_note = |commitment: Field| -> &TestNote {
         wallet
             .iter()
@@ -186,7 +187,7 @@ fn apply_consolidate_to_harness(
         .checked_add(1)
         .expect("merge output pair index");
     leaves[dummy_leaf_index] =
-        commitment(Scalar::from(0u64), Scalar::from(0u64), Scalar::from(0u64));
+        commitment::<Bn254>(Scalar::from(0u64), Scalar::from(0u64), Scalar::from(0u64));
 
     assert_eq!(
         merkle_root_padded::<Bn254>(leaves, LEVELS),
@@ -201,7 +202,7 @@ fn apply_consolidate_to_harness(
 fn run_step(
     env: &Env,
     contracts: &DeployedContracts,
-    case: &TxCase,
+    case: &TxCase<Scalar>,
     leaves: &mut [Scalar],
     ext_data: &ExtData,
     bootstrap_pool_through: Option<usize>,
@@ -227,11 +228,11 @@ fn run_step(
         .inputs
         .iter()
         .map(|input| NonMembership {
-            key_non_inclusion: scalar_to_bigint(derive_public_key(input.priv_key)),
+            key_non_inclusion: scalar_to_bigint(derive_public_key::<Bn254>(input.priv_key)),
         })
         .collect::<Vec<_>>();
 
-    let witness = prepare_transaction_witness(case, leaves.to_vec(), LEVELS)?;
+    let witness = prepare_transaction_witness::<Bn254>(case, leaves.to_vec(), LEVELS)?;
     let result = generate_proof(
         case,
         leaves.to_vec(),
@@ -244,12 +245,12 @@ fn run_step(
 
     if bootstrap_pool_through.is_some() {
         let mut memb_leaves = membership_trees[0].leaves.clone();
-        memb_leaves[membership_trees[0].index] = poseidon2_hash2(
+        memb_leaves[membership_trees[0].index] = poseidon2_hash2::<Bn254>(
             witness.public_keys[0],
             membership_trees[0].blinding,
             Some(Scalar::from(1u64)),
         );
-        memb_leaves[membership_trees[1].index] = poseidon2_hash2(
+        memb_leaves[membership_trees[1].index] = poseidon2_hash2::<Bn254>(
             witness.public_keys[1],
             membership_trees[1].blinding,
             Some(Scalar::from(1u64)),
@@ -276,8 +277,8 @@ fn run_step(
     }
 
     for note in &case.inputs {
-        let pk = derive_public_key(note.priv_key);
-        leaves[note.leaf_index] = commitment(note.amount, pk, note.blinding);
+        let pk = derive_public_key::<Bn254>(note.priv_key);
+        leaves[note.leaf_index] = commitment::<Bn254>(note.amount, pk, note.blinding);
     }
 
     if let Some(pool_through) = bootstrap_pool_through {
@@ -314,7 +315,7 @@ fn run_step(
 
     let output_commitment0 = scalar_to_u256(
         env,
-        commitment(
+        commitment::<Bn254>(
             case.outputs[0].amount,
             case.outputs[0].pub_key,
             case.outputs[0].blinding,
@@ -322,7 +323,7 @@ fn run_step(
     );
     let output_commitment1 = scalar_to_u256(
         env,
-        commitment(
+        commitment::<Bn254>(
             case.outputs[1].amount,
             case.outputs[1].pub_key,
             case.outputs[1].blinding,
@@ -358,7 +359,7 @@ fn test_e2e_planned_consolidate_final() -> Result<()> {
     let env = test_env();
     env.mock_all_auths();
 
-    let user_pub = derive_public_key(Scalar::from(USER_SKEY));
+    let user_pub = derive_public_key::<Bn254>(Scalar::from(USER_SKEY));
 
     let mut test_wallet = vec![
         TestNote::new(0, USER_SKEY, 201, 2),
@@ -375,7 +376,7 @@ fn test_e2e_planned_consolidate_final() -> Result<()> {
     )?;
     assert_eq!(session.len(), 2);
 
-    let mut leaves = prepopulated_prefix(0xDEAD_BEEFu64, &[0, 1, 6], LEAF_PREFIX);
+    let mut leaves = prepopulated_prefix::<Bn254>(0xDEAD_BEEFu64, &[0, 1, 6], LEAF_PREFIX);
     for note in &test_wallet {
         note.set_in_tree(&mut leaves);
     }
@@ -409,12 +410,12 @@ fn test_e2e_planned_consolidate_final() -> Result<()> {
         run_step(&env, &contracts, &case, &mut leaves, &ext_data, bootstrap)?;
 
         let output_commitments = [
-            scalar_to_field(commitment(
+            scalar_to_field(commitment::<Bn254>(
                 case.outputs[0].amount,
                 case.outputs[0].pub_key,
                 case.outputs[0].blinding,
             )),
-            scalar_to_field(commitment(
+            scalar_to_field(commitment::<Bn254>(
                 case.outputs[1].amount,
                 case.outputs[1].pub_key,
                 case.outputs[1].blinding,

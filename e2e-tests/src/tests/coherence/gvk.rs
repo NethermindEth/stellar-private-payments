@@ -9,6 +9,7 @@ use stellar_private_payments::{
         serialization::{field_to_scalar, scalar_to_field},
     },
 };
+use zk_primitives::Bn254;
 
 fn field(value: u64) -> Field {
     Field(U256::from(value))
@@ -17,7 +18,7 @@ fn field(value: u64) -> Field {
 #[test]
 fn gvk_encrypt_matches_circuit_reference() {
     let d_priv = Scalar::from(987_654_321u64);
-    let d = admin_public_key(d_priv);
+    let d = admin_public_key::<Bn254>(d_priv);
     // codeql[rust/hard-coded-cryptographic-value]
     let nonce = Scalar::from(42u64);
     let idx = Scalar::from(0u64);
@@ -28,7 +29,7 @@ fn gvk_encrypt_matches_circuit_reference() {
         blinding: Scalar::from(0xDEAD_BEEFu64),
         salt: Scalar::from(0xCAFE_F00Du64),
     };
-    let ref_ct = encrypt_note(&ref_note, d, nonce, idx);
+    let ref_ct = encrypt_note::<Bn254>(&ref_note, d, nonce, idx);
 
     let sdk_note = GvkNote {
         pk: field(0xABCD),

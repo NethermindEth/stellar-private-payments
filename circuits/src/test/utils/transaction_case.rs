@@ -5,54 +5,53 @@ use super::{
     merkle_tree::PrefixTree,
     transaction::{commitment, nullifier},
 };
-use crate::test::utils::circom_tester::Inputs;
+use crate::test::utils::circom_tester::{InputValue, Inputs};
 use anyhow::Result;
-use ark_bn254::Fr as Scalar;
 use num_bigint::BigInt;
 use std::{
     panic::{self, AssertUnwindSafe},
     path::PathBuf,
 };
-use zk_primitives::Bn254;
+use zk_primitives::ProvingCurve;
 
 #[derive(Clone, Debug)]
 /// Description of a note spent by the tested transaction.
-pub struct InputNote {
+pub struct InputNote<F> {
     pub leaf_index: usize, /* We need to place the note in the tree, and hold the index to know
                             * where it is */
-    pub priv_key: Scalar, // Used to derive its public key and to sign nullifiers for spends.
-    pub blinding: Scalar, // Keeps the commitment hiding so tests match the production circuit.
-    pub amount: Scalar,   // Amount being spent; required for balance and commitment inputs.
+    pub priv_key: F, // Used to derive its public key and to sign nullifiers for spends.
+    pub blinding: F, // Keeps the commitment hiding so tests match the production circuit.
+    pub amount: F,   // Amount being spent; required for balance and commitment inputs.
 }
 
 #[derive(Clone, Debug)]
 /// Description of a note created by the tested transaction.
-pub struct OutputNote {
-    pub pub_key: Scalar,
-    pub blinding: Scalar,
-    pub amount: Scalar,
+pub struct OutputNote<F> {
+    pub pub_key: F,
+    pub blinding: F,
+    pub amount: F,
 }
 
 #[derive(Clone, Debug)]
 /// Convenience container holding a single test transaction scenario.
 /// We use `Vec` because we usually have more than one input and output. The
 /// test defines how many
-pub struct TxCase {
-    pub inputs: Vec<InputNote>,
-    pub outputs: Vec<OutputNote>,
+pub struct TxCase<F> {
+    pub inputs: Vec<InputNote<F>>,
+    pub outputs: Vec<OutputNote<F>>,
 }
 
-impl TxCase {
-    pub fn new(inputs: Vec<InputNote>, outputs: Vec<OutputNote>) -> Self {
+impl<F> TxCase<F> {
+    pub fn new(inputs: Vec<InputNote<F>>, outputs: Vec<OutputNote<F>>) -> Self {
         Self { inputs, outputs }
     }
 }
 
-pub struct TransactionWitness {
-    pub root: Scalar,
-    pub public_keys: Vec<Scalar>,
-    pub nullifiers: Vec<Scalar>,
-    pub path_indices: Vec<Scalar>,
+pub struct TransactionWitness<F> {
+    pub root: F,
+    pub public_keys: Vec<F>,
+    pub nullifiers: Vec<F>,
+    pub path_indices: Vec<F>,
     pub path_elements_flat: Vec<BigInt>,
 }
 
@@ -72,23 +71,23 @@ pub struct TransactionWitness {
 ///
 /// Returns `Ok(TransactionWitness)` containing the root, public keys,
 /// nullifiers, path indices, and flattened path elements.
-pub fn prepare_transaction_witness(
-    case: &TxCase,
-    mut leaves: Vec<Scalar>,
+pub fn prepare_transaction_witness<C: ProvingCurve>(
+    case: &TxCase<C::Fr>,
+    mut leaves: Vec<C::Fr>,
     expected_levels: usize,
-) -> Result<TransactionWitness> {
+) -> Result<TransactionWitness<C::Fr>> {
     let mut commitments = Vec::with_capacity(case.inputs.len());
     let mut public_keys = Vec::with_capacity(case.inputs.len());
 
     for note in &case.inputs {
-        let pk = derive_public_key(note.priv_key);
-        let cm = commitment(note.amount, pk, note.blinding);
+        let pk = derive_public_key::<C>(note.priv_key);
+        let cm = commitment::<C>(note.amount, pk, note.blinding);
         public_keys.push(pk);
         commitments.push(cm);
         leaves[note.leaf_index] = cm;
     }
 
-    let tree = PrefixTree::<Bn254>::new(&leaves, expected_levels);
+    let tree = PrefixTree::<C>::new(&leaves, expected_levels);
     let root = tree.root();
     let mut path_indices = Vec::with_capacity(case.inputs.len());
     let mut path_elements_flat =
@@ -101,11 +100,11 @@ pub fn prepare_transaction_witness(
         // Flatten sibling nodes into the format the Circom tester expects.
         path_elements_flat.extend(siblings.into_iter().map(scalar_to_bigint));
 
-        let path_idx = Scalar::from(path_idx_u64);
+        let path_idx = C::Fr::from(path_idx_u64);
         path_indices.push(path_idx);
 
-        let sig = sign(note.priv_key, commitments[i], path_idx);
-        let nul = nullifier(commitments[i], path_idx, sig);
+        let sig = sign::<C>(note.priv_key, commitments[i], path_idx);
+        let nul = nullifier::<C>(commitments[i], path_idx, sig);
         nullifiers.push(nul);
     }
 
@@ -133,11 +132,14 @@ pub fn prepare_transaction_witness(
 /// # Returns
 ///
 /// Returns an `Inputs` structure populated with all circuit inputs.
-pub fn build_base_inputs(
-    case: &TxCase,
-    witness: &TransactionWitness,
-    public_amount: Scalar,
-) -> Inputs {
+pub fn build_base_inputs<C: ProvingCurve>(
+    case: &TxCase<C::Fr>,
+    witness: &TransactionWitness<C::Fr>,
+    public_amount: C::Fr,
+) -> Inputs
+where
+    InputValue: From<Vec<C::Fr>>,
+{
     let mut inputs = Inputs::new();
 
     inputs.set("root", scalar_to_bigint(witness.root));
@@ -147,24 +149,21 @@ pub fn build_base_inputs(
     inputs.set("inputNullifier", witness.nullifiers.clone());
     inputs.set(
         "inAmount",
-        case.inputs
-            .iter()
-            .map(|n| n.amount)
-            .collect::<Vec<Scalar>>(),
+        case.inputs.iter().map(|n| n.amount).collect::<Vec<C::Fr>>(),
     );
     inputs.set(
         "inPrivateKey",
         case.inputs
             .iter()
             .map(|n| n.priv_key)
-            .collect::<Vec<Scalar>>(),
+            .collect::<Vec<C::Fr>>(),
     );
     inputs.set(
         "inBlinding",
         case.inputs
             .iter()
             .map(|n| n.blinding)
-            .collect::<Vec<Scalar>>(),
+            .collect::<Vec<C::Fr>>(),
     );
     inputs.set("inPathIndices", witness.path_indices.clone());
     inputs.set("inPathElements", witness.path_elements_flat.clone());
@@ -172,7 +171,7 @@ pub fn build_base_inputs(
     let output_commitments: Vec<BigInt> = case
         .outputs
         .iter()
-        .map(|out| scalar_to_bigint(commitment(out.amount, out.pub_key, out.blinding)))
+        .map(|out| scalar_to_bigint(commitment::<C>(out.amount, out.pub_key, out.blinding)))
         .collect();
     inputs.set("outputCommitment", output_commitments);
 
@@ -181,21 +180,21 @@ pub fn build_base_inputs(
         case.outputs
             .iter()
             .map(|n| n.amount)
-            .collect::<Vec<Scalar>>(),
+            .collect::<Vec<C::Fr>>(),
     );
     inputs.set(
         "outPubkey",
         case.outputs
             .iter()
             .map(|n| n.pub_key)
-            .collect::<Vec<Scalar>>(),
+            .collect::<Vec<C::Fr>>(),
     );
     inputs.set(
         "outBlinding",
         case.outputs
             .iter()
             .map(|n| n.blinding)
-            .collect::<Vec<Scalar>>(),
+            .collect::<Vec<C::Fr>>(),
     );
 
     inputs
@@ -219,19 +218,23 @@ pub fn build_base_inputs(
 ///
 /// Returns `Ok(())` if the proof is generated and verified successfully,
 /// or an error if witness preparation, proving, or verification fails.
-pub fn prove_transaction_case(
+pub fn prove_transaction_case<C: ProvingCurve>(
     wasm: &PathBuf,
     r1cs: &PathBuf,
-    case: &TxCase,
-    leaves: Vec<Scalar>,
-    public_amount: Scalar,
+    case: &TxCase<C::Fr>,
+    leaves: Vec<C::Fr>,
+    public_amount: C::Fr,
     expected_levels: usize,
-) -> Result<()> {
-    let witness = prepare_transaction_witness(case, leaves, expected_levels)?;
-    let inputs = build_base_inputs(case, &witness, public_amount);
+) -> Result<()>
+where
+    InputValue: From<Vec<C::Fr>>,
+{
+    let witness = prepare_transaction_witness::<C>(case, leaves, expected_levels)?;
+    let inputs = build_base_inputs::<C>(case, &witness, public_amount);
 
-    let prove_result =
-        panic::catch_unwind(AssertUnwindSafe(|| prove_and_verify(wasm, r1cs, &inputs)));
+    let prove_result = panic::catch_unwind(AssertUnwindSafe(|| {
+        prove_and_verify::<C>(wasm, r1cs, &inputs)
+    }));
 
     match prove_result {
         Ok(Ok(res)) if res.verified => Ok(()),

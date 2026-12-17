@@ -389,7 +389,7 @@ pub struct NonMembership {
 ///
 /// A vector of membership trees proof information, one per input per membership
 /// proof
-pub fn build_membership_trees<F>(case: &TxCase, seed_fn: F) -> Vec<MembershipTreeProof>
+pub fn build_membership_trees<F>(case: &TxCase<Scalar>, seed_fn: F) -> Vec<MembershipTreeProof>
 where
     F: Fn(usize) -> u64,
 {
@@ -398,7 +398,7 @@ where
 
     for j in 0..N_MEM_PROOFS {
         let seed_j = seed_fn(j);
-        let base_mem_leaves_j = prepopulated_prefix(seed_j, &[], LEAF_PREFIX);
+        let base_mem_leaves_j = prepopulated_prefix::<Bn254>(seed_j, &[], LEAF_PREFIX);
 
         for input in &case.inputs {
             membership_trees.push(MembershipTreeProof {
@@ -437,7 +437,7 @@ pub fn non_membership_overrides_from_pubs(pubs: &[Scalar]) -> Vec<(BigInt, BigIn
                 .checked_add(idx)
                 .expect("Failed to calculate override index addition");
             let override_key = Scalar::from(override_idx);
-            let leaf = poseidon2_hash2(*pk, Scalar::zero(), Some(Scalar::from(1u64)));
+            let leaf = poseidon2_hash2::<Bn254>(*pk, Scalar::zero(), Some(Scalar::from(1u64)));
             (scalar_to_bigint(override_key), scalar_to_bigint(leaf))
         })
         .collect()
@@ -466,7 +466,7 @@ pub fn non_membership_overrides_from_pubs(pubs: &[Scalar]) -> Vec<(BigInt, BigIn
 ///
 /// Returns an error if the transaction witness cannot be prepared
 pub fn build_policy_inputs(
-    case: &TxCase,
+    case: &TxCase<Scalar>,
     leaves: Vec<Scalar>,
     public_amount: Scalar,
     membership_trees: &[MembershipTreeProof],
@@ -474,8 +474,8 @@ pub fn build_policy_inputs(
     ext_data_hash: Option<BigInt>,
 ) -> Result<Inputs> {
     let n_inputs = case.inputs.len();
-    let witness = prepare_transaction_witness(case, leaves, LEVELS)?;
-    let mut inputs = build_base_inputs(case, &witness, public_amount);
+    let witness = prepare_transaction_witness::<Bn254>(case, leaves, LEVELS)?;
+    let mut inputs = build_base_inputs::<Bn254>(case, &witness, public_amount);
     let pubs = &witness.public_keys;
 
     if let Some(hash) = ext_data_hash {
@@ -501,7 +501,7 @@ pub fn build_policy_inputs(
                 .checked_add(j)
                 .expect("Failed to calculate membership tree index addition");
             let tree = &membership_trees[index];
-            let leaf = poseidon2_hash2(pk_scalar, tree.blinding, Some(Scalar::from(1u64)));
+            let leaf = poseidon2_hash2::<Bn254>(pk_scalar, tree.blinding, Some(Scalar::from(1u64)));
             frozen_leaves[tree.index] = leaf;
         }
 
@@ -516,7 +516,8 @@ pub fn build_policy_inputs(
                 .expect("Failed to calculate membership tree index addition");
             let t = &membership_trees[idx];
             let pk_scalar = pubs[i];
-            let leaf_scalar = poseidon2_hash2(pk_scalar, t.blinding, Some(Scalar::from(1u64)));
+            let leaf_scalar =
+                poseidon2_hash2::<Bn254>(pk_scalar, t.blinding, Some(Scalar::from(1u64)));
 
             let (siblings, path_idx_u64) = membership_tree.proof(t.index);
 
@@ -539,7 +540,7 @@ pub fn build_policy_inputs(
     for _ in 0..N_NON_PROOFS {
         for i in 0..n_inputs {
             let overrides = non_membership_overrides_from_pubs(pubs);
-            let proof = prepare_smt_proof_with_overrides(
+            let proof = prepare_smt_proof_with_overrides::<Bn254>(
                 &non_membership[i].key_non_inclusion,
                 &overrides,
                 SMT_LEVELS,
@@ -617,7 +618,7 @@ pub fn build_policy_inputs(
 ///
 /// Returns an error if witness computation or proof generation fails
 pub fn generate_proof(
-    case: &TxCase,
+    case: &TxCase<Scalar>,
     leaves: Vec<Scalar>,
     public_amount: Scalar,
     membership_trees: &[MembershipTreeProof],
@@ -654,8 +655,8 @@ pub fn transact(
 }
 
 /// Commitment of one output note of a case.
-fn output_commitment(case: &TxCase, index: usize) -> Scalar {
-    commitment(
+fn output_commitment(case: &TxCase<Scalar>, index: usize) -> Scalar {
+    commitment::<Bn254>(
         case.outputs[index].amount,
         case.outputs[index].pub_key,
         case.outputs[index].blinding,
@@ -669,12 +670,12 @@ fn output_commitment(case: &TxCase, index: usize) -> Scalar {
 /// [`ProvenTransaction::into_proof`].
 pub struct ProvenTransaction {
     /// The transaction the proof covers.
-    pub case: TxCase,
+    pub case: TxCase<Scalar>,
     /// Pool leaves the proof was made against. [`sync_contract_state`] writes
     /// the input commitments into them.
     pub leaves: Vec<Scalar>,
     /// Nullifiers, public keys, and root the circuit derived.
-    pub witness: TransactionWitness,
+    pub witness: TransactionWitness<Scalar>,
     /// Frozen membership trees the proof committed to.
     pub membership_trees: Vec<MembershipTreeProof>,
     /// External data the proof is bound to.
@@ -784,7 +785,7 @@ pub fn prove_transaction(
     );
 
     // `transact` appends its two outputs past this prefix.
-    let leaves = prepopulated_prefix(
+    let leaves = prepopulated_prefix::<Bn254>(
         0xDEAD_BEEFu64 ^ seed,
         &[case.inputs[0].leaf_index, case.inputs[1].leaf_index],
         LEAF_PREFIX,
@@ -795,11 +796,11 @@ pub fn prove_transaction(
         .inputs
         .iter()
         .map(|input| NonMembership {
-            key_non_inclusion: scalar_to_bigint(derive_public_key(input.priv_key)),
+            key_non_inclusion: scalar_to_bigint(derive_public_key::<Bn254>(input.priv_key)),
         })
         .collect::<Vec<_>>();
 
-    let witness = prepare_transaction_witness(&case, leaves.clone(), LEVELS)?;
+    let witness = prepare_transaction_witness::<Bn254>(&case, leaves.clone(), LEVELS)?;
     let public_amount = Scalar::from(
         i128::from(ext_amount)
             .checked_sub(contracts.fee)
@@ -866,10 +867,10 @@ pub struct SyncedRoots {
 pub fn sync_contract_state(
     env: &Env,
     contracts: &DeployedContracts,
-    case: &TxCase,
+    case: &TxCase<Scalar>,
     leaves: &mut [Scalar],
     membership_trees: &[MembershipTreeProof],
-    witness: &TransactionWitness,
+    witness: &TransactionWitness<Scalar>,
 ) -> SyncedRoots {
     let asp_membership_client = ASPMembershipClient::new(env, &contracts.asp_membership);
     let asp_non_membership_client = ASPNonMembershipClient::new(env, &contracts.asp_non_membership);
@@ -887,8 +888,8 @@ pub fn sync_contract_state(
 
     // Pool tree: write the input commitments, then insert the leaves in pairs.
     for note in &case.inputs {
-        let pub_key = derive_public_key(note.priv_key);
-        leaves[note.leaf_index] = commitment(note.amount, pub_key, note.blinding);
+        let pub_key = derive_public_key::<Bn254>(note.priv_key);
+        leaves[note.leaf_index] = commitment::<Bn254>(note.amount, pub_key, note.blinding);
     }
     assert_eq!(leaves.len() % 2, 0, "Leaves should be even for this test");
     let pool_client = PoolContractClient::new(env, &contracts.pool);
@@ -1032,12 +1033,12 @@ fn tree_node(env: &Env, leaves: &[U256], level: u32, index: u64) -> U256 {
 /// keys, or if a tree's index is outside the prefix.
 pub fn membership_leaves(
     trees: &[MembershipTreeProof],
-    witness: &TransactionWitness,
+    witness: &TransactionWitness<Scalar>,
     inputs: usize,
 ) -> Vec<Scalar> {
     let mut leaves = trees[0].leaves.clone();
     for (i, tree) in trees.iter().enumerate().take(inputs) {
-        leaves[tree.index] = poseidon2_hash2(
+        leaves[tree.index] = poseidon2_hash2::<Bn254>(
             witness.public_keys[i],
             tree.blinding,
             Some(Scalar::from(1u64)),
