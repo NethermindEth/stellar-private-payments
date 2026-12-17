@@ -2,7 +2,7 @@
 # get a real key; release builds pick the key by feature instead. Not `force`, so
 # an exported VERIFIER_VK_JSON, as deploy.sh's verifier builds set, wins.
 [env]
-VERIFIER_VK_JSON = { value = "testdata/bn254/policy_tx_2_2_AB_vk.json", relative = true }
+VERIFIER_VK_JSON = { value = "testdata/bls12-381/policy_tx_2_2_AB_vk.json", relative = true }
 
 [target.wasm32-unknown-unknown]
 runner = "wasm-bindgen-test-runner"

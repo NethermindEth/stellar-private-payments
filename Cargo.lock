@@ -4775,6 +4775,7 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "stellar-private-payments",
+ "stellar-private-payments-zk",
  "stellar-xdr",
  "tracing",
  "tracing-subscriber",

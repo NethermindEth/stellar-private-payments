@@ -210,6 +210,20 @@ cargo test -p circuits -- --ignored
 make circuits CURVE=bn254 TESTS=1
 CURVES=bn254 cargo test -p circuits -- --ignored
 ```
+
+The e2e and SDK tests that prove follow `CURVES` too. The contract and e2e tests deploy the verifier with the key
+`.cargo/config.toml` embeds through `VERIFIER_VK_JSON`, which is BLS12-381's, so the BN254 e2e tests also need
+BN254's key:
+```bash
+VERIFIER_VK_JSON="$PWD/testdata/bn254/policy_tx_2_2_AB_vk.json" CURVES=bn254 cargo test --workspace
+```
+
+The e2e and SDK tests that prove follow `CURVES` too. The contract and e2e tests deploy the verifier with the key
+`.cargo/config.toml` embeds through `VERIFIER_VK_JSON`, which is BLS12-381's, so the BN254 e2e tests also need
+BN254's key:
+```bash
+VERIFIER_VK_JSON="$PWD/testdata/bn254/policy_tx_2_2_AB_vk.json" CURVES=bn254 cargo test --workspace
+```
 ### Building Contracts
 
 ```bash

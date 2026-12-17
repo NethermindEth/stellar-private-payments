@@ -7,7 +7,7 @@ export RUSTUP_TOOLCHAIN
 RUSTUP_TOOLCHAIN=$(bash scripts/msrv.sh)
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 # Compile the verifier with a committed key; MSRV checks need no new ceremony.
-export VERIFIER_VK_JSON="$ROOT/deployments/testnet/circuit_keys/bn254/policy_tx_2_2_AB_vk.json"
+export VERIFIER_VK_JSON="$ROOT/deployments/testnet/circuit_keys/bls12-381/policy_tx_2_2_AB_vk.json"
 
 case "${1:-}" in
   native)

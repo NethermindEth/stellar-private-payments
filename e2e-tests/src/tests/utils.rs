@@ -5,7 +5,7 @@ use asp_membership::{ASPMembership, ASPMembershipClient};
 use asp_non_membership::{ASPNonMembership, ASPNonMembershipClient};
 use circom_groth16_verifier::{CircomGroth16Verifier, Groth16Proof};
 use circuits::test::utils::{
-    circom_tester::{Inputs, SignalKey},
+    circom_tester::{CircomCurve, Inputs, SignalKey},
     general::{poseidon2_hash2, scalar_to_bigint},
     keypair::derive_public_key,
     merkle_tree::PrefixTree,
@@ -16,7 +16,7 @@ use circuits::test::utils::{
         prepare_transaction_witness,
     },
 };
-use num_bigint::{BigInt, BigUint};
+use num_bigint::BigInt;
 use pool::{ExtData, PoolContract, PoolContractClient, Proof, hash_ext_data};
 use soroban_sdk::{
     Address, Bytes, BytesN, ConstructorArgs, ContractExecutable, Env, Executable, I256, IntoVal,
@@ -29,9 +29,9 @@ use stellar_private_payments::{
 
 use soroban_utils::utils::MockToken;
 
-use ark_bn254::Fr as Scalar;
 use ark_ff::{BigInteger, PrimeField, Zero};
-use zk_primitives::{Bn254, ProvingCurve};
+use core::marker::PhantomData;
+use zk_primitives::ProvingCurve;
 
 /// Number of levels in the pool's commitment Merkle tree
 pub const LEVELS: usize = 20;
@@ -78,7 +78,7 @@ pub fn test_env() -> Env {
 ///
 /// The Groth16 verifier contract embeds this circuit's verification key (see
 /// `VERIFIER_VK_JSON` in `.cargo/config.toml`), so it is the only stem that can
-/// be verified on chain.
+/// be verified on chain, and only on the curve of that key.
 pub const POLICY_STEM: &str = "policy_tx_2_2_AB";
 
 /// All transact circuit stems that ship a committed witness graph.
@@ -103,18 +103,18 @@ pub fn workspace_root() -> std::path::PathBuf {
 ///
 /// These are the same binaries the CLI, the SDK and the browser load at
 /// runtime, so proving from them is what makes these tests end to end.
-pub fn committed_graph_path(stem: &str) -> std::path::PathBuf {
+pub fn committed_graph_path<C: ProvingCurve>(stem: &str) -> std::path::PathBuf {
     workspace_root()
         .join("deployments/testnet/circuit_keys")
-        .join(Bn254::ID.name())
+        .join(C::ID.name())
         .join(format!("{stem}.graph.bin"))
 }
 
 /// Path of the R1CS for a circuit, from `make circuits` or a circuits release.
-pub fn r1cs_path(stem: &str) -> std::path::PathBuf {
+pub fn r1cs_path<C: ProvingCurve>(stem: &str) -> std::path::PathBuf {
     workspace_root().join(format!(
         "target/circuits-artifacts/{}/{stem}.r1cs",
-        Bn254::ID.name()
+        C::ID.name()
     ))
 }
 
@@ -122,11 +122,8 @@ pub fn r1cs_path(stem: &str) -> std::path::PathBuf {
 ///
 /// `tools/circuit-compiler` writes these into `testdata/<curve>/`, together
 /// with the verification key that the verifier contract embeds.
-pub fn proving_key_path(stem: &str) -> std::path::PathBuf {
-    workspace_root().join(format!(
-        "testdata/{}/{stem}_proving_key.bin",
-        Bn254::ID.name()
-    ))
+pub fn proving_key_path<C: ProvingCurve>(stem: &str) -> std::path::PathBuf {
+    workspace_root().join(format!("testdata/{}/{stem}_proving_key.bin", C::ID.name()))
 }
 
 /// Outcome of a Groth16 prove and verify cycle.
@@ -134,6 +131,8 @@ pub fn proving_key_path(stem: &str) -> std::path::PathBuf {
 /// Holds everything the pool tests need: the local verification outcome, the
 /// Soroban proof bytes, and the public inputs the proof commits to.
 pub struct ProofResult {
+    /// Curve the proof is over.
+    pub curve: zk_primitives::Curve,
     /// True when the proof verifies locally against the proving key's own
     /// verification key.
     pub verified: bool,
@@ -155,40 +154,41 @@ impl ProofResult {
 /// This is the production pipeline: `*.graph.bin` supplies the witness, the
 /// R1CS and the proving key supply the Groth16 proof. The WASM witness path is
 /// not involved.
-pub fn prove_with_graph(stem: &str, inputs: &Inputs) -> Result<ProofResult> {
-    let graph_path = committed_graph_path(stem);
+pub fn prove_with_graph<C: ProvingCurve>(stem: &str, inputs: &Inputs) -> Result<ProofResult> {
+    let graph_path = committed_graph_path::<C>(stem);
     let graph_bytes = std::fs::read(&graph_path)
         .with_context(|| format!("failed to read witness graph {}", graph_path.display()))?;
-    let calculator = WitnessCalculator::from_graph(Bn254::ID, &graph_bytes)?;
+    let calculator = WitnessCalculator::from_graph(C::ID, &graph_bytes)?;
     let witness_bytes = calculator.compute_witness(&inputs.to_witness_json()?)?;
 
-    let r1cs_path = r1cs_path(stem);
+    let r1cs_path = r1cs_path::<C>(stem);
     let r1cs_bytes = std::fs::read(&r1cs_path)
         .with_context(|| format!("failed to read R1CS {}", r1cs_path.display()))?;
-    let pk_path = proving_key_path(stem);
+    let pk_path = proving_key_path::<C>(stem);
     let pk_bytes = std::fs::read(&pk_path)
         .with_context(|| format!("failed to read proving key {}", pk_path.display()))?;
 
-    let prover = Prover::<Bn254>::new(&pk_bytes, &r1cs_bytes)?;
+    let prover = Prover::<C>::new(&pk_bytes, &r1cs_bytes)?;
     let proof_compressed = prover.prove_bytes(&witness_bytes)?;
     let public_inputs = prover.extract_public_inputs(&witness_bytes)?;
     let verified = prover.verify(&proof_compressed, &public_inputs)?;
     let proof_uncompressed = prover.proof_bytes_to_uncompressed(&proof_compressed)?;
     ensure!(
-        proof_uncompressed.len() == Bn254::ID.proof_bytes(),
+        proof_uncompressed.len() == C::ID.proof_bytes(),
         "unexpected uncompressed proof length: {}",
         proof_uncompressed.len()
     );
 
     Ok(ProofResult {
+        curve: C::ID,
         verified,
         proof_uncompressed,
         public_inputs,
     })
 }
 
-/// Addresses of deployed contracts for E2E tests
-pub struct DeployedContracts {
+/// Addresses of deployed contracts for E2E tests, all on curve `C`
+pub struct DeployedContracts<C> {
     /// Address of the pool contract
     pub pool: Address,
     /// Address of the pool's configured token contract
@@ -199,6 +199,15 @@ pub struct DeployedContracts {
     pub asp_non_membership: Address,
     /// Fee the pool charges on every call
     pub fee: i128,
+    curve: PhantomData<C>,
+}
+
+/// The contracts' name for `C`.
+pub fn contract_curve<C: ProvingCurve>() -> contract_types::Curve {
+    match C::ID {
+        zk_primitives::Curve::Bn254 => contract_types::Curve::Bn254,
+        zk_primitives::Curve::Bls12_381 => contract_types::Curve::Bls12_381,
+    }
 }
 
 /// Returns the hash of the Wasm `contract` runs.
@@ -228,7 +237,7 @@ pub fn deploy_same_code(env: &Env, contract: &Address, args: impl ConstructorArg
 
 /// Deploys the contracts with a pool that charges no fee and has no minimum
 /// deposit.
-pub fn deploy_contracts(env: &Env) -> DeployedContracts {
+pub fn deploy_contracts<C: ProvingCurve>(env: &Env) -> DeployedContracts<C> {
     deploy_contracts_with_fee(env, 0, 0)
 }
 
@@ -237,6 +246,10 @@ pub fn deploy_contracts(env: &Env) -> DeployedContracts {
 /// Deploys and runs constructors for the Pool, ASP Membership, ASP
 /// Non-Membership, and Groth16 Verifier contracts.  The verifier uses the
 /// verification key embedded at compile time via `VERIFIER_VK_JSON`.
+///
+/// # Panics
+///
+/// Panics if the embedded key is not over `C`.
 ///
 /// # Arguments
 ///
@@ -247,7 +260,19 @@ pub fn deploy_contracts(env: &Env) -> DeployedContracts {
 /// # Returns
 ///
 /// A `DeployedContracts` struct containing all deployed contract addresses
-pub fn deploy_contracts_with_fee(env: &Env, fee: i128, minimum: i128) -> DeployedContracts {
+pub fn deploy_contracts_with_fee<C: ProvingCurve>(
+    env: &Env,
+    fee: i128,
+    minimum: i128,
+) -> DeployedContracts<C> {
+    let curve = contract_curve::<C>();
+    assert!(
+        circom_groth16_verifier::EMBEDDED_CURVE == curve,
+        "the verifier embeds a {:?} key; run {} tests with VERIFIER_VK_JSON=testdata/{}/{POLICY_STEM}_vk.json",
+        circom_groth16_verifier::EMBEDDED_CURVE,
+        C::ID.name(),
+        C::ID.name(),
+    );
     let admin = Address::generate(env);
 
     let token_address = env.register(MockToken, ());
@@ -258,15 +283,12 @@ pub fn deploy_contracts_with_fee(env: &Env, fee: i128, minimum: i128) -> Deploye
         ASPMembership,
         (
             admin.clone(),
-            contract_types::Curve::Bn254,
+            curve,
             u32::try_from(ASP_MEMBERSHIP_LEVELS).expect("ASP_MEMBERSHIP_LEVELS fits in u32"),
         ),
     );
 
-    let asp_non_membership = env.register(
-        ASPNonMembership,
-        (admin.clone(), contract_types::Curve::Bn254),
-    );
+    let asp_non_membership = env.register(ASPNonMembership, (admin.clone(), curve));
 
     let max_deposit = U256::from_u32(env, MAX_DEPOSIT);
     let pool = env.register(
@@ -276,7 +298,7 @@ pub fn deploy_contracts_with_fee(env: &Env, fee: i128, minimum: i128) -> Deploye
             [
                 admin.into_val(env),
                 token_address.into_val(env),
-                contract_types::Curve::Bn254.into_val(env),
+                curve.into_val(env),
                 verifier_address.into_val(env),
                 asp_membership.into_val(env),
                 asp_non_membership.into_val(env),
@@ -302,10 +324,11 @@ pub fn deploy_contracts_with_fee(env: &Env, fee: i128, minimum: i128) -> Deploye
         asp_membership,
         asp_non_membership,
         fee,
+        curve: PhantomData,
     }
 }
 
-/// Convert a BN256 scalar field element to Soroban U256
+/// Convert a scalar field element to Soroban U256
 ///
 /// # Arguments
 ///
@@ -315,14 +338,14 @@ pub fn deploy_contracts_with_fee(env: &Env, fee: i128, minimum: i128) -> Deploye
 /// # Returns
 ///
 /// The scalar as a Soroban U256 in big-endian format
-pub fn scalar_to_u256(env: &Env, s: Scalar) -> U256 {
+pub fn scalar_to_u256<F: PrimeField>(env: &Env, s: F) -> U256 {
     let bytes = s.into_bigint().to_bytes_be();
     let mut buf = [0u8; 32];
     buf.copy_from_slice(&bytes);
     U256::from_be_bytes(env, &Bytes::from_array(env, &buf))
 }
 
-/// Convert a Soroban U256 to a BN256 scalar field element
+/// Convert a Soroban U256 to a scalar field element, reduced mod its modulus
 ///
 /// # Arguments
 ///
@@ -330,13 +353,12 @@ pub fn scalar_to_u256(env: &Env, s: Scalar) -> U256 {
 ///
 /// # Returns
 ///
-/// The value as a BN256 scalar field element
-pub fn u256_to_scalar(u256: &U256) -> Scalar {
+/// The value as a scalar field element
+pub fn u256_to_scalar<F: PrimeField>(u256: &U256) -> F {
     let bytes: Bytes = u256.to_be_bytes();
     let mut bytes_array = [0u8; 32];
     bytes.copy_into_slice(&mut bytes_array);
-    let biguint = BigUint::from_bytes_be(&bytes_array);
-    Scalar::from(biguint)
+    F::from_be_bytes_mod_order(&bytes_array)
 }
 
 /// Convert a 32-byte array to a BigInt
@@ -358,13 +380,13 @@ pub fn bytes32_to_bigint(bytes: &BytesN<32>) -> BigInt {
 ///
 /// Contains the leaves and position information needed to construct
 /// membership proofs for a given public key.
-pub struct MembershipTreeProof {
+pub struct MembershipTreeProof<F> {
     /// Filled leaf prefix of the membership tree
-    pub leaves: Vec<Scalar>,
+    pub leaves: Vec<F>,
     /// Index where the public key leaf is inserted
     pub index: usize,
     /// Blinding factor used in the leaf commitment
-    pub blinding: Scalar,
+    pub blinding: F,
 }
 
 /// Data for non-membership proofs
@@ -389,22 +411,22 @@ pub struct NonMembership {
 ///
 /// A vector of membership trees proof information, one per input per membership
 /// proof
-pub fn build_membership_trees<F>(case: &TxCase<Scalar>, seed_fn: F) -> Vec<MembershipTreeProof>
-where
-    F: Fn(usize) -> u64,
-{
+pub fn build_membership_trees<C: CircomCurve>(
+    case: &TxCase<C::Fr>,
+    seed_fn: impl Fn(usize) -> u64,
+) -> Vec<MembershipTreeProof<C::Fr>> {
     let n_inputs = case.inputs.len();
     let mut membership_trees = Vec::with_capacity(n_inputs * N_MEM_PROOFS);
 
     for j in 0..N_MEM_PROOFS {
         let seed_j = seed_fn(j);
-        let base_mem_leaves_j = prepopulated_prefix::<Bn254>(seed_j, &[], LEAF_PREFIX);
+        let base_mem_leaves_j = prepopulated_prefix::<C>(seed_j, &[], LEAF_PREFIX);
 
         for input in &case.inputs {
             membership_trees.push(MembershipTreeProof {
                 leaves: base_mem_leaves_j.clone(),
                 index: input.leaf_index,
-                blinding: Scalar::zero(),
+                blinding: C::Fr::zero(),
             });
         }
     }
@@ -424,7 +446,7 @@ where
 /// # Returns
 ///
 /// Vector of (key, value) pairs for sparse Merkle tree insertion
-pub fn non_membership_overrides_from_pubs(pubs: &[Scalar]) -> Vec<(BigInt, BigInt)> {
+pub fn non_membership_overrides_from_pubs<C: CircomCurve>(pubs: &[C::Fr]) -> Vec<(BigInt, BigInt)> {
     pubs.iter()
         .enumerate()
         .map(|(i, pk)| {
@@ -436,8 +458,8 @@ pub fn non_membership_overrides_from_pubs(pubs: &[Scalar]) -> Vec<(BigInt, BigIn
                 .expect("Failed to calculate override index multiplication")
                 .checked_add(idx)
                 .expect("Failed to calculate override index addition");
-            let override_key = Scalar::from(override_idx);
-            let leaf = poseidon2_hash2::<Bn254>(*pk, Scalar::zero(), Some(Scalar::from(1u64)));
+            let override_key = C::Fr::from(override_idx);
+            let leaf = poseidon2_hash2::<C>(*pk, C::Fr::zero(), Some(C::Fr::from(1u64)));
             (scalar_to_bigint(override_key), scalar_to_bigint(leaf))
         })
         .collect()
@@ -465,17 +487,17 @@ pub fn non_membership_overrides_from_pubs(pubs: &[Scalar]) -> Vec<(BigInt, BigIn
 /// # Errors
 ///
 /// Returns an error if the transaction witness cannot be prepared
-pub fn build_policy_inputs(
-    case: &TxCase<Scalar>,
-    leaves: Vec<Scalar>,
-    public_amount: Scalar,
-    membership_trees: &[MembershipTreeProof],
+pub fn build_policy_inputs<C: CircomCurve>(
+    case: &TxCase<C::Fr>,
+    leaves: Vec<C::Fr>,
+    public_amount: C::Fr,
+    membership_trees: &[MembershipTreeProof<C::Fr>],
     non_membership: &[NonMembership],
     ext_data_hash: Option<BigInt>,
 ) -> Result<Inputs> {
     let n_inputs = case.inputs.len();
-    let witness = prepare_transaction_witness::<Bn254>(case, leaves, LEVELS)?;
-    let mut inputs = build_base_inputs::<Bn254>(case, &witness, public_amount);
+    let witness = prepare_transaction_witness::<C>(case, leaves, LEVELS)?;
+    let mut inputs = build_base_inputs::<C>(case, &witness, public_amount);
     let pubs = &witness.public_keys;
 
     if let Some(hash) = ext_data_hash {
@@ -501,11 +523,11 @@ pub fn build_policy_inputs(
                 .checked_add(j)
                 .expect("Failed to calculate membership tree index addition");
             let tree = &membership_trees[index];
-            let leaf = poseidon2_hash2::<Bn254>(pk_scalar, tree.blinding, Some(Scalar::from(1u64)));
+            let leaf = poseidon2_hash2::<C>(pk_scalar, tree.blinding, Some(C::Fr::from(1u64)));
             frozen_leaves[tree.index] = leaf;
         }
 
-        let membership_tree = PrefixTree::<Bn254>::new(&frozen_leaves, ASP_MEMBERSHIP_LEVELS);
+        let membership_tree = PrefixTree::<C>::new(&frozen_leaves, ASP_MEMBERSHIP_LEVELS);
         let root_scalar = membership_tree.root();
 
         for i in 0..n_inputs {
@@ -516,14 +538,13 @@ pub fn build_policy_inputs(
                 .expect("Failed to calculate membership tree index addition");
             let t = &membership_trees[idx];
             let pk_scalar = pubs[i];
-            let leaf_scalar =
-                poseidon2_hash2::<Bn254>(pk_scalar, t.blinding, Some(Scalar::from(1u64)));
+            let leaf_scalar = poseidon2_hash2::<C>(pk_scalar, t.blinding, Some(C::Fr::from(1u64)));
 
             let (siblings, path_idx_u64) = membership_tree.proof(t.index);
 
             mp_leaf[i].push(scalar_to_bigint(leaf_scalar));
             mp_blinding[i].push(scalar_to_bigint(t.blinding));
-            mp_path_indices[i].push(scalar_to_bigint(Scalar::from(path_idx_u64)));
+            mp_path_indices[i].push(scalar_to_bigint(C::Fr::from(path_idx_u64)));
             mp_path_elements[i].push(siblings.into_iter().map(scalar_to_bigint).collect());
 
             membership_roots.push(scalar_to_bigint(root_scalar));
@@ -539,8 +560,8 @@ pub fn build_policy_inputs(
 
     for _ in 0..N_NON_PROOFS {
         for i in 0..n_inputs {
-            let overrides = non_membership_overrides_from_pubs(pubs);
-            let proof = prepare_smt_proof_with_overrides::<Bn254>(
+            let overrides = non_membership_overrides_from_pubs::<C>(pubs);
+            let proof = prepare_smt_proof_with_overrides::<C>(
                 &non_membership[i].key_non_inclusion,
                 &overrides,
                 SMT_LEVELS,
@@ -617,15 +638,15 @@ pub fn build_policy_inputs(
 /// # Errors
 ///
 /// Returns an error if witness computation or proof generation fails
-pub fn generate_proof(
-    case: &TxCase<Scalar>,
-    leaves: Vec<Scalar>,
-    public_amount: Scalar,
-    membership_trees: &[MembershipTreeProof],
+pub fn generate_proof<C: CircomCurve>(
+    case: &TxCase<C::Fr>,
+    leaves: Vec<C::Fr>,
+    public_amount: C::Fr,
+    membership_trees: &[MembershipTreeProof<C::Fr>],
     non_membership: &[NonMembership],
     ext_data_hash: Option<BigInt>,
 ) -> Result<ProofResult> {
-    let inputs = build_policy_inputs(
+    let inputs = build_policy_inputs::<C>(
         case,
         leaves,
         public_amount,
@@ -633,7 +654,7 @@ pub fn generate_proof(
         non_membership,
         ext_data_hash,
     )?;
-    prove_with_graph(POLICY_STEM, &inputs)
+    prove_with_graph::<C>(POLICY_STEM, &inputs)
 }
 
 /// Result of `PoolContractClient::try_transact`.
@@ -644,9 +665,9 @@ pub type TransactOutcome =
     Result<Result<(), soroban_sdk::ConversionError>, Result<pool::Error, soroban_sdk::InvokeError>>;
 
 /// Sends a proven transaction to a pool from a freshly generated sender.
-pub fn transact(
+pub fn transact<C>(
     env: &Env,
-    contracts: &DeployedContracts,
+    contracts: &DeployedContracts<C>,
     proof: &Proof,
     ext_data: &ExtData,
 ) -> TransactOutcome {
@@ -655,8 +676,8 @@ pub fn transact(
 }
 
 /// Commitment of one output note of a case.
-fn output_commitment(case: &TxCase<Scalar>, index: usize) -> Scalar {
-    commitment::<Bn254>(
+fn output_commitment<C: CircomCurve>(case: &TxCase<C::Fr>, index: usize) -> C::Fr {
+    commitment::<C>(
         case.outputs[index].amount,
         case.outputs[index].pub_key,
         case.outputs[index].blinding,
@@ -668,24 +689,24 @@ fn output_commitment(case: &TxCase<Scalar>, index: usize) -> Scalar {
 ///
 /// A test calls [`sync_contract_state`] and passes the roots it gets back to
 /// [`ProvenTransaction::into_proof`].
-pub struct ProvenTransaction {
+pub struct ProvenTransaction<C: ProvingCurve> {
     /// The transaction the proof covers.
-    pub case: TxCase<Scalar>,
+    pub case: TxCase<C::Fr>,
     /// Pool leaves the proof was made against. [`sync_contract_state`] writes
     /// the input commitments into them.
-    pub leaves: Vec<Scalar>,
+    pub leaves: Vec<C::Fr>,
     /// Nullifiers, public keys, and root the circuit derived.
-    pub witness: TransactionWitness<Scalar>,
+    pub witness: TransactionWitness<C::Fr>,
     /// Frozen membership trees the proof committed to.
-    pub membership_trees: Vec<MembershipTreeProof>,
+    pub membership_trees: Vec<MembershipTreeProof<C::Fr>>,
     /// External data the proof is bound to.
     pub ext_data: ExtData,
     result: ProofResult,
     ext_data_hash: BytesN<32>,
-    public_amount: Scalar,
+    public_amount: C::Fr,
 }
 
-impl ProvenTransaction {
+impl<C: CircomCurve> ProvenTransaction<C> {
     /// Assembles the pool's `Proof` from the roots the contracts hold.
     pub fn into_proof(self, env: &Env, roots: &SyncedRoots) -> Proof {
         let mut input_nullifiers: SorobanVec<U256> = SorobanVec::new(env);
@@ -697,8 +718,8 @@ impl ProvenTransaction {
             proof: wrap_groth16_proof(env, self.result),
             root: roots.pool_root.clone(),
             input_nullifiers,
-            output_commitment0: scalar_to_u256(env, output_commitment(&self.case, 0)),
-            output_commitment1: scalar_to_u256(env, output_commitment(&self.case, 1)),
+            output_commitment0: scalar_to_u256(env, output_commitment::<C>(&self.case, 0)),
+            output_commitment1: scalar_to_u256(env, output_commitment::<C>(&self.case, 1)),
             public_amount: scalar_to_u256(env, self.public_amount),
             ext_data_hash: self.ext_data_hash,
             asp_membership_root: roots.asp_membership_root.clone(),
@@ -729,16 +750,16 @@ impl ProvenTransaction {
 ///
 /// Panics if the proof does not verify against its own verification key, which
 /// means the amounts do not describe a valid transaction.
-pub fn prove_transaction(
+pub fn prove_transaction<C: CircomCurve>(
     env: &Env,
-    contracts: &DeployedContracts,
+    contracts: &DeployedContracts<C>,
     in_amounts: [u64; 2],
     out_amounts: [u64; 2],
     ext_amount: i32,
     seed: u64,
-) -> Result<ProvenTransaction> {
+) -> Result<ProvenTransaction<C>> {
     // Every note constant sits below the stride, so no two seeds overlap.
-    let note = |base: u64| Scalar::from(base.wrapping_add(seed.wrapping_mul(1_000)));
+    let note = |base: u64| C::Fr::from(base.wrapping_add(seed.wrapping_mul(1_000)));
 
     let ext_data = ExtData {
         recipient: Address::generate(env),
@@ -747,12 +768,7 @@ pub fn prove_transaction(
         encrypted_output1: Bytes::new(env),
     };
     let ext_data_hash = env.as_contract(&contracts.pool, || {
-        hash_ext_data(
-            env,
-            contract_types::Curve::Bn254,
-            &ext_data,
-            &contracts.token,
-        )
+        hash_ext_data(env, contract_curve::<C>(), &ext_data, &contracts.token)
     });
 
     let case = TxCase::new(
@@ -761,52 +777,52 @@ pub fn prove_transaction(
                 leaf_index: 0,
                 priv_key: note(101),
                 blinding: note(201),
-                amount: Scalar::from(in_amounts[0]),
+                amount: C::Fr::from(in_amounts[0]),
             },
             InputNote {
                 leaf_index: 1,
                 priv_key: note(102),
                 blinding: note(211),
-                amount: Scalar::from(in_amounts[1]),
+                amount: C::Fr::from(in_amounts[1]),
             },
         ],
         vec![
             OutputNote {
                 pub_key: note(501),
                 blinding: note(601),
-                amount: Scalar::from(out_amounts[0]),
+                amount: C::Fr::from(out_amounts[0]),
             },
             OutputNote {
                 pub_key: note(502),
                 blinding: note(602),
-                amount: Scalar::from(out_amounts[1]),
+                amount: C::Fr::from(out_amounts[1]),
             },
         ],
     );
 
     // `transact` appends its two outputs past this prefix.
-    let leaves = prepopulated_prefix::<Bn254>(
+    let leaves = prepopulated_prefix::<C>(
         0xDEAD_BEEFu64 ^ seed,
         &[case.inputs[0].leaf_index, case.inputs[1].leaf_index],
         LEAF_PREFIX,
     );
     let membership_trees =
-        build_membership_trees(&case, |j| 0xFEED_FACEu64 ^ seed ^ ((j as u64) << 40));
+        build_membership_trees::<C>(&case, |j| 0xFEED_FACEu64 ^ seed ^ ((j as u64) << 40));
     let keys = case
         .inputs
         .iter()
         .map(|input| NonMembership {
-            key_non_inclusion: scalar_to_bigint(derive_public_key::<Bn254>(input.priv_key)),
+            key_non_inclusion: scalar_to_bigint(derive_public_key::<C>(input.priv_key)),
         })
         .collect::<Vec<_>>();
 
-    let witness = prepare_transaction_witness::<Bn254>(&case, leaves.clone(), LEVELS)?;
-    let public_amount = Scalar::from(
+    let witness = prepare_transaction_witness::<C>(&case, leaves.clone(), LEVELS)?;
+    let public_amount = C::Fr::from(
         i128::from(ext_amount)
             .checked_sub(contracts.fee)
             .context("ext_amount minus the fee overflows i128")?,
     );
-    let result = generate_proof(
+    let result = generate_proof::<C>(
         &case,
         leaves.clone(),
         public_amount,
@@ -864,32 +880,32 @@ pub struct SyncedRoots {
 /// Panics if the pool root does not equal the circuit root, because the
 /// on-chain verification cannot succeed in that state, or if the input amounts
 /// overflow the notes total.
-pub fn sync_contract_state(
+pub fn sync_contract_state<C: CircomCurve>(
     env: &Env,
-    contracts: &DeployedContracts,
-    case: &TxCase<Scalar>,
-    leaves: &mut [Scalar],
-    membership_trees: &[MembershipTreeProof],
-    witness: &TransactionWitness<Scalar>,
+    contracts: &DeployedContracts<C>,
+    case: &TxCase<C::Fr>,
+    leaves: &mut [C::Fr],
+    membership_trees: &[MembershipTreeProof<C::Fr>],
+    witness: &TransactionWitness<C::Fr>,
 ) -> SyncedRoots {
     let asp_membership_client = ASPMembershipClient::new(env, &contracts.asp_membership);
     let asp_non_membership_client = ASPNonMembershipClient::new(env, &contracts.asp_non_membership);
 
     // Membership tree: insert the frozen leaves the proof used.
-    for leaf in &membership_leaves(membership_trees, witness, case.inputs.len()) {
+    for leaf in &membership_leaves::<C>(membership_trees, witness, case.inputs.len()) {
         asp_membership_client.insert_leaf(&scalar_to_u256(env, *leaf));
     }
 
     // Non-membership tree: insert the same sparse Merkle tree overrides.
-    for (key, value) in non_membership_overrides_from_pubs(&witness.public_keys) {
+    for (key, value) in non_membership_overrides_from_pubs::<C>(&witness.public_keys) {
         asp_non_membership_client
             .insert_leaf(&bigint_to_u256(env, &key), &bigint_to_u256(env, &value));
     }
 
     // Pool tree: write the input commitments, then insert the leaves in pairs.
     for note in &case.inputs {
-        let pub_key = derive_public_key::<Bn254>(note.priv_key);
-        leaves[note.leaf_index] = commitment::<Bn254>(note.amount, pub_key, note.blinding);
+        let pub_key = derive_public_key::<C>(note.priv_key);
+        leaves[note.leaf_index] = commitment::<C>(note.amount, pub_key, note.blinding);
     }
     assert_eq!(leaves.len() % 2, 0, "Leaves should be even for this test");
     let pool_client = PoolContractClient::new(env, &contracts.pool);
@@ -899,7 +915,7 @@ pub fn sync_contract_state(
         env.as_contract(&contracts.pool, || {
             let _ = pool::merkle_with_history::MerkleTreeWithHistory::insert_two_leaves(
                 env,
-                contract_types::Curve::Bn254,
+                contract_curve::<C>(),
                 leaf_1,
                 leaf_2,
             );
@@ -945,7 +961,12 @@ pub fn sync_contract_state(
 /// Panics if `next_index` is odd, past the tree's capacity, or before the
 /// leaves the pool holds, or if the pool holds a different number of leaves
 /// than `leaves`.
-pub fn fast_forward_pool_tree(env: &Env, pool: &Address, leaves: &[Scalar], next_index: u64) {
+pub fn fast_forward_pool_tree<C: ProvingCurve>(
+    env: &Env,
+    pool: &Address,
+    leaves: &[C::Fr],
+    next_index: u64,
+) {
     use pool::merkle_with_history::{MerkleDataKey, MerkleTreeWithHistory, TreeState};
 
     let leaves: std::vec::Vec<U256> = leaves
@@ -981,9 +1002,9 @@ pub fn fast_forward_pool_tree(env: &Env, pool: &Address, leaves: &[Scalar], next
         for level in 1..levels {
             let index = next_index >> level;
             let left = if index & 1 == 1 {
-                tree_node(env, &leaves, level, index ^ 1)
+                tree_node(env, contract_curve::<C>(), &leaves, level, index ^ 1)
             } else {
-                soroban_utils::zero_hash(env, contract_types::Curve::Bn254, level)
+                soroban_utils::zero_hash(env, contract_curve::<C>(), level)
                     .expect("a zero hash for every level")
             };
             let slot = level.checked_sub(1).expect("levels start at 1");
@@ -1004,11 +1025,16 @@ pub fn fast_forward_pool_tree(env: &Env, pool: &Address, leaves: &[Scalar], next
 
 /// The hash of the node at `level`, position `index`, of a tree holding
 /// `leaves` followed by empty leaves.
-fn tree_node(env: &Env, leaves: &[U256], level: u32, index: u64) -> U256 {
+fn tree_node(
+    env: &Env,
+    curve: contract_types::Curve,
+    leaves: &[U256],
+    level: u32,
+    index: u64,
+) -> U256 {
     let first = usize::try_from(index << level).unwrap_or(usize::MAX);
     if first >= leaves.len() {
-        return soroban_utils::zero_hash(env, contract_types::Curve::Bn254, level)
-            .expect("a zero hash for every level");
+        return soroban_utils::zero_hash(env, curve, level).expect("a zero hash for every level");
     }
     if level == 0 {
         return leaves[first].clone();
@@ -1017,9 +1043,9 @@ fn tree_node(env: &Env, leaves: &[U256], level: u32, index: u64) -> U256 {
     let left = index << 1;
     soroban_utils::poseidon2_compress(
         env,
-        contract_types::Curve::Bn254,
-        tree_node(env, leaves, below, left),
-        tree_node(env, leaves, below, left | 1),
+        curve,
+        tree_node(env, curve, leaves, below, left),
+        tree_node(env, curve, leaves, below, left | 1),
     )
 }
 
@@ -1031,17 +1057,17 @@ fn tree_node(env: &Env, leaves: &[U256], level: u32, index: u64) -> U256 {
 ///
 /// Panics if `trees` is empty, if `witness` holds fewer than `inputs` public
 /// keys, or if a tree's index is outside the prefix.
-pub fn membership_leaves(
-    trees: &[MembershipTreeProof],
-    witness: &TransactionWitness<Scalar>,
+pub fn membership_leaves<C: CircomCurve>(
+    trees: &[MembershipTreeProof<C::Fr>],
+    witness: &TransactionWitness<C::Fr>,
     inputs: usize,
-) -> Vec<Scalar> {
+) -> Vec<C::Fr> {
     let mut leaves = trees[0].leaves.clone();
     for (i, tree) in trees.iter().enumerate().take(inputs) {
-        leaves[tree.index] = poseidon2_hash2::<Bn254>(
+        leaves[tree.index] = poseidon2_hash2::<C>(
             witness.public_keys[i],
             tree.blinding,
-            Some(Scalar::from(1u64)),
+            Some(C::Fr::from(1u64)),
         );
     }
     leaves
@@ -1068,14 +1094,12 @@ pub fn bigint_to_u256(env: &Env, value: &BigInt) -> U256 {
 /// The SDK prover already writes Soroban point ordering: `x || y` for G1,
 /// and `c1 || c0` per coordinate for G2.
 pub fn wrap_groth16_proof(env: &Env, result: ProofResult) -> Groth16Proof {
-    let bytes = &result.proof_uncompressed;
-    let a_bytes: [u8; 64] = bytes[..64].try_into().expect("proof A is 64 bytes");
-    let b_bytes: [u8; 128] = bytes[64..192].try_into().expect("proof B is 128 bytes");
-    let c_bytes: [u8; 64] = bytes[192..].try_into().expect("proof C is 64 bytes");
+    let (a, rest) = result.proof_uncompressed.split_at(result.curve.g1_bytes());
+    let (b, c) = rest.split_at(result.curve.g2_bytes());
 
     Groth16Proof {
-        a: Bytes::from_array(env, &a_bytes),
-        b: Bytes::from_array(env, &b_bytes),
-        c: Bytes::from_array(env, &c_bytes),
+        a: Bytes::from_slice(env, a),
+        b: Bytes::from_slice(env, b),
+        c: Bytes::from_slice(env, c),
     }
 }

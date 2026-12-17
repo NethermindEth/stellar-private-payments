@@ -70,6 +70,11 @@ pub fn verify_with_key_bytes(
     CircomGroth16Verifier::verify_with_vk(env, &vk, proof, public_inputs)
 }
 
+/// The curve of the embedded verification key, for tests that deploy this
+/// verifier next to contracts that must share its curve.
+#[cfg(any(test, feature = "testutils"))]
+pub const EMBEDDED_CURVE: Curve = VkCurve::CURVE;
+
 fn embedded_vk(env: &Env) -> VerificationKey<VkCurve> {
     let mut ic: Vec<_> = Vec::new(env);
     for bytes in VK_IC.iter() {

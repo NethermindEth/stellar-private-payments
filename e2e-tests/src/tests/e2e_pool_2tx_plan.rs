@@ -6,15 +6,16 @@
 
 use super::utils::{
     DeployedContracts, LEAF_PREFIX, LEVELS, NonMembership, build_membership_trees,
-    bytes32_to_bigint, deploy_contracts, generate_proof, non_membership_overrides_from_pubs,
-    scalar_to_u256, test_env, u256_to_scalar, wrap_groth16_proof,
+    bytes32_to_bigint, contract_curve, deploy_contracts, generate_proof,
+    non_membership_overrides_from_pubs, scalar_to_u256, test_env, u256_to_scalar,
+    wrap_groth16_proof,
 };
 use anyhow::Result;
-use ark_bn254::Fr as Scalar;
 use ark_ff::{BigInteger, PrimeField};
 use asp_membership::ASPMembershipClient;
 use asp_non_membership::ASPNonMembershipClient;
 use circuits::test::utils::{
+    circom_tester::CircomCurve,
     general::{poseidon2_hash2, scalar_to_bigint},
     keypair::derive_public_key,
     merkle_tree::{merkle_root_padded, zero_leaf},
@@ -27,31 +28,30 @@ use stellar_private_payments::{
     planner::{SpendSession, SpendTarget, SpendableNote, Transact},
     types::{EncryptionPublicKey, Field, NoteAmount, NotePublicKey},
 };
-use zk_primitives::Bn254;
 
 const USER_SKEY: u64 = 1001;
 const POOL_ADDRESS: &str = "POOL";
 
-struct TestNote {
-    input: InputNote<Scalar>,
+struct TestNote<C: CircomCurve> {
+    input: InputNote<C::Fr>,
 }
 
-impl TestNote {
+impl<C: CircomCurve> TestNote<C> {
     fn new(leaf_index: usize, priv_key: u64, blinding: u64, amount: u64) -> Self {
         Self {
             input: InputNote {
                 leaf_index,
-                priv_key: Scalar::from(priv_key),
-                blinding: Scalar::from(blinding),
-                amount: Scalar::from(amount),
+                priv_key: C::Fr::from(priv_key),
+                blinding: C::Fr::from(blinding),
+                amount: C::Fr::from(amount),
             },
         }
     }
 
     fn commitment(&self) -> Field {
-        scalar_to_field(commitment::<Bn254>(
+        scalar_to_field(commitment::<C>(
             self.input.amount,
-            derive_public_key::<Bn254>(self.input.priv_key),
+            derive_public_key::<C>(self.input.priv_key),
             self.input.blinding,
         ))
     }
@@ -63,27 +63,27 @@ impl TestNote {
         }
     }
 
-    fn set_in_tree(&self, leaves: &mut [Scalar]) {
-        let pub_key = derive_public_key::<Bn254>(self.input.priv_key);
+    fn set_in_tree(&self, leaves: &mut [C::Fr]) {
+        let pub_key = derive_public_key::<C>(self.input.priv_key);
         leaves[self.input.leaf_index] =
-            commitment::<Bn254>(self.input.amount, pub_key, self.input.blinding);
+            commitment::<C>(self.input.amount, pub_key, self.input.blinding);
     }
 }
 
-fn scalar_to_field(s: Scalar) -> Field {
+fn scalar_to_field<F: PrimeField>(s: F) -> Field {
     let bytes = s.into_bigint().to_bytes_be();
     let mut buf = [0u8; 32];
     buf.copy_from_slice(&bytes);
     Field::try_from_be_bytes(buf).expect("valid field element")
 }
 
-fn note_amount(amount: Scalar) -> NoteAmount {
+fn note_amount<F: PrimeField>(amount: F) -> NoteAmount {
     NoteAmount::from(u128::from(
         amount.into_bigint().as_ref().first().copied().unwrap_or(0),
     ))
 }
 
-fn spendable_notes(notes: &[TestNote]) -> Vec<SpendableNote> {
+fn spendable_notes<C: CircomCurve>(notes: &[TestNote<C>]) -> Vec<SpendableNote> {
     notes.iter().map(|n| n.as_spendable_note()).collect()
 }
 
@@ -96,13 +96,13 @@ fn transfer_target() -> SpendTarget {
     )
 }
 
-fn tx_case_for_transact(
+fn tx_case_for_transact<C: CircomCurve>(
     step: &Transact,
     consolidate: bool,
-    wallet: &[TestNote],
-    user_pub: Scalar,
-) -> TxCase<Scalar> {
-    let find_note = |commitment: Field| -> &TestNote {
+    wallet: &[TestNote<C>],
+    user_pub: C::Fr,
+) -> TxCase<C::Fr> {
+    let find_note = |commitment: Field| -> &TestNote<C> {
         wallet
             .iter()
             .find(|n| n.commitment() == commitment)
@@ -115,8 +115,8 @@ fn tx_case_for_transact(
         .map(|c| find_note(*c).input.clone())
         .collect::<Vec<_>>();
 
-    let out0 = Scalar::from(u128::from(step.output_amounts[0]));
-    let out1 = Scalar::from(u128::from(step.output_amounts[1]));
+    let out0 = C::Fr::from(u128::from(step.output_amounts[0]));
+    let out1 = C::Fr::from(u128::from(step.output_amounts[1]));
 
     if consolidate {
         return TxCase::new(
@@ -124,13 +124,13 @@ fn tx_case_for_transact(
             vec![
                 OutputNote {
                     pub_key: user_pub,
-                    blinding: Scalar::from(900u64),
+                    blinding: C::Fr::from(900u64),
                     amount: out0,
                 },
                 OutputNote {
-                    pub_key: Scalar::from(0u64),
-                    blinding: Scalar::from(0u64),
-                    amount: Scalar::from(0u64),
+                    pub_key: C::Fr::from(0u64),
+                    blinding: C::Fr::from(0u64),
+                    amount: C::Fr::from(0u64),
                 },
             ],
         );
@@ -139,26 +139,26 @@ fn tx_case_for_transact(
     let outputs = if step.output_amounts[1].is_zero() {
         vec![
             OutputNote {
-                pub_key: Scalar::from(501u64),
-                blinding: Scalar::from(601u64),
+                pub_key: C::Fr::from(501u64),
+                blinding: C::Fr::from(601u64),
                 amount: out0,
             },
             OutputNote {
-                pub_key: Scalar::from(0u64),
-                blinding: Scalar::from(0u64),
-                amount: Scalar::from(0u64),
+                pub_key: C::Fr::from(0u64),
+                blinding: C::Fr::from(0u64),
+                amount: C::Fr::from(0u64),
             },
         ]
     } else {
         vec![
             OutputNote {
-                pub_key: Scalar::from(501u64),
-                blinding: Scalar::from(601u64),
+                pub_key: C::Fr::from(501u64),
+                blinding: C::Fr::from(601u64),
                 amount: out0,
             },
             OutputNote {
                 pub_key: user_pub,
-                blinding: Scalar::from(602u64),
+                blinding: C::Fr::from(602u64),
                 amount: out1,
             },
         ]
@@ -167,31 +167,31 @@ fn tx_case_for_transact(
     TxCase::new(inputs, outputs)
 }
 
-fn remove_spent_test_notes(wallet: &mut Vec<TestNote>, spent: &[Field]) {
+fn remove_spent_test_notes<C: CircomCurve>(wallet: &mut Vec<TestNote<C>>, spent: &[Field]) {
     wallet.retain(|n| !spent.contains(&n.commitment()));
 }
 
-fn apply_consolidate_to_harness(
+fn apply_consolidate_to_harness<C: CircomCurve>(
     step: &Transact,
-    wallet: &mut Vec<TestNote>,
-    leaves: &mut [Scalar],
+    wallet: &mut Vec<TestNote<C>>,
+    leaves: &mut [C::Fr],
     merge_leaf_index: usize,
     pool_client: &PoolContractClient,
 ) {
     let merge_amount =
         u64::try_from(u128::from(step.output_amounts[0])).expect("note amount fits in u64");
-    let merged_note = TestNote::new(merge_leaf_index, USER_SKEY, 900, merge_amount);
+    let merged_note = TestNote::<C>::new(merge_leaf_index, USER_SKEY, 900, merge_amount);
     merged_note.set_in_tree(leaves);
 
     let dummy_leaf_index = merge_leaf_index
         .checked_add(1)
         .expect("merge output pair index");
     leaves[dummy_leaf_index] =
-        commitment::<Bn254>(Scalar::from(0u64), Scalar::from(0u64), Scalar::from(0u64));
+        commitment::<C>(C::Fr::from(0u64), C::Fr::from(0u64), C::Fr::from(0u64));
 
     assert_eq!(
-        merkle_root_padded::<Bn254>(leaves, LEVELS),
-        u256_to_scalar(&pool_client.get_root()),
+        merkle_root_padded::<C>(leaves, LEVELS),
+        u256_to_scalar::<C::Fr>(&pool_client.get_root()),
         "off-chain leaves must match pool after consolidate"
     );
 
@@ -199,11 +199,11 @@ fn apply_consolidate_to_harness(
     wallet.push(merged_note);
 }
 
-fn run_step(
+fn run_step<C: CircomCurve>(
     env: &Env,
-    contracts: &DeployedContracts,
-    case: &TxCase<Scalar>,
-    leaves: &mut [Scalar],
+    contracts: &DeployedContracts<C>,
+    case: &TxCase<C::Fr>,
+    leaves: &mut [C::Fr],
     ext_data: &ExtData,
     bootstrap_pool_through: Option<usize>,
 ) -> Result<()> {
@@ -211,16 +211,11 @@ fn run_step(
     let asp_non_membership = ASPNonMembershipClient::new(env, &contracts.asp_non_membership);
     let pool_client = PoolContractClient::new(env, &contracts.pool);
     let ext_data_hash_bytes = env.as_contract(&contracts.pool, || {
-        hash_ext_data(
-            env,
-            contract_types::Curve::Bn254,
-            ext_data,
-            &contracts.token,
-        )
+        hash_ext_data(env, contract_curve::<C>(), ext_data, &contracts.token)
     });
 
     let mut membership_trees =
-        build_membership_trees(case, |j| 0xFEED_FACEu64 ^ ((j as u64) << 40));
+        build_membership_trees::<C>(case, |j| 0xFEED_FACEu64 ^ ((j as u64) << 40));
     membership_trees[0].index = 0;
     membership_trees[1].index = 1;
 
@@ -228,15 +223,15 @@ fn run_step(
         .inputs
         .iter()
         .map(|input| NonMembership {
-            key_non_inclusion: scalar_to_bigint(derive_public_key::<Bn254>(input.priv_key)),
+            key_non_inclusion: scalar_to_bigint(derive_public_key::<C>(input.priv_key)),
         })
         .collect::<Vec<_>>();
 
-    let witness = prepare_transaction_witness::<Bn254>(case, leaves.to_vec(), LEVELS)?;
-    let result = generate_proof(
+    let witness = prepare_transaction_witness::<C>(case, leaves.to_vec(), LEVELS)?;
+    let result = generate_proof::<C>(
         case,
         leaves.to_vec(),
-        Scalar::from(0u64),
+        C::Fr::from(0u64),
         &membership_trees,
         &keys,
         Some(bytes32_to_bigint(&ext_data_hash_bytes)),
@@ -245,21 +240,21 @@ fn run_step(
 
     if bootstrap_pool_through.is_some() {
         let mut memb_leaves = membership_trees[0].leaves.clone();
-        memb_leaves[membership_trees[0].index] = poseidon2_hash2::<Bn254>(
+        memb_leaves[membership_trees[0].index] = poseidon2_hash2::<C>(
             witness.public_keys[0],
             membership_trees[0].blinding,
-            Some(Scalar::from(1u64)),
+            Some(C::Fr::from(1u64)),
         );
-        memb_leaves[membership_trees[1].index] = poseidon2_hash2::<Bn254>(
+        memb_leaves[membership_trees[1].index] = poseidon2_hash2::<C>(
             witness.public_keys[1],
             membership_trees[1].blinding,
-            Some(Scalar::from(1u64)),
+            Some(C::Fr::from(1u64)),
         );
         for leaf in &memb_leaves {
             asp_membership.insert_leaf(&scalar_to_u256(env, *leaf));
         }
 
-        for (key, value) in non_membership_overrides_from_pubs(&witness.public_keys) {
+        for (key, value) in non_membership_overrides_from_pubs::<C>(&witness.public_keys) {
             let key_bytes = key.to_bytes_be().1;
             let mut padded_key = [0u8; 32];
             let start = padded_key.len().saturating_sub(key_bytes.len());
@@ -277,8 +272,8 @@ fn run_step(
     }
 
     for note in &case.inputs {
-        let pk = derive_public_key::<Bn254>(note.priv_key);
-        leaves[note.leaf_index] = commitment::<Bn254>(note.amount, pk, note.blinding);
+        let pk = derive_public_key::<C>(note.priv_key);
+        leaves[note.leaf_index] = commitment::<C>(note.amount, pk, note.blinding);
     }
 
     if let Some(pool_through) = bootstrap_pool_through {
@@ -289,7 +284,7 @@ fn run_step(
             env.as_contract(&contracts.pool, || {
                 let _ = pool::merkle_with_history::MerkleTreeWithHistory::insert_two_leaves(
                     env,
-                    contract_types::Curve::Bn254,
+                    contract_curve::<C>(),
                     leaf_1,
                     leaf_2,
                 );
@@ -315,7 +310,7 @@ fn run_step(
 
     let output_commitment0 = scalar_to_u256(
         env,
-        commitment::<Bn254>(
+        commitment::<C>(
             case.outputs[0].amount,
             case.outputs[0].pub_key,
             case.outputs[0].blinding,
@@ -323,7 +318,7 @@ fn run_step(
     );
     let output_commitment1 = scalar_to_u256(
         env,
-        commitment::<Bn254>(
+        commitment::<C>(
             case.outputs[1].amount,
             case.outputs[1].pub_key,
             case.outputs[1].blinding,
@@ -353,16 +348,14 @@ fn run_step(
 }
 
 /// Wallet [2, 3, 5], spend 10 → consolidate then final, two on-chain txs.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn test_e2e_planned_consolidate_final() -> Result<()> {
+fn test_e2e_planned_consolidate_final<C: CircomCurve>() -> Result<()> {
     let env = test_env();
     env.mock_all_auths();
 
-    let user_pub = derive_public_key::<Bn254>(Scalar::from(USER_SKEY));
+    let user_pub = derive_public_key::<C>(C::Fr::from(USER_SKEY));
 
     let mut test_wallet = vec![
-        TestNote::new(0, USER_SKEY, 201, 2),
+        TestNote::<C>::new(0, USER_SKEY, 201, 2),
         TestNote::new(1, USER_SKEY, 211, 3),
         TestNote::new(6, USER_SKEY, 221, 5),
     ];
@@ -376,7 +369,7 @@ fn test_e2e_planned_consolidate_final() -> Result<()> {
     )?;
     assert_eq!(session.len(), 2);
 
-    let mut leaves = prepopulated_prefix::<Bn254>(0xDEAD_BEEFu64, &[0, 1, 6], LEAF_PREFIX);
+    let mut leaves = prepopulated_prefix::<C>(0xDEAD_BEEFu64, &[0, 1, 6], LEAF_PREFIX);
     for note in &test_wallet {
         note.set_in_tree(&mut leaves);
     }
@@ -388,7 +381,7 @@ fn test_e2e_planned_consolidate_final() -> Result<()> {
         first_merge_leaf_index
             .checked_add(reserved_leaves)
             .expect("reserved tail"),
-        zero_leaf::<Bn254>(),
+        zero_leaf::<C>(),
     );
 
     let ext_data = ExtData {
@@ -397,7 +390,7 @@ fn test_e2e_planned_consolidate_final() -> Result<()> {
         encrypted_output0: Bytes::new(&env),
         encrypted_output1: Bytes::new(&env),
     };
-    let contracts = deploy_contracts(&env);
+    let contracts = deploy_contracts::<C>(&env);
     let pool_client = PoolContractClient::new(&env, &contracts.pool);
 
     let mut next_merge_leaf_index = first_merge_leaf_index;
@@ -410,12 +403,12 @@ fn test_e2e_planned_consolidate_final() -> Result<()> {
         run_step(&env, &contracts, &case, &mut leaves, &ext_data, bootstrap)?;
 
         let output_commitments = [
-            scalar_to_field(commitment::<Bn254>(
+            scalar_to_field(commitment::<C>(
                 case.outputs[0].amount,
                 case.outputs[0].pub_key,
                 case.outputs[0].blinding,
             )),
-            scalar_to_field(commitment::<Bn254>(
+            scalar_to_field(commitment::<C>(
                 case.outputs[1].amount,
                 case.outputs[1].pub_key,
                 case.outputs[1].blinding,
@@ -438,10 +431,15 @@ fn test_e2e_planned_consolidate_final() -> Result<()> {
         }
 
         session.complete_step(&output_commitments)?;
-        step_count += 1;
+        step_count = step_count.checked_add(1).expect("step count");
     }
 
     assert_eq!(step_count, 2);
     assert!(session.is_done());
     Ok(())
 }
+
+zk_primitives::for_each_selected_curve!(
+    #[cfg_attr(miri, ignore)]
+    test_e2e_planned_consolidate_final
+);
