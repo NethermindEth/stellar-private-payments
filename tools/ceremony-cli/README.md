@@ -252,6 +252,11 @@ ceremony-cli contribute --zkey round_0003.tar --ptau powersOfTau28_hez_final_16.
 Each circuit gets its own entropy. Send only the output `.tar` to the
 coordinator.
 
+`--jobs N` (`-j N`) processes up to `N` circuits at once, each in its own
+`snarkjs` process, so memory grows with it. The default is 1. The time each
+circuit took is printed as it finishes, and every command ends with its total
+wall time.
+
 Work happens in a directory next to the output (`round_0004.work/`, or
 `finalize.work/` and `export.work/` inside `--out-dir`). If a run stops,
 rerunning the same command skips the circuits already done. Outputs are only
