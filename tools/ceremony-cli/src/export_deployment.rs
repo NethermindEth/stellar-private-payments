@@ -7,7 +7,8 @@ use crate::{
     CommandRunner, ExportDeploymentArgs, assert_dir_exists, assert_output_allowed,
     assert_readable_file, bundle,
     bundle::WorkDir,
-    circuit_stem, final_zkey_name, for_each_parallel, reject_basename_in_batch, verify_zkey, write_then_rename,
+    circuit_stem, final_zkey_name, for_each_parallel, reject_basename_in_batch, verify_zkey,
+    write_then_rename,
     zkey::{read_zkey, zkey_curve},
 };
 use anyhow::{Context, Result, anyhow, bail};
