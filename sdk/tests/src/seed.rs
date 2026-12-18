@@ -53,22 +53,24 @@ fn test_derivation_signature() -> KeyDerivationSignature {
     KeyDerivationSignature(vec![42u8; 64])
 }
 
-pub fn seeded_user_public_keys() -> Result<(
+pub fn seeded_user_public_keys(
+    curve: Curve,
+) -> Result<(
     stellar_private_payments::types::NotePublicKey,
     stellar_private_payments::types::EncryptionPublicKey,
 )> {
     let signature = test_derivation_signature();
     let (note_keypair, encryption_keypair) =
-        encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature)?;
+        encryption::derive_encryption_and_note_keypairs(curve, signature)?;
     Ok((note_keypair.public, encryption_keypair.public))
 }
 
 /// The nullifier the seeded wallet's note at `leaf_index` publishes when
 /// spent.
-pub fn seeded_note_nullifier(commitment: &Field, leaf_index: u32) -> Result<Field> {
+pub fn seeded_note_nullifier(curve: Curve, commitment: &Field, leaf_index: u32) -> Result<Field> {
     let (note_keypair, _) =
-        encryption::derive_encryption_and_note_keypairs(Curve::Bn254, test_derivation_signature())?;
-    expected_nullifier_for_note(&note_keypair, commitment, leaf_index)
+        encryption::derive_encryption_and_note_keypairs(curve, test_derivation_signature())?;
+    expected_nullifier_for_note(curve, &note_keypair, commitment, leaf_index)
 }
 
 /// Open (or create) `path` with schema migrations applied.
@@ -78,7 +80,9 @@ pub fn ensure_schema(storage_path: &Path) -> Result<()> {
 }
 
 /// Seed keys, ASP membership, pool notes, and return a matching chain snapshot.
+#[allow(clippy::too_many_arguments)]
 pub fn seed_prove_wallet(
+    curve: Curve,
     storage_path: &Path,
     pool_contract_id: &str,
     token_contract_id: &str,
@@ -93,21 +97,20 @@ pub fn seed_prove_wallet(
 
     let signature = test_derivation_signature();
     let (note_keypair, encryption_keypair) =
-        encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature.clone())?;
-    let membership_blinding =
-        encryption::derive_membership_blinding(Curve::Bn254, &signature, network)?;
+        encryption::derive_encryption_and_note_keypairs(curve, signature.clone())?;
+    let membership_blinding = encryption::derive_membership_blinding(curve, &signature, network)?;
 
     storage.save_encryption_and_note_keypairs(
         user_address,
         &encryption::key_derivation_message(TEST_KDF_DOMAIN, TEST_NETWORK_PASSPHRASE),
-        Curve::Bn254,
+        curve,
         &note_keypair,
         &encryption_keypair,
         &membership_blinding,
     )?;
 
     let user_membership_leaf =
-        crypto::asp_membership_leaf(Curve::Bn254, &note_keypair.public, &membership_blinding)?;
+        crypto::asp_membership_leaf(curve, &note_keypair.public, &membership_blinding)?;
 
     let mut pool_leaves = Vec::with_capacity(note_amounts.len());
     let mut commitment_rows = Vec::with_capacity(note_amounts.len());
@@ -122,7 +125,7 @@ pub fn seed_prove_wallet(
 
         let amount_field_le = Field::from(amount).to_le_bytes();
         let commitment_le = crypto::compute_commitment(
-            Curve::Bn254,
+            curve,
             &amount_field_le,
             note_keypair.public.as_ref(),
             &blinding.to_le_bytes(),
@@ -159,6 +162,7 @@ pub fn seed_prove_wallet(
 
         pool_leaves.push(commitment);
         let expected_nullifier = expected_nullifier_for_note(
+            curve,
             &note_keypair,
             &commitment,
             u32::try_from(leaf_index).context("leaf index")?,
@@ -167,7 +171,7 @@ pub fn seed_prove_wallet(
     }
 
     let asp_membership_root = MerklePrefixTree::new(
-        Curve::Bn254,
+        curve,
         ASP_MEMBERSHIP_LEVELS,
         std::slice::from_ref(&user_membership_leaf),
     )?
@@ -207,6 +211,7 @@ pub fn seed_prove_wallet(
     insert_user_notes(storage_path, user_address, &commitment_rows)?;
 
     chain_snapshot_from_storage(
+        curve,
         storage_path,
         pool_contract_id,
         token_contract_id,
@@ -369,7 +374,9 @@ pub fn commitment_contract_event(
 }
 
 /// Simulate on-chain effects of a prepared step for offline multi-tx tests.
+#[allow(clippy::too_many_arguments)]
 pub fn apply_proved_step(
+    curve: Curve,
     storage_path: &Path,
     pool_contract_id: &str,
     token_contract_id: &str,
@@ -382,7 +389,7 @@ pub fn apply_proved_step(
 
     let signature = test_derivation_signature();
     let (note_keypair, encryption_keypair) =
-        encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature.clone())?;
+        encryption::derive_encryption_and_note_keypairs(curve, signature.clone())?;
 
     let mut storage = open_storage(storage_path).context("open storage for apply step")?;
     let mut conn = open_connection(storage_path).context("open storage connection")?;
@@ -403,6 +410,7 @@ pub fn apply_proved_step(
     tx.commit()?;
 
     let chain = chain_snapshot_from_storage(
+        curve,
         storage_path,
         pool_contract_id,
         token_contract_id,
@@ -429,7 +437,7 @@ pub fn apply_proved_step(
         }
 
         let Some(derived) = notes::try_decrypt_and_derive_user_note(
-            Curve::Bn254,
+            curve,
             &note_keypair,
             &decryptor,
             &commitment,
@@ -476,6 +484,7 @@ pub fn apply_proved_step(
     }
 
     chain_snapshot_from_storage(
+        curve,
         storage_path,
         pool_contract_id,
         token_contract_id,
@@ -485,6 +494,7 @@ pub fn apply_proved_step(
 }
 
 fn chain_snapshot_from_storage(
+    curve: Curve,
     storage_path: &Path,
     pool_contract_id: &str,
     token_contract_id: &str,
@@ -493,21 +503,19 @@ fn chain_snapshot_from_storage(
 ) -> Result<TransactChainContext> {
     let storage = open_storage(storage_path).context("open storage for chain snapshot")?;
     let signature = test_derivation_signature();
-    let (note_keypair, _) =
-        encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature)?;
+    let (note_keypair, _) = encryption::derive_encryption_and_note_keypairs(curve, signature)?;
     let note_pubkey_field = Field::try_from_le_bytes(*note_keypair.public.as_ref())?;
 
     let pool_leaves = storage.get_pool_commitment_leaves_ordered(pool_contract_id)?;
-    let pool_root = MerklePrefixTree::new(Curve::Bn254, POOL_MERKLE_LEVELS, &pool_leaves)?
+    let pool_root = MerklePrefixTree::new(curve, POOL_MERKLE_LEVELS, &pool_leaves)?
         .into_built()
         .root()?;
     let pool_next_index = u32::try_from(pool_leaves.len()).context("pool leaf count")?;
 
     let asp_leaves = storage.get_all_asp_membership_leaves_ordered(asp_membership_contract_id)?;
-    let asp_membership_root =
-        MerklePrefixTree::new(Curve::Bn254, ASP_MEMBERSHIP_LEVELS, &asp_leaves)?
-            .into_built()
-            .root()?;
+    let asp_membership_root = MerklePrefixTree::new(curve, ASP_MEMBERSHIP_LEVELS, &asp_leaves)?
+        .into_built()
+        .root()?;
 
     Ok(TransactChainContext {
         pool_root,
@@ -537,6 +545,7 @@ fn chain_snapshot_from_storage(
 }
 
 fn expected_nullifier_for_note(
+    curve: Curve,
     note_keypair: &NoteKeyPair,
     commitment: &Field,
     leaf_index: u32,
@@ -545,13 +554,13 @@ fn expected_nullifier_for_note(
     let mut path_indices_le = [0u8; 32];
     path_indices_le[..8].copy_from_slice(&u64::from(leaf_index).to_le_bytes());
     let signature = crypto::compute_signature(
-        Curve::Bn254,
+        curve,
         &note_keypair.private.0,
         &commitment_le,
         &path_indices_le,
     )?;
     let expected_nullifier =
-        crypto::compute_nullifier(Curve::Bn254, &commitment_le, &path_indices_le, &signature)?;
+        crypto::compute_nullifier(curve, &commitment_le, &path_indices_le, &signature)?;
     let expected_nullifier: [u8; 32] = expected_nullifier
         .try_into()
         .map_err(|v: Vec<u8>| anyhow::anyhow!("nullifier: expected 32 bytes, got {}", v.len()))?;

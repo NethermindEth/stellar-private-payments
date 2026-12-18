@@ -484,6 +484,7 @@ pub(crate) async fn router(req: ProverWorkerRequest) -> Result<ProverWorkerRespo
                 version: DISCLOSURE_RECEIPT_VERSION,
                 circuit: DisclosureCircuitMetadata {
                     name: circuit_name.to_string(),
+                    curve,
                     levels,
                     n_notes: n_notes_const,
                     vk_hash: vk_hash_hex,
@@ -516,7 +517,8 @@ pub(crate) async fn router(req: ProverWorkerRequest) -> Result<ProverWorkerRespo
         ProverWorkerRequest::VerifyDisclosureProof(receipt, expected_vk_hash) => {
             tracing::debug!("[{WORKER_NAME}] verify disclosure proof");
 
-            disclosure::validate_registered_receipt(&receipt, &expected_vk_hash)?;
+            let curve = circuit_curve().map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            disclosure::validate_registered_receipt(&receipt, curve, &expected_vk_hash)?;
 
             let n_notes = usize::try_from(receipt.circuit.n_notes)
                 .map_err(|e| anyhow::anyhow!("invalid n_notes: {e}"))?;

@@ -15,6 +15,11 @@ runs:
       run: |
         set -eu
         tag="circuits-v$(jq -r .version deployments/testnet/circuits.json)"
+        curves=$(jq -r '.curves | keys[]' deployments/testnet/circuits.json)
+        # The committed keys, so no build generates new ones.
+        for curve in $curves; do
+          CURVE="$curve" sh deployments/scripts/circuit-artifacts.sh seed
+        done
         # Only these feed the production R1CS; Rust code and test circuits don't.
         inputs=(
           circuits/circom.lock
@@ -27,12 +32,13 @@ runs:
         if git fetch --depth=1 origin "refs/tags/$tag:refs/tags/$tag" &&
           git diff --quiet "$tag" HEAD -- "${inputs[@]}"; then
           echo "Using $tag"
-          gh release download "$tag" -p 'circuits-bn254.tar.gz*' -D "$RUNNER_TEMP"
-          (cd "$RUNNER_TEMP" && sha256sum -c circuits-bn254.tar.gz.sha256)
-          mkdir -p target/circuits-artifacts/bn254 testdata/bn254
-          tar -xzf "$RUNNER_TEMP/circuits-bn254.tar.gz" -C target/circuits-artifacts/bn254 --wildcards '*.r1cs'
-          cp deployments/testnet/circuit_keys/bn254/*.bin deployments/testnet/circuit_keys/bn254/*.json testdata/bn254/
-          sh deployments/scripts/circuit-artifacts.sh verify
+          for curve in $curves; do
+            gh release download "$tag" -p "circuits-$curve.tar.gz*" -D "$RUNNER_TEMP"
+            (cd "$RUNNER_TEMP" && sha256sum -c "circuits-$curve.tar.gz.sha256")
+            mkdir -p "target/circuits-artifacts/$curve"
+            tar -xzf "$RUNNER_TEMP/circuits-$curve.tar.gz" -C "target/circuits-artifacts/$curve" --wildcards '*.r1cs'
+            CURVE="$curve" sh deployments/scripts/circuit-artifacts.sh verify
+          done
           # The circuits source bundle packs circomlib, which only the compiler stages.
           git init -q circuits/src/circomlib
           git -C circuits/src/circomlib fetch -q --depth=1 https://github.com/iden3/circomlib.git \
@@ -40,5 +46,7 @@ runs:
           git -C circuits/src/circomlib checkout -q --detach FETCH_HEAD
         else
           echo "Circuits differ from $tag; building them"
-          make circuits
+          for curve in $curves; do
+            make circuits CURVE="$curve"
+          done
         fi

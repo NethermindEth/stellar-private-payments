@@ -649,6 +649,7 @@ async fn deploy_tree(
 fn contract_curve(curve: Curve) -> &'static str {
     match curve {
         Curve::Bn254 => "Bn254",
+        Curve::Bls12_381 => "Bls12_381",
     }
 }
 

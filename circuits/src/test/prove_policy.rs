@@ -1,8 +1,11 @@
 #[cfg(test)]
+// Field arithmetic cannot overflow.
+#[allow(clippy::arithmetic_side_effects)]
 mod tests {
     use crate::test::utils::{
         circom_tester::{
-            Inputs, SignalKey, generate_keys, prove_and_verify, prove_and_verify_with_keys,
+            CircomCurve, Inputs, SignalKey, generate_keys, prove_and_verify,
+            prove_and_verify_with_keys,
         },
         general::{load_artifacts, poseidon2_hash2, scalar_to_bigint},
         global_view_key::{Note, admin_public_key, decrypt_note, encrypt_note},
@@ -16,14 +19,12 @@ mod tests {
         },
     };
     use anyhow::{Context, Result, ensure};
-    use ark_bn254::Fr as Scalar;
     use ark_ff::{BigInteger, Field, PrimeField, Zero};
     use num_bigint::{BigInt, Sign};
     use std::{
         panic::{self, AssertUnwindSafe},
         path::PathBuf,
     };
-    use zk_primitives::Bn254;
 
     /// Depth of the pool commitment tree.
     const LEVELS: usize = 20;
@@ -39,17 +40,20 @@ mod tests {
     /// Every `leaf_index` a case picks must stay inside it.
     const LEAF_PREFIX: usize = 64;
 
-    pub struct MembershipTree {
-        pub leaves: Vec<Scalar>,
+    pub struct MembershipTree<F> {
+        pub leaves: Vec<F>,
         pub index: usize,
-        pub blinding: Scalar,
+        pub blinding: F,
     }
 
     pub struct NonMembership {
         pub key_non_inclusion: BigInt,
     }
 
-    fn build_membership_trees<F>(case: &TxCase, seed_fn: F) -> Vec<MembershipTree>
+    fn build_membership_trees<C: CircomCurve, F>(
+        case: &TxCase<C::Fr>,
+        seed_fn: F,
+    ) -> Vec<MembershipTree<C::Fr>>
     where
         F: Fn(usize) -> u64,
     {
@@ -58,13 +62,13 @@ mod tests {
 
         for j in 0..N_MEM_PROOFS {
             let seed_j = seed_fn(j);
-            let base_mem_leaves_j = prepopulated_prefix(seed_j, &[], LEAF_PREFIX);
+            let base_mem_leaves_j = prepopulated_prefix::<C>(seed_j, &[], LEAF_PREFIX);
 
             for input in &case.inputs {
                 membership_trees.push(MembershipTree {
                     leaves: base_mem_leaves_j.clone(),
                     index: input.leaf_index,
-                    blinding: Scalar::zero(),
+                    blinding: C::Fr::zero(),
                 });
             }
         }
@@ -72,20 +76,23 @@ mod tests {
         membership_trees
     }
 
-    fn default_membership_trees(case: &TxCase, suffix: u64) -> Vec<MembershipTree> {
-        build_membership_trees(case, |j| 0xFEED_FACEu64 ^ ((j as u64) << 40) ^ suffix)
+    fn default_membership_trees<C: CircomCurve>(
+        case: &TxCase<C::Fr>,
+        suffix: u64,
+    ) -> Vec<MembershipTree<C::Fr>> {
+        build_membership_trees::<C, _>(case, |j| 0xFEED_FACEu64 ^ ((j as u64) << 40) ^ suffix)
     }
 
-    fn default_non_membership_keys(case: &TxCase) -> Vec<NonMembership> {
+    fn default_non_membership_keys<C: CircomCurve>(case: &TxCase<C::Fr>) -> Vec<NonMembership> {
         case.inputs
             .iter()
             .map(|input| NonMembership {
-                key_non_inclusion: scalar_to_bigint(derive_public_key(input.priv_key)),
+                key_non_inclusion: scalar_to_bigint(derive_public_key::<C>(input.priv_key)),
             })
             .collect()
     }
 
-    fn non_membership_overrides_from_pubs(pubs: &[Scalar]) -> Vec<(BigInt, BigInt)> {
+    fn non_membership_overrides_from_pubs<C: CircomCurve>(pubs: &[C::Fr]) -> Vec<(BigInt, BigInt)> {
         pubs.iter()
             .enumerate()
             .map(|(i, pk)| {
@@ -102,27 +109,30 @@ mod tests {
                     .and_then(|v| v.checked_add(idx))
                     .expect("override_idx overflow");
 
-                let override_key = Scalar::from(override_idx);
+                let override_key = C::Fr::from(override_idx);
 
-                let leaf = poseidon2_hash2(*pk, Scalar::zero(), Some(Scalar::from(1u64)));
+                let leaf = poseidon2_hash2::<C>(*pk, C::Fr::zero(), Some(C::Fr::from(1u64)));
                 (scalar_to_bigint(override_key), scalar_to_bigint(leaf))
             })
             .collect()
     }
 
-    fn default_non_membership_proof_builder(key: &BigInt, pubs: &[Scalar]) -> SMTProof {
-        let overrides = non_membership_overrides_from_pubs(pubs);
-        prepare_smt_proof_with_overrides(key, &overrides, SMT_LEVELS)
+    fn default_non_membership_proof_builder<C: CircomCurve>(
+        key: &BigInt,
+        pubs: &[C::Fr],
+    ) -> SMTProof {
+        let overrides = non_membership_overrides_from_pubs::<C>(pubs);
+        prepare_smt_proof_with_overrides::<C>(key, &overrides, SMT_LEVELS)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn run_case<F>(
+    fn run_case<C: CircomCurve, F>(
         wasm: &PathBuf,
         r1cs: &PathBuf,
-        case: &TxCase,
-        leaves: Vec<Scalar>,
-        public_amount: Scalar,
-        membership_trees: &[MembershipTree],
+        case: &TxCase<C::Fr>,
+        leaves: Vec<C::Fr>,
+        public_amount: C::Fr,
+        membership_trees: &[MembershipTree<C::Fr>],
         non_membership: &[NonMembership],
         asp: PolicyAspWitness,
         mutate_inputs: Option<F>,
@@ -130,7 +140,7 @@ mod tests {
     where
         F: FnOnce(&mut Inputs),
     {
-        run_case_with_non_membership_builder(
+        run_case_with_non_membership_builder::<C, _, _>(
             wasm,
             r1cs,
             case,
@@ -138,20 +148,20 @@ mod tests {
             public_amount,
             membership_trees,
             non_membership,
-            default_non_membership_proof_builder,
+            default_non_membership_proof_builder::<C>,
             asp,
             mutate_inputs,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn run_case_with_non_membership_builder<F, G>(
+    fn run_case_with_non_membership_builder<C: CircomCurve, F, G>(
         wasm: &PathBuf,
         r1cs: &PathBuf,
-        case: &TxCase,
-        leaves: Vec<Scalar>,
-        public_amount: Scalar,
-        membership_trees: &[MembershipTree],
+        case: &TxCase<C::Fr>,
+        leaves: Vec<C::Fr>,
+        public_amount: C::Fr,
+        membership_trees: &[MembershipTree<C::Fr>],
         non_membership: &[NonMembership],
         build_non_membership_proof: G,
         asp: PolicyAspWitness,
@@ -159,11 +169,11 @@ mod tests {
     ) -> Result<()>
     where
         F: FnOnce(&mut Inputs),
-        G: Fn(&BigInt, &[Scalar]) -> SMTProof,
+        G: Fn(&BigInt, &[C::Fr]) -> SMTProof,
     {
-        let witness = prepare_transaction_witness(case, leaves, LEVELS)?;
-        let mut inputs = build_base_inputs(case, &witness, public_amount);
-        apply_policy_asp_witness(
+        let witness = prepare_transaction_witness::<C>(case, leaves, LEVELS)?;
+        let mut inputs = build_base_inputs::<C>(case, &witness, public_amount);
+        apply_policy_asp_witness::<C, _>(
             &mut inputs,
             case,
             &witness.public_keys,
@@ -179,12 +189,17 @@ mod tests {
         }
 
         // --- Prove & verify ---
-        prove_and_expect_verify(wasm, r1cs, &inputs)
+        prove_and_expect_verify::<C>(wasm, r1cs, &inputs)
     }
 
-    fn prove_and_expect_verify(wasm: &PathBuf, r1cs: &PathBuf, inputs: &Inputs) -> Result<()> {
-        let prove_result =
-            panic::catch_unwind(AssertUnwindSafe(|| prove_and_verify(wasm, r1cs, inputs)));
+    fn prove_and_expect_verify<C: CircomCurve>(
+        wasm: &PathBuf,
+        r1cs: &PathBuf,
+        inputs: &Inputs,
+    ) -> Result<()> {
+        let prove_result = panic::catch_unwind(AssertUnwindSafe(|| {
+            prove_and_verify::<C>(wasm, r1cs, inputs)
+        }));
         match prove_result {
             Ok(Ok(res)) if res.verified => Ok(()),
             Ok(Ok(_)) => Err(anyhow::anyhow!(
@@ -206,11 +221,11 @@ mod tests {
         }
     }
 
-    fn apply_membership_proofs(
+    fn apply_membership_proofs<C: CircomCurve>(
         inputs: &mut Inputs,
-        case: &TxCase,
-        pubs: &[Scalar],
-        membership_trees: &[MembershipTree],
+        case: &TxCase<C::Fr>,
+        pubs: &[C::Fr],
+        membership_trees: &[MembershipTree<C::Fr>],
     ) -> Result<()> {
         let n_inputs = case.inputs.len();
         // === MEMBERSHIP PROOF ===
@@ -249,11 +264,11 @@ mod tests {
                 let tree = membership_trees.get(index).ok_or_else(|| {
                     anyhow::anyhow!("missing membership tree for input {k}, proof {j}")
                 })?;
-                let leaf = poseidon2_hash2(pk_scalar, tree.blinding, Some(Scalar::from(1u64))); // H(pk_k, blinding_{k,j})
+                let leaf = poseidon2_hash2::<C>(pk_scalar, tree.blinding, Some(C::Fr::from(1u64))); // H(pk_k, blinding_{k,j})
                 frozen_leaves[tree.index] = leaf;
             }
 
-            let membership_tree = PrefixTree::<Bn254>::new(&frozen_leaves, ASP_LEVELS);
+            let membership_tree = PrefixTree::<C>::new(&frozen_leaves, ASP_LEVELS);
             let root_scalar = membership_tree.root();
 
             for i in 0..n_inputs {
@@ -264,13 +279,14 @@ mod tests {
 
                 let t = &membership_trees[idx];
                 let pk_scalar = pubs[i];
-                let leaf_scalar = poseidon2_hash2(pk_scalar, t.blinding, Some(Scalar::from(1u64)));
+                let leaf_scalar =
+                    poseidon2_hash2::<C>(pk_scalar, t.blinding, Some(C::Fr::from(1u64)));
 
                 let (siblings, path_idx_u64) = membership_tree.proof(t.index);
 
                 mp_leaf[i].push(scalar_to_bigint(leaf_scalar));
                 mp_blinding[i].push(scalar_to_bigint(t.blinding));
-                mp_path_indices[i].push(scalar_to_bigint(Scalar::from(path_idx_u64)));
+                mp_path_indices[i].push(scalar_to_bigint(C::Fr::from(path_idx_u64)));
                 mp_path_elements[i].push(siblings.into_iter().map(scalar_to_bigint).collect());
 
                 membership_roots.push(scalar_to_bigint(root_scalar));
@@ -295,15 +311,15 @@ mod tests {
         Ok(())
     }
 
-    fn apply_non_membership_proofs<G>(
+    fn apply_non_membership_proofs<C: CircomCurve, G>(
         inputs: &mut Inputs,
-        case: &TxCase,
-        pubs: &[Scalar],
+        case: &TxCase<C::Fr>,
+        pubs: &[C::Fr],
         non_membership: &[NonMembership],
         build_non_membership_proof: G,
     ) -> Result<()>
     where
-        G: Fn(&BigInt, &[Scalar]) -> SMTProof,
+        G: Fn(&BigInt, &[C::Fr]) -> SMTProof,
     {
         let n_inputs = case.inputs.len();
         ensure!(
@@ -369,24 +385,24 @@ mod tests {
         Ok(())
     }
 
-    fn apply_policy_asp_witness<G>(
+    fn apply_policy_asp_witness<C: CircomCurve, G>(
         inputs: &mut Inputs,
-        case: &TxCase,
-        public_keys: &[Scalar],
-        membership_trees: &[MembershipTree],
+        case: &TxCase<C::Fr>,
+        public_keys: &[C::Fr],
+        membership_trees: &[MembershipTree<C::Fr>],
         non_membership: &[NonMembership],
         build_non_membership_proof: G,
         asp: PolicyAspWitness,
     ) -> Result<()>
     where
-        G: Fn(&BigInt, &[Scalar]) -> SMTProof,
+        G: Fn(&BigInt, &[C::Fr]) -> SMTProof,
     {
         match asp {
             PolicyAspWitness::None => Ok(()),
             PolicyAspWitness::Membership => {
-                apply_membership_proofs(inputs, case, public_keys, membership_trees)
+                apply_membership_proofs::<C>(inputs, case, public_keys, membership_trees)
             }
-            PolicyAspWitness::NonMembership => apply_non_membership_proofs(
+            PolicyAspWitness::NonMembership => apply_non_membership_proofs::<C, _>(
                 inputs,
                 case,
                 public_keys,
@@ -394,8 +410,8 @@ mod tests {
                 build_non_membership_proof,
             ),
             PolicyAspWitness::Both => {
-                apply_membership_proofs(inputs, case, public_keys, membership_trees)?;
-                apply_non_membership_proofs(
+                apply_membership_proofs::<C>(inputs, case, public_keys, membership_trees)?;
+                apply_non_membership_proofs::<C, _>(
                     inputs,
                     case,
                     public_keys,
@@ -481,7 +497,7 @@ mod tests {
 
     /// Run a proving case against each selected policy circuit (Groth16 prove +
     /// verify).
-    fn for_each_policy<F>(set: PolicyCircuitSet, mut body: F) -> Result<()>
+    fn for_each_policy<C: CircomCurve, F>(set: PolicyCircuitSet, mut body: F) -> Result<()>
     where
         F: FnMut(PolicyAspWitness, &PathBuf, &PathBuf) -> Result<()>,
     {
@@ -489,7 +505,7 @@ mod tests {
             if !set.includes(circuit.asp) {
                 continue;
             }
-            let (wasm, r1cs) = load_artifacts(circuit.stem)
+            let (wasm, r1cs) = load_artifacts::<C>(circuit.stem)
                 .with_context(|| format!("load policy circuit {}", circuit.stem))?;
             body(circuit.asp, &wasm, &r1cs).with_context(|| {
                 format!(
@@ -501,57 +517,55 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    #[ignore]
-    fn test_tx_1in_1out() -> Result<()> {
+    fn test_tx_1in_1out<C: CircomCurve>() -> Result<()> {
         // One real input (in1), one dummy input (in0.amount = 0).
         // One real output (out0 = in1.amount), one dummy output (out1.amount =
         // 0).
-        for_each_policy(PolicyCircuitSet::All, |asp, wasm, r1cs| {
+        for_each_policy::<C, _>(PolicyCircuitSet::All, |asp, wasm, r1cs| {
             let case = TxCase::new(
                 vec![
                     InputNote {
                         leaf_index: 0,
-                        priv_key: Scalar::from(101u64),
-                        blinding: Scalar::from(201u64),
-                        amount: Scalar::from(0u64),
+                        priv_key: C::Fr::from(101u64),
+                        blinding: C::Fr::from(201u64),
+                        amount: C::Fr::from(0u64),
                     },
                     InputNote {
                         leaf_index: 7,
-                        priv_key: Scalar::from(102u64),
-                        blinding: Scalar::from(211u64),
-                        amount: Scalar::from(13u64),
+                        priv_key: C::Fr::from(102u64),
+                        blinding: C::Fr::from(211u64),
+                        amount: C::Fr::from(13u64),
                     },
                 ],
                 vec![
                     OutputNote {
-                        pub_key: Scalar::from(501u64),
-                        blinding: Scalar::from(601u64),
-                        amount: Scalar::from(13u64),
+                        pub_key: C::Fr::from(501u64),
+                        blinding: C::Fr::from(601u64),
+                        amount: C::Fr::from(13u64),
                     },
                     OutputNote {
-                        pub_key: Scalar::from(502u64),
-                        blinding: Scalar::from(602u64),
-                        amount: Scalar::from(0u64),
+                        pub_key: C::Fr::from(502u64),
+                        blinding: C::Fr::from(602u64),
+                        amount: C::Fr::from(0u64),
                     },
                 ],
             );
 
-            let leaves = prepopulated_prefix(
+            let leaves = prepopulated_prefix::<C>(
                 0xDEAD_BEEFu64,
                 &[case.inputs[0].leaf_index, case.inputs[1].leaf_index],
                 LEAF_PREFIX,
             );
 
-            let membership_trees = default_membership_trees(&case, 0x1234_5678u64);
-            let keys = default_non_membership_keys(&case);
+            let membership_trees = default_membership_trees::<C>(&case, 0x1234_5678u64);
+            let keys = default_non_membership_keys::<C>(&case);
 
-            run_case(
+            run_case::<C, _>(
                 wasm,
                 r1cs,
                 &case,
                 leaves,
-                Scalar::from(0u64),
+                C::Fr::from(0u64),
                 &membership_trees,
                 &keys,
                 asp,
@@ -560,59 +574,57 @@ mod tests {
         })
     }
 
-    #[test]
-    #[ignore]
-    fn test_tx_2in_1out() -> Result<()> {
-        for_each_policy(PolicyCircuitSet::All, |asp, wasm, r1cs| {
-            let a = Scalar::from(9u64);
-            let b = Scalar::from(4u64);
+    fn test_tx_2in_1out<C: CircomCurve>() -> Result<()> {
+        for_each_policy::<C, _>(PolicyCircuitSet::All, |asp, wasm, r1cs| {
+            let a = C::Fr::from(9u64);
+            let b = C::Fr::from(4u64);
             let sum = a + b;
 
             let case = TxCase::new(
                 vec![
                     InputNote {
                         leaf_index: 0,
-                        priv_key: Scalar::from(201u64),
-                        blinding: Scalar::from(301u64),
+                        priv_key: C::Fr::from(201u64),
+                        blinding: C::Fr::from(301u64),
                         amount: a,
                     },
                     InputNote {
                         leaf_index: 19,
-                        priv_key: Scalar::from(211u64),
-                        blinding: Scalar::from(311u64),
+                        priv_key: C::Fr::from(211u64),
+                        blinding: C::Fr::from(311u64),
                         amount: b,
                     },
                 ],
                 vec![
                     OutputNote {
-                        pub_key: Scalar::from(701u64),
-                        blinding: Scalar::from(801u64),
+                        pub_key: C::Fr::from(701u64),
+                        blinding: C::Fr::from(801u64),
                         amount: sum,
                     },
                     OutputNote {
-                        pub_key: Scalar::from(702u64),
-                        blinding: Scalar::from(802u64),
-                        amount: Scalar::from(0u64),
+                        pub_key: C::Fr::from(702u64),
+                        blinding: C::Fr::from(802u64),
+                        amount: C::Fr::from(0u64),
                     },
                 ],
             );
 
-            let leaves = prepopulated_prefix(
+            let leaves = prepopulated_prefix::<C>(
                 0xFACEu64,
                 &[case.inputs[0].leaf_index, case.inputs[1].leaf_index],
                 LEAF_PREFIX,
             );
 
-            let membership_trees = default_membership_trees(&case, 0x1234_5678u64);
+            let membership_trees = default_membership_trees::<C>(&case, 0x1234_5678u64);
 
-            let keys = default_non_membership_keys(&case);
+            let keys = default_non_membership_keys::<C>(&case);
 
-            run_case(
+            run_case::<C, _>(
                 wasm,
                 r1cs,
                 &case,
                 leaves,
-                Scalar::from(0u64),
+                C::Fr::from(0u64),
                 &membership_trees,
                 &keys,
                 asp,
@@ -621,59 +633,57 @@ mod tests {
         })
     }
 
-    #[test]
-    #[ignore]
-    fn test_tx_1in_2out_split() -> Result<()> {
-        for_each_policy(PolicyCircuitSet::All, |asp, wasm, r1cs| {
-            let total = Scalar::from(20u64);
-            let a0 = Scalar::from(6u64);
+    fn test_tx_1in_2out_split<C: CircomCurve>() -> Result<()> {
+        for_each_policy::<C, _>(PolicyCircuitSet::All, |asp, wasm, r1cs| {
+            let total = C::Fr::from(20u64);
+            let a0 = C::Fr::from(6u64);
             let a1 = total - a0;
 
             let case = TxCase::new(
                 vec![
                     InputNote {
                         leaf_index: 0,
-                        priv_key: Scalar::from(301u64),
-                        blinding: Scalar::from(401u64),
-                        amount: Scalar::from(0u64),
+                        priv_key: C::Fr::from(301u64),
+                        blinding: C::Fr::from(401u64),
+                        amount: C::Fr::from(0u64),
                     },
                     InputNote {
                         leaf_index: 23,
-                        priv_key: Scalar::from(311u64),
-                        blinding: Scalar::from(411u64),
+                        priv_key: C::Fr::from(311u64),
+                        blinding: C::Fr::from(411u64),
                         amount: total,
                     },
                 ],
                 vec![
                     OutputNote {
-                        pub_key: Scalar::from(901u64),
-                        blinding: Scalar::from(1001u64),
+                        pub_key: C::Fr::from(901u64),
+                        blinding: C::Fr::from(1001u64),
                         amount: a0,
                     },
                     OutputNote {
-                        pub_key: Scalar::from(902u64),
-                        blinding: Scalar::from(1002u64),
+                        pub_key: C::Fr::from(902u64),
+                        blinding: C::Fr::from(1002u64),
                         amount: a1,
                     },
                 ],
             );
 
-            let leaves = prepopulated_prefix(
+            let leaves = prepopulated_prefix::<C>(
                 0xC0FFEEu64,
                 &[case.inputs[0].leaf_index, case.inputs[1].leaf_index],
                 LEAF_PREFIX,
             );
 
-            let membership_trees = default_membership_trees(&case, 0x1234_5678u64);
+            let membership_trees = default_membership_trees::<C>(&case, 0x1234_5678u64);
 
-            let keys = default_non_membership_keys(&case);
+            let keys = default_non_membership_keys::<C>(&case);
 
-            run_case(
+            run_case::<C, _>(
                 wasm,
                 r1cs,
                 &case,
                 leaves,
-                Scalar::from(0u64),
+                C::Fr::from(0u64),
                 &membership_trees,
                 &keys,
                 asp,
@@ -682,62 +692,60 @@ mod tests {
         })
     }
 
-    #[test]
-    #[ignore]
-    fn test_tx_2in_2out_split() -> Result<()> {
-        for_each_policy(PolicyCircuitSet::All, |asp, wasm, r1cs| {
-            let a = Scalar::from(15u64);
-            let b = Scalar::from(8u64);
+    fn test_tx_2in_2out_split<C: CircomCurve>() -> Result<()> {
+        for_each_policy::<C, _>(PolicyCircuitSet::All, |asp, wasm, r1cs| {
+            let a = C::Fr::from(15u64);
+            let b = C::Fr::from(8u64);
             let sum = a + b;
 
-            let out_a = Scalar::from(10u64);
+            let out_a = C::Fr::from(10u64);
             let out_b = sum - out_a;
 
             let case = TxCase::new(
                 vec![
                     InputNote {
                         leaf_index: 0,
-                        priv_key: Scalar::from(401u64),
-                        blinding: Scalar::from(501u64),
+                        priv_key: C::Fr::from(401u64),
+                        blinding: C::Fr::from(501u64),
                         amount: a,
                     },
                     InputNote {
                         leaf_index: 30,
-                        priv_key: Scalar::from(411u64),
-                        blinding: Scalar::from(511u64),
+                        priv_key: C::Fr::from(411u64),
+                        blinding: C::Fr::from(511u64),
                         amount: b,
                     },
                 ],
                 vec![
                     OutputNote {
-                        pub_key: Scalar::from(1101u64),
-                        blinding: Scalar::from(1201u64),
+                        pub_key: C::Fr::from(1101u64),
+                        blinding: C::Fr::from(1201u64),
                         amount: out_a,
                     },
                     OutputNote {
-                        pub_key: Scalar::from(1102u64),
-                        blinding: Scalar::from(1202u64),
+                        pub_key: C::Fr::from(1102u64),
+                        blinding: C::Fr::from(1202u64),
                         amount: out_b,
                     },
                 ],
             );
 
-            let leaves = prepopulated_prefix(
+            let leaves = prepopulated_prefix::<C>(
                 0xBEEFu64,
                 &[case.inputs[0].leaf_index, case.inputs[1].leaf_index],
                 LEAF_PREFIX,
             );
 
-            let membership_trees = default_membership_trees(&case, 0x1234_5678u64);
+            let membership_trees = default_membership_trees::<C>(&case, 0x1234_5678u64);
 
-            let keys = default_non_membership_keys(&case);
+            let keys = default_non_membership_keys::<C>(&case);
 
-            run_case(
+            run_case::<C, _>(
                 wasm,
                 r1cs,
                 &case,
                 leaves,
-                Scalar::from(0u64),
+                C::Fr::from(0u64),
                 &membership_trees,
                 &keys,
                 asp,
@@ -746,28 +754,26 @@ mod tests {
         })
     }
 
-    #[test]
-    #[ignore]
-    fn test_tx_chained_spend() -> Result<()> {
-        for_each_policy(PolicyCircuitSet::All, |asp, wasm, r1cs| {
+    fn test_tx_chained_spend<C: CircomCurve>() -> Result<()> {
+        for_each_policy::<C, _>(PolicyCircuitSet::All, |asp, wasm, r1cs| {
             // Tx1 produces an output that Tx2 spends
-            let chain_priv = Scalar::from(777u64);
-            let chain_pub = derive_public_key(chain_priv);
-            let chain_blind = Scalar::from(2024u64);
-            let chain_amount = Scalar::from(17u64);
+            let chain_priv = C::Fr::from(777u64);
+            let chain_pub = derive_public_key::<C>(chain_priv);
+            let chain_blind = C::Fr::from(2024u64);
+            let chain_amount = C::Fr::from(17u64);
 
             let tx1_real_idx = 9usize;
             let chain_idx = 13usize;
 
             let mut leaves =
-                prepopulated_prefix(0xC0DEC0DEu64, &[0, tx1_real_idx, chain_idx], LEAF_PREFIX);
+                prepopulated_prefix::<C>(0xC0DEC0DEu64, &[0, tx1_real_idx, chain_idx], LEAF_PREFIX);
 
             // --- TX1 ---
             let tx1_input_real = InputNote {
                 leaf_index: tx1_real_idx,
-                priv_key: Scalar::from(4242u64),
-                blinding: Scalar::from(5151u64),
-                amount: Scalar::from(25u64),
+                priv_key: C::Fr::from(4242u64),
+                blinding: C::Fr::from(5151u64),
+                amount: C::Fr::from(25u64),
             };
             let tx1_out0 = OutputNote {
                 pub_key: chain_pub,
@@ -775,15 +781,15 @@ mod tests {
                 amount: chain_amount,
             };
             let tx1_out1 = OutputNote {
-                pub_key: Scalar::from(3333u64),
-                blinding: Scalar::from(4444u64),
+                pub_key: C::Fr::from(3333u64),
+                blinding: C::Fr::from(4444u64),
                 amount: tx1_input_real.amount - chain_amount,
             };
             let tx1_in0_dummy = InputNote {
                 leaf_index: 0,
-                priv_key: Scalar::from(11u64),
-                blinding: Scalar::from(22u64),
-                amount: Scalar::from(0u64),
+                priv_key: C::Fr::from(11u64),
+                blinding: C::Fr::from(22u64),
+                amount: C::Fr::from(0u64),
             };
 
             let tx1 = TxCase::new(
@@ -792,18 +798,18 @@ mod tests {
             );
 
             // membership trees for TX1 (distinct baseline per j)
-            let mt1 = build_membership_trees(&tx1, |j| {
+            let mt1 = build_membership_trees::<C, _>(&tx1, |j| {
                 0xFEED_FACEu64 ^ ((j as u64) << 40) ^ 0xA11C_3EAFu64
             });
 
-            let keys = default_non_membership_keys(&tx1);
+            let keys = default_non_membership_keys::<C>(&tx1);
 
-            run_case(
+            run_case::<C, _>(
                 wasm,
                 r1cs,
                 &tx1,
-                prepopulated_prefix(0xC0DEC0DEu64, &[0, tx1_real_idx, chain_idx], LEAF_PREFIX),
-                Scalar::from(0u64),
+                prepopulated_prefix::<C>(0xC0DEC0DEu64, &[0, tx1_real_idx, chain_idx], LEAF_PREFIX),
+                C::Fr::from(0u64),
                 &mt1,
                 &keys,
                 asp,
@@ -811,7 +817,7 @@ mod tests {
             )?;
 
             // append Tx1.out0 commitment at chain_idx
-            let out0_commit = commitment(tx1_out0.amount, tx1_out0.pub_key, tx1_out0.blinding);
+            let out0_commit = commitment::<C>(tx1_out0.amount, tx1_out0.pub_key, tx1_out0.blinding);
             leaves[chain_idx] = out0_commit;
 
             // --- TX2 ---
@@ -823,19 +829,19 @@ mod tests {
             };
             let tx2_in0_dummy = InputNote {
                 leaf_index: 0,
-                priv_key: Scalar::from(99u64),
-                blinding: Scalar::from(100u64),
-                amount: Scalar::from(0u64),
+                priv_key: C::Fr::from(99u64),
+                blinding: C::Fr::from(100u64),
+                amount: C::Fr::from(0u64),
             };
             let tx2_out_real = OutputNote {
-                pub_key: Scalar::from(8080u64),
-                blinding: Scalar::from(9090u64),
+                pub_key: C::Fr::from(8080u64),
+                blinding: C::Fr::from(9090u64),
                 amount: chain_amount,
             };
             let tx2_out_dummy = OutputNote {
-                pub_key: Scalar::from(0u64),
-                blinding: Scalar::from(0u64),
-                amount: Scalar::from(0u64),
+                pub_key: C::Fr::from(0u64),
+                blinding: C::Fr::from(0u64),
+                amount: C::Fr::from(0u64),
             };
 
             let tx2 = TxCase::new(
@@ -843,18 +849,18 @@ mod tests {
                 vec![tx2_out_real, tx2_out_dummy],
             );
 
-            let mt2 = build_membership_trees(&tx2, |j| {
+            let mt2 = build_membership_trees::<C, _>(&tx2, |j| {
                 0xFEED_FACEu64 ^ ((j as u64) << 40) ^ 0xB16B_00B5u64
             });
 
-            let keys = default_non_membership_keys(&tx2);
+            let keys = default_non_membership_keys::<C>(&tx2);
 
-            run_case(
+            run_case::<C, _>(
                 wasm,
                 r1cs,
                 &tx2,
                 leaves,
-                Scalar::from(0u64),
+                C::Fr::from(0u64),
                 &mt2,
                 &keys,
                 asp,
@@ -863,52 +869,50 @@ mod tests {
         })
     }
 
-    #[test]
-    #[ignore]
-    fn test_tx_only_adds_notes_deposit() -> Result<()> {
-        for_each_policy(PolicyCircuitSet::All, |asp, wasm, r1cs| {
+    fn test_tx_only_adds_notes_deposit<C: CircomCurve>() -> Result<()> {
+        for_each_policy::<C, _>(PolicyCircuitSet::All, |asp, wasm, r1cs| {
             // both inputs dummy -> Merkle checks gated off by amount=0
             let case = TxCase::new(
                 vec![
                     InputNote {
                         leaf_index: 0,
-                        priv_key: Scalar::from(11u64),
-                        blinding: Scalar::from(21u64),
-                        amount: Scalar::from(0u64),
+                        priv_key: C::Fr::from(11u64),
+                        blinding: C::Fr::from(21u64),
+                        amount: C::Fr::from(0u64),
                     },
                     InputNote {
                         leaf_index: 5,
-                        priv_key: Scalar::from(12u64),
-                        blinding: Scalar::from(22u64),
-                        amount: Scalar::from(0u64),
+                        priv_key: C::Fr::from(12u64),
+                        blinding: C::Fr::from(22u64),
+                        amount: C::Fr::from(0u64),
                     },
                 ],
                 vec![
                     OutputNote {
-                        pub_key: Scalar::from(101u64),
-                        blinding: Scalar::from(201u64),
-                        amount: Scalar::from(7u64),
+                        pub_key: C::Fr::from(101u64),
+                        blinding: C::Fr::from(201u64),
+                        amount: C::Fr::from(7u64),
                     },
                     OutputNote {
-                        pub_key: Scalar::from(102u64),
-                        blinding: Scalar::from(202u64),
-                        amount: Scalar::from(5u64),
+                        pub_key: C::Fr::from(102u64),
+                        blinding: C::Fr::from(202u64),
+                        amount: C::Fr::from(5u64),
                     },
                 ],
             );
 
-            let deposit = Scalar::from(12u64);
-            let leaves = prepopulated_prefix(
+            let deposit = C::Fr::from(12u64);
+            let leaves = prepopulated_prefix::<C>(
                 0xD3AD0517u64,
                 &[case.inputs[0].leaf_index, case.inputs[1].leaf_index],
                 LEAF_PREFIX,
             );
 
-            let membership_trees = default_membership_trees(&case, 0x5555_AAAAu64);
+            let membership_trees = default_membership_trees::<C>(&case, 0x5555_AAAAu64);
 
-            let keys = default_non_membership_keys(&case);
+            let keys = default_non_membership_keys::<C>(&case);
 
-            run_case(
+            run_case::<C, _>(
                 wasm,
                 r1cs,
                 &case,
@@ -922,53 +926,51 @@ mod tests {
         })
     }
 
-    #[test]
-    #[ignore]
-    fn test_tx_only_spends_notes_withdraw_one_real() -> Result<()> {
-        for_each_policy(PolicyCircuitSet::All, |asp, wasm, r1cs| {
-            let spend = Scalar::from(9u64);
+    fn test_tx_only_spends_notes_withdraw_one_real<C: CircomCurve>() -> Result<()> {
+        for_each_policy::<C, _>(PolicyCircuitSet::All, |asp, wasm, r1cs| {
+            let spend = C::Fr::from(9u64);
 
             let case = TxCase::new(
                 vec![
                     InputNote {
                         leaf_index: 0,
-                        priv_key: Scalar::from(1u64),
-                        blinding: Scalar::from(2u64),
-                        amount: Scalar::from(0u64),
+                        priv_key: C::Fr::from(1u64),
+                        blinding: C::Fr::from(2u64),
+                        amount: C::Fr::from(0u64),
                     },
                     InputNote {
                         leaf_index: 7,
-                        priv_key: Scalar::from(111u64),
-                        blinding: Scalar::from(211u64),
+                        priv_key: C::Fr::from(111u64),
+                        blinding: C::Fr::from(211u64),
                         amount: spend,
                     },
                 ],
                 vec![
                     OutputNote {
-                        pub_key: Scalar::from(0u64),
-                        blinding: Scalar::from(0u64),
-                        amount: Scalar::from(0u64),
+                        pub_key: C::Fr::from(0u64),
+                        blinding: C::Fr::from(0u64),
+                        amount: C::Fr::from(0u64),
                     },
                     OutputNote {
-                        pub_key: Scalar::from(0u64),
-                        blinding: Scalar::from(0u64),
-                        amount: Scalar::from(0u64),
+                        pub_key: C::Fr::from(0u64),
+                        blinding: C::Fr::from(0u64),
+                        amount: C::Fr::from(0u64),
                     },
                 ],
             );
 
-            let leaves = prepopulated_prefix(
+            let leaves = prepopulated_prefix::<C>(
                 0xC0FFEEu64,
                 &[case.inputs[0].leaf_index, case.inputs[1].leaf_index],
                 LEAF_PREFIX,
             );
-            let neg_spend = Scalar::zero() - spend;
+            let neg_spend = C::Fr::zero() - spend;
 
-            let membership_trees = default_membership_trees(&case, 0xDEAD_BEEFu64);
+            let membership_trees = default_membership_trees::<C>(&case, 0xDEAD_BEEFu64);
 
-            let keys = default_non_membership_keys(&case);
+            let keys = default_non_membership_keys::<C>(&case);
 
-            run_case(
+            run_case::<C, _>(
                 wasm,
                 r1cs,
                 &case,
@@ -982,55 +984,53 @@ mod tests {
         })
     }
 
-    #[test]
-    #[ignore]
-    fn test_tx_only_spends_notes_withdraw_two_real() -> Result<()> {
-        for_each_policy(PolicyCircuitSet::All, |asp, wasm, r1cs| {
-            let a = Scalar::from(5u64);
-            let b = Scalar::from(11u64);
+    fn test_tx_only_spends_notes_withdraw_two_real<C: CircomCurve>() -> Result<()> {
+        for_each_policy::<C, _>(PolicyCircuitSet::All, |asp, wasm, r1cs| {
+            let a = C::Fr::from(5u64);
+            let b = C::Fr::from(11u64);
             let sum_in = a + b;
 
             let case = TxCase::new(
                 vec![
                     InputNote {
                         leaf_index: 0,
-                        priv_key: Scalar::from(401u64),
-                        blinding: Scalar::from(501u64),
+                        priv_key: C::Fr::from(401u64),
+                        blinding: C::Fr::from(501u64),
                         amount: a,
                     },
                     InputNote {
                         leaf_index: 13,
-                        priv_key: Scalar::from(411u64),
-                        blinding: Scalar::from(511u64),
+                        priv_key: C::Fr::from(411u64),
+                        blinding: C::Fr::from(511u64),
                         amount: b,
                     },
                 ],
                 vec![
                     OutputNote {
-                        pub_key: Scalar::from(0u64),
-                        blinding: Scalar::from(0u64),
-                        amount: Scalar::from(0u64),
+                        pub_key: C::Fr::from(0u64),
+                        blinding: C::Fr::from(0u64),
+                        amount: C::Fr::from(0u64),
                     },
                     OutputNote {
-                        pub_key: Scalar::from(0u64),
-                        blinding: Scalar::from(0u64),
-                        amount: Scalar::from(0u64),
+                        pub_key: C::Fr::from(0u64),
+                        blinding: C::Fr::from(0u64),
+                        amount: C::Fr::from(0u64),
                     },
                 ],
             );
 
-            let leaves = prepopulated_prefix(
+            let leaves = prepopulated_prefix::<C>(
                 0xC0FFEEu64,
                 &[case.inputs[0].leaf_index, case.inputs[1].leaf_index],
                 LEAF_PREFIX,
             );
-            let neg_sum = Scalar::zero() - sum_in;
+            let neg_sum = C::Fr::zero() - sum_in;
 
-            let membership_trees = default_membership_trees(&case, 0xABCD_EF01u64);
+            let membership_trees = default_membership_trees::<C>(&case, 0xABCD_EF01u64);
 
-            let keys = default_non_membership_keys(&case);
+            let keys = default_non_membership_keys::<C>(&case);
 
-            run_case(
+            run_case::<C, _>(
                 wasm,
                 r1cs,
                 &case,
@@ -1047,47 +1047,45 @@ mod tests {
     /// Spends one note twice at one index, after two distinct notes verify.
     /// The note is in the tree and the amounts balance, so only
     /// `sameNullifiers` refuses it.
-    #[test]
-    #[ignore]
-    fn test_tx_same_nullifier_should_fail() -> Result<()> {
-        let (wasm, r1cs) = load_artifacts("policy_tx_2_2")?;
+    fn test_tx_same_nullifier_should_fail<C: CircomCurve>() -> Result<()> {
+        let (wasm, r1cs) = load_artifacts::<C>("policy_tx_2_2")?;
 
         let note = InputNote {
             leaf_index: 5,
-            priv_key: Scalar::from(7777u64),
-            blinding: Scalar::from(4242u64),
-            amount: Scalar::from(33u64),
+            priv_key: C::Fr::from(7777u64),
+            blinding: C::Fr::from(4242u64),
+            amount: C::Fr::from(33u64),
         };
         let other = InputNote {
             leaf_index: 13,
-            priv_key: Scalar::from(7778u64),
-            blinding: Scalar::from(4243u64),
+            priv_key: C::Fr::from(7778u64),
+            blinding: C::Fr::from(4243u64),
             ..note.clone()
         };
         let outputs = vec![
             OutputNote {
-                pub_key: Scalar::from(9001u64),
-                blinding: Scalar::from(8001u64),
-                amount: Scalar::from(66u64),
+                pub_key: C::Fr::from(9001u64),
+                blinding: C::Fr::from(8001u64),
+                amount: C::Fr::from(66u64),
             },
             OutputNote {
-                pub_key: Scalar::from(0u64),
-                blinding: Scalar::from(0u64),
-                amount: Scalar::from(0u64),
+                pub_key: C::Fr::from(0u64),
+                blinding: C::Fr::from(0u64),
+                amount: C::Fr::from(0u64),
             },
         ];
-        let leaves = prepopulated_prefix(
+        let leaves = prepopulated_prefix::<C>(
             0xC0FFEEu64,
             &[note.leaf_index, other.leaf_index],
             LEAF_PREFIX,
         );
         let prove = |inputs| {
-            run_case(
+            run_case::<C, _>(
                 &wasm,
                 &r1cs,
                 &TxCase::new(inputs, outputs.clone()),
                 leaves.clone(),
-                Scalar::zero(),
+                C::Fr::zero(),
                 &[],
                 &[],
                 PolicyAspWitness::None,
@@ -1104,36 +1102,39 @@ mod tests {
 
     /// Returns the pool tree's leaves for [`amounts_case`], with its input
     /// slots 0 and 7 left empty.
-    fn amounts_leaves() -> Vec<Scalar> {
-        prepopulated_prefix(0xDEAD_BEEFu64, &[0, 7], LEAF_PREFIX)
+    fn amounts_leaves<C: CircomCurve>() -> Vec<C::Fr> {
+        prepopulated_prefix::<C>(0xDEAD_BEEFu64, &[0, 7], LEAF_PREFIX)
     }
 
     /// Returns notes of the given amounts at fixed keys and leaves.
-    fn amounts_case([in0, in1]: [Scalar; 2], [out0, out1]: [Scalar; 2]) -> TxCase {
+    fn amounts_case<C: CircomCurve>(
+        [in0, in1]: [C::Fr; 2],
+        [out0, out1]: [C::Fr; 2],
+    ) -> TxCase<C::Fr> {
         TxCase::new(
             vec![
                 InputNote {
                     leaf_index: 0,
-                    priv_key: Scalar::from(101u64),
-                    blinding: Scalar::from(201u64),
+                    priv_key: C::Fr::from(101u64),
+                    blinding: C::Fr::from(201u64),
                     amount: in0,
                 },
                 InputNote {
                     leaf_index: 7,
-                    priv_key: Scalar::from(102u64),
-                    blinding: Scalar::from(211u64),
+                    priv_key: C::Fr::from(102u64),
+                    blinding: C::Fr::from(211u64),
                     amount: in1,
                 },
             ],
             vec![
                 OutputNote {
-                    pub_key: Scalar::from(501u64),
-                    blinding: Scalar::from(601u64),
+                    pub_key: C::Fr::from(501u64),
+                    blinding: C::Fr::from(601u64),
                     amount: out0,
                 },
                 OutputNote {
-                    pub_key: Scalar::from(502u64),
-                    blinding: Scalar::from(602u64),
+                    pub_key: C::Fr::from(502u64),
+                    blinding: C::Fr::from(602u64),
                     amount: out1,
                 },
             ],
@@ -1142,18 +1143,18 @@ mod tests {
 
     /// Proves `policy_tx_2_2` for [`amounts_case`], with `root` in place of
     /// the tree's root when given.
-    fn prove_amounts(
-        ins: [Scalar; 2],
-        outs: [Scalar; 2],
-        public_amount: Scalar,
-        root: Option<Scalar>,
+    fn prove_amounts<C: CircomCurve>(
+        ins: [C::Fr; 2],
+        outs: [C::Fr; 2],
+        public_amount: C::Fr,
+        root: Option<C::Fr>,
     ) -> Result<()> {
-        let (wasm, r1cs) = load_artifacts("policy_tx_2_2")?;
-        run_case(
+        let (wasm, r1cs) = load_artifacts::<C>("policy_tx_2_2")?;
+        run_case::<C, _>(
             &wasm,
             &r1cs,
-            &amounts_case(ins, outs),
-            amounts_leaves(),
+            &amounts_case::<C>(ins, outs),
+            amounts_leaves::<C>(),
             public_amount,
             &[],
             &[],
@@ -1164,15 +1165,13 @@ mod tests {
 
     /// Proves a transfer of 13, then the same notes with a public amount of
     /// 1. Only the balance constraint ties the public amount to the notes.
-    #[test]
-    #[ignore]
-    fn test_public_amount_off_by_one_should_fail() -> Result<()> {
-        let ins = [Scalar::zero(), Scalar::from(13u64)];
-        let outs = [Scalar::from(13u64), Scalar::zero()];
+    fn test_public_amount_off_by_one_should_fail<C: CircomCurve>() -> Result<()> {
+        let ins = [C::Fr::zero(), C::Fr::from(13u64)];
+        let outs = [C::Fr::from(13u64), C::Fr::zero()];
 
-        prove_amounts(ins, outs, Scalar::zero(), None)?;
+        prove_amounts::<C>(ins, outs, C::Fr::zero(), None)?;
         expect_proof_rejected(
-            prove_amounts(ins, outs, Scalar::from(1u64), None),
+            prove_amounts::<C>(ins, outs, C::Fr::from(1u64), None),
             "a public amount off by one must not verify",
         )
     }
@@ -1180,18 +1179,16 @@ mod tests {
     /// Proves a transfer of 13, then outputs of 14 and `p - 1`, which balance
     /// it in the field. Only the 248-bit range check on outputs refuses
     /// `p - 1`.
-    #[test]
-    #[ignore]
-    fn test_output_wrapping_the_field_should_fail() -> Result<()> {
-        let a = Scalar::from(13u64);
-        let ins = [Scalar::zero(), a];
+    fn test_output_wrapping_the_field_should_fail<C: CircomCurve>() -> Result<()> {
+        let a = C::Fr::from(13u64);
+        let ins = [C::Fr::zero(), a];
 
-        prove_amounts(ins, [a, Scalar::zero()], Scalar::zero(), None)?;
+        prove_amounts::<C>(ins, [a, C::Fr::zero()], C::Fr::zero(), None)?;
         expect_proof_rejected(
-            prove_amounts(
+            prove_amounts::<C>(
                 ins,
-                [a + Scalar::from(1u64), -Scalar::from(1u64)],
-                Scalar::zero(),
+                [a + C::Fr::from(1u64), -C::Fr::from(1u64)],
+                C::Fr::zero(),
                 None,
             ),
             "an output wrapping the field must not verify",
@@ -1200,68 +1197,60 @@ mod tests {
 
     /// Deposits an output of `2^248 - 1`, then one of `2^248`. Only the
     /// 248-bit range check on outputs refuses the second.
-    #[test]
-    #[ignore]
-    fn test_output_at_two_to_the_248_should_fail() -> Result<()> {
-        let bound = Scalar::from(2u64).pow([248]);
+    fn test_output_at_two_to_the_248_should_fail<C: CircomCurve>() -> Result<()> {
+        let bound = C::Fr::from(2u64).pow([248]);
         let deposit =
-            |amount| prove_amounts([Scalar::zero(); 2], [amount, Scalar::zero()], amount, None);
+            |amount| prove_amounts::<C>([C::Fr::zero(); 2], [amount, C::Fr::zero()], amount, None);
 
-        deposit(bound - Scalar::from(1u64))?;
+        deposit(bound - C::Fr::from(1u64))?;
         expect_proof_rejected(deposit(bound), "an output of 2^248 must not verify")
     }
 
     /// Proves a transfer of 13, then the same notes against the root of the
     /// tree without them. Only the root check on nonzero inputs refuses it.
-    #[test]
-    #[ignore]
-    fn test_nonzero_input_against_an_earlier_root_should_fail() -> Result<()> {
-        let ins = [Scalar::zero(), Scalar::from(13u64)];
-        let outs = [Scalar::from(13u64), Scalar::zero()];
-        let earlier_root = PrefixTree::<Bn254>::new(&amounts_leaves(), LEVELS).root();
+    fn test_nonzero_input_against_an_earlier_root_should_fail<C: CircomCurve>() -> Result<()> {
+        let ins = [C::Fr::zero(), C::Fr::from(13u64)];
+        let outs = [C::Fr::from(13u64), C::Fr::zero()];
+        let earlier_root = PrefixTree::<C>::new(&amounts_leaves::<C>(), LEVELS).root();
 
-        prove_amounts(ins, outs, Scalar::zero(), None)?;
+        prove_amounts::<C>(ins, outs, C::Fr::zero(), None)?;
         expect_proof_rejected(
-            prove_amounts(ins, outs, Scalar::zero(), Some(earlier_root)),
+            prove_amounts::<C>(ins, outs, C::Fr::zero(), Some(earlier_root)),
             "a nonzero input against an earlier root must not verify",
         )
     }
 
     /// Deposits 12 against a root no tree has. The root check skips
     /// zero-amount inputs, and deposits rely on it.
-    #[test]
-    #[ignore]
-    fn test_zero_amount_inputs_ignore_the_root() -> Result<()> {
-        let deposit = Scalar::from(12u64);
-        prove_amounts(
-            [Scalar::zero(); 2],
-            [deposit, Scalar::zero()],
+    fn test_zero_amount_inputs_ignore_the_root<C: CircomCurve>() -> Result<()> {
+        let deposit = C::Fr::from(12u64);
+        prove_amounts::<C>(
+            [C::Fr::zero(); 2],
+            [deposit, C::Fr::zero()],
             deposit,
-            Some(Scalar::from(123u64)),
+            Some(C::Fr::from(123u64)),
         )
     }
 
     /// Proves a transfer of 13, then the same spend at its leaf index plus
     /// `2^20`, which walks the same path and gives the note a fresh nullifier.
     /// Only the index's range check refuses it.
-    #[test]
-    #[ignore]
-    fn test_leaf_index_aliased_past_the_depth_should_fail() -> Result<()> {
-        let (wasm, r1cs) = load_artifacts("policy_tx_2_2")?;
-        let amount = Scalar::from(13u64);
-        let case = amounts_case([amount, Scalar::zero()], [amount, Scalar::zero()]);
-        let mut witness = prepare_transaction_witness(&case, amounts_leaves(), LEVELS)?;
-        let prove = |witness: &TransactionWitness| {
-            let inputs = build_base_inputs(&case, witness, Scalar::zero());
-            prove_and_expect_verify(&wasm, &r1cs, &inputs)
+    fn test_leaf_index_aliased_past_the_depth_should_fail<C: CircomCurve>() -> Result<()> {
+        let (wasm, r1cs) = load_artifacts::<C>("policy_tx_2_2")?;
+        let amount = C::Fr::from(13u64);
+        let case = amounts_case::<C>([amount, C::Fr::zero()], [amount, C::Fr::zero()]);
+        let mut witness = prepare_transaction_witness::<C>(&case, amounts_leaves::<C>(), LEVELS)?;
+        let prove = |witness: &TransactionWitness<C::Fr>| {
+            let inputs = build_base_inputs::<C>(&case, witness, C::Fr::zero());
+            prove_and_expect_verify::<C>(&wasm, &r1cs, &inputs)
         };
 
         prove(&witness)?;
         let note = &case.inputs[0];
-        let cm = commitment(note.amount, witness.public_keys[0], note.blinding);
-        let index = witness.path_indices[0] + Scalar::from(1u64 << LEVELS);
+        let cm = commitment::<C>(note.amount, witness.public_keys[0], note.blinding);
+        let index = witness.path_indices[0] + C::Fr::from(1u64 << LEVELS);
         witness.path_indices[0] = index;
-        witness.nullifiers[0] = nullifier(cm, index, sign(note.priv_key, cm, index));
+        witness.nullifiers[0] = nullifier::<C>(cm, index, sign::<C>(note.priv_key, cm, index));
         expect_proof_rejected(
             prove(&witness),
             "a leaf index past the tree depth must not verify",
@@ -1271,84 +1260,80 @@ mod tests {
     /// Proves a transfer of 13, then the same transfer by a key outside the
     /// allowlist that presents an allowlisted key's leaf and path. Only the
     /// check that the leaf hashes the input key refuses it.
-    #[test]
-    #[ignore]
-    fn test_membership_should_fail_wrong_privkey() -> Result<()> {
-        let (wasm, r1cs) = load_artifacts("policy_tx_2_2_A")?;
-        let amount = Scalar::from(13u64);
-        let case = amounts_case([amount, Scalar::zero()], [amount, Scalar::zero()]);
-        let trees = default_membership_trees(&case, 0x1111_2222u64);
-        let allowed: Vec<Scalar> = case
+    fn test_membership_should_fail_wrong_privkey<C: CircomCurve>() -> Result<()> {
+        let (wasm, r1cs) = load_artifacts::<C>("policy_tx_2_2_A")?;
+        let amount = C::Fr::from(13u64);
+        let case = amounts_case::<C>([amount, C::Fr::zero()], [amount, C::Fr::zero()]);
+        let trees = default_membership_trees::<C>(&case, 0x1111_2222u64);
+        let allowed: Vec<C::Fr> = case
             .inputs
             .iter()
-            .map(|note| derive_public_key(note.priv_key))
+            .map(|note| derive_public_key::<C>(note.priv_key))
             .collect();
-        let prove = |case: &TxCase| {
-            let witness = prepare_transaction_witness(case, amounts_leaves(), LEVELS)?;
-            let mut inputs = build_base_inputs(case, &witness, Scalar::zero());
-            apply_membership_proofs(&mut inputs, case, &allowed, &trees)?;
-            prove_and_expect_verify(&wasm, &r1cs, &inputs)
+        let prove = |case: &TxCase<C::Fr>| {
+            let witness = prepare_transaction_witness::<C>(case, amounts_leaves::<C>(), LEVELS)?;
+            let mut inputs = build_base_inputs::<C>(case, &witness, C::Fr::zero());
+            apply_membership_proofs::<C>(&mut inputs, case, &allowed, &trees)?;
+            prove_and_expect_verify::<C>(&wasm, &r1cs, &inputs)
         };
 
         prove(&case)?;
         let mut outsider = case.clone();
-        outsider.inputs[0].priv_key = Scalar::from(999u64);
+        outsider.inputs[0].priv_key = C::Fr::from(999u64);
         expect_proof_rejected(
             prove(&outsider),
             "a key outside the allowlist must not verify",
         )
     }
 
-    #[test]
-    #[ignore]
-    fn test_membership_should_fail_wrong_path() -> Result<()> {
-        for_each_policy(PolicyCircuitSet::Membership, |asp, wasm, r1cs| {
+    fn test_membership_should_fail_wrong_path<C: CircomCurve>() -> Result<()> {
+        for_each_policy::<C, _>(PolicyCircuitSet::Membership, |asp, wasm, r1cs| {
             let case = TxCase::new(
                 vec![
                     InputNote {
                         leaf_index: 0,
-                        priv_key: Scalar::from(101u64),
-                        blinding: Scalar::from(201u64),
-                        amount: Scalar::from(0u64),
+                        priv_key: C::Fr::from(101u64),
+                        blinding: C::Fr::from(201u64),
+                        amount: C::Fr::from(0u64),
                     },
                     InputNote {
                         leaf_index: 7,
-                        priv_key: Scalar::from(111u64),
-                        blinding: Scalar::from(211u64),
-                        amount: Scalar::from(13u64),
+                        priv_key: C::Fr::from(111u64),
+                        blinding: C::Fr::from(211u64),
+                        amount: C::Fr::from(13u64),
                     },
                 ],
                 vec![
                     OutputNote {
-                        pub_key: Scalar::from(501u64),
-                        blinding: Scalar::from(601u64),
-                        amount: Scalar::from(13u64),
+                        pub_key: C::Fr::from(501u64),
+                        blinding: C::Fr::from(601u64),
+                        amount: C::Fr::from(13u64),
                     },
                     OutputNote {
-                        pub_key: Scalar::from(502u64),
-                        blinding: Scalar::from(602u64),
-                        amount: Scalar::from(0u64),
+                        pub_key: C::Fr::from(502u64),
+                        blinding: C::Fr::from(602u64),
+                        amount: C::Fr::from(0u64),
                     },
                 ],
             );
 
-            let leaves = prepopulated_prefix(
+            let leaves = prepopulated_prefix::<C>(
                 0xFACE_FEEDu64,
                 &[case.inputs[0].leaf_index, case.inputs[1].leaf_index],
                 LEAF_PREFIX,
             );
 
-            let membership_trees = default_membership_trees(&case, 0x3333_4444u64);
+            let membership_trees = default_membership_trees::<C>(&case, 0x3333_4444u64);
 
-            let keys = default_non_membership_keys(&case);
+            let keys = default_non_membership_keys::<C>(&case);
 
             // Tamper: zero out the pathElements for input 1, proof 0
-            let res = run_case(
+            let res = run_case::<C, _>(
                 wasm,
                 r1cs,
                 &case,
                 leaves,
-                Scalar::from(0u64),
+                C::Fr::from(0u64),
                 &membership_trees,
                 &keys,
                 asp,
@@ -1368,62 +1353,60 @@ mod tests {
         })
     }
 
-    #[test]
-    #[ignore]
-    fn test_membership_should_fail_wrong_root() -> Result<()> {
-        for_each_policy(PolicyCircuitSet::Membership, |asp, wasm, r1cs| {
+    fn test_membership_should_fail_wrong_root<C: CircomCurve>() -> Result<()> {
+        for_each_policy::<C, _>(PolicyCircuitSet::Membership, |asp, wasm, r1cs| {
             let case = TxCase::new(
                 vec![
                     InputNote {
                         leaf_index: 0,
-                        priv_key: Scalar::from(101u64),
-                        blinding: Scalar::from(201u64),
-                        amount: Scalar::from(0u64),
+                        priv_key: C::Fr::from(101u64),
+                        blinding: C::Fr::from(201u64),
+                        amount: C::Fr::from(0u64),
                     },
                     InputNote {
                         leaf_index: 7,
-                        priv_key: Scalar::from(111u64),
-                        blinding: Scalar::from(211u64),
-                        amount: Scalar::from(13u64),
+                        priv_key: C::Fr::from(111u64),
+                        blinding: C::Fr::from(211u64),
+                        amount: C::Fr::from(13u64),
                     },
                 ],
                 vec![
                     OutputNote {
-                        pub_key: Scalar::from(501u64),
-                        blinding: Scalar::from(601u64),
-                        amount: Scalar::from(13u64),
+                        pub_key: C::Fr::from(501u64),
+                        blinding: C::Fr::from(601u64),
+                        amount: C::Fr::from(13u64),
                     },
                     OutputNote {
-                        pub_key: Scalar::from(502u64),
-                        blinding: Scalar::from(602u64),
-                        amount: Scalar::from(0u64),
+                        pub_key: C::Fr::from(502u64),
+                        blinding: C::Fr::from(602u64),
+                        amount: C::Fr::from(0u64),
                     },
                 ],
             );
 
-            let leaves = prepopulated_prefix(
+            let leaves = prepopulated_prefix::<C>(
                 0xDEAD_BEEFu64,
                 &[case.inputs[0].leaf_index, case.inputs[1].leaf_index],
                 LEAF_PREFIX,
             );
 
-            let membership_trees = default_membership_trees(&case, 0x5555_6666u64);
+            let membership_trees = default_membership_trees::<C>(&case, 0x5555_6666u64);
 
-            let keys = default_non_membership_keys(&case);
+            let keys = default_non_membership_keys::<C>(&case);
 
             // Tamper: replace membershipRoots with bogus constants
-            let res = run_case(
+            let res = run_case::<C, _>(
                 wasm,
                 r1cs,
                 &case,
                 leaves,
-                Scalar::from(0u64),
+                C::Fr::from(0u64),
                 &membership_trees,
                 &keys,
                 asp,
                 Some(|inputs: &mut Inputs| {
                     let bogus: Vec<BigInt> = (0..(case.inputs.len() * N_MEM_PROOFS))
-                        .map(|_| scalar_to_bigint(Scalar::from(123u64)))
+                        .map(|_| scalar_to_bigint(C::Fr::from(123u64)))
                         .collect();
                     inputs.set("membershipRoots", bogus);
                 }),
@@ -1433,65 +1416,65 @@ mod tests {
         })
     }
 
-    #[test]
-    #[ignore]
-    fn test_non_membership_fails() -> Result<()> {
+    fn test_non_membership_fails<C: CircomCurve>() -> Result<()> {
         // One real input (in1), one dummy input (in0.amount = 0).
         // One real output (out0 = in1.amount), one dummy output (out1.amount =
         // 0).
-        for_each_policy(PolicyCircuitSet::NonMembership, |asp, wasm, r1cs| {
+        for_each_policy::<C, _>(PolicyCircuitSet::NonMembership, |asp, wasm, r1cs| {
             let case = TxCase::new(
                 vec![
                     InputNote {
                         leaf_index: 0,
-                        priv_key: Scalar::from(101u64),
-                        blinding: Scalar::from(201u64),
-                        amount: Scalar::from(0u64),
+                        priv_key: C::Fr::from(101u64),
+                        blinding: C::Fr::from(201u64),
+                        amount: C::Fr::from(0u64),
                     },
                     InputNote {
                         leaf_index: 7,
-                        priv_key: Scalar::from(102u64),
-                        blinding: Scalar::from(211u64),
-                        amount: Scalar::from(13u64),
+                        priv_key: C::Fr::from(102u64),
+                        blinding: C::Fr::from(211u64),
+                        amount: C::Fr::from(13u64),
                     },
                 ],
                 vec![
                     OutputNote {
-                        pub_key: Scalar::from(501u64),
-                        blinding: Scalar::from(601u64),
-                        amount: Scalar::from(13u64),
+                        pub_key: C::Fr::from(501u64),
+                        blinding: C::Fr::from(601u64),
+                        amount: C::Fr::from(13u64),
                     },
                     OutputNote {
-                        pub_key: Scalar::from(502u64),
-                        blinding: Scalar::from(602u64),
-                        amount: Scalar::from(0u64),
+                        pub_key: C::Fr::from(502u64),
+                        blinding: C::Fr::from(602u64),
+                        amount: C::Fr::from(0u64),
                     },
                 ],
             );
 
-            let leaves = prepopulated_prefix(
+            let leaves = prepopulated_prefix::<C>(
                 0xDEAD_BEEFu64,
                 &[case.inputs[0].leaf_index, case.inputs[1].leaf_index],
                 LEAF_PREFIX,
             );
 
-            let membership_trees = default_membership_trees(&case, 0x1234_5678u64);
+            let membership_trees = default_membership_trees::<C>(&case, 0x1234_5678u64);
             let keys = vec![
                 NonMembership {
                     key_non_inclusion: BigInt::from(100001u64), /* This will make the proof of
                                                                  * non-membership fail */
                 },
                 NonMembership {
-                    key_non_inclusion: scalar_to_bigint(derive_public_key(case.inputs[1].priv_key)),
+                    key_non_inclusion: scalar_to_bigint(derive_public_key::<C>(
+                        case.inputs[1].priv_key,
+                    )),
                 },
             ];
 
-            let res = run_case_with_non_membership_builder(
+            let res = run_case_with_non_membership_builder::<C, _, _>(
                 wasm,
                 r1cs,
                 &case,
                 leaves,
-                Scalar::from(0u64),
+                C::Fr::from(0u64),
                 &membership_trees,
                 &keys,
                 |key, pubs| {
@@ -1500,21 +1483,21 @@ mod tests {
                         "non-membership failure test expects two input notes"
                     );
                     let leaf_exist_0 =
-                        poseidon2_hash2(pubs[0], Scalar::zero(), Some(Scalar::from(1u64)));
+                        poseidon2_hash2::<C>(pubs[0], C::Fr::zero(), Some(C::Fr::from(1u64)));
                     let leaf_exist_1 =
-                        poseidon2_hash2(pubs[1], Scalar::zero(), Some(Scalar::from(1u64)));
+                        poseidon2_hash2::<C>(pubs[1], C::Fr::zero(), Some(C::Fr::from(1u64)));
                     let overrides: Vec<(BigInt, BigInt)> = vec![
                         (
-                            scalar_to_bigint(Scalar::from(100001u64)),
+                            scalar_to_bigint(C::Fr::from(100001u64)),
                             scalar_to_bigint(leaf_exist_0),
                         ),
                         (
-                            scalar_to_bigint(Scalar::from(200002u64)),
+                            scalar_to_bigint(C::Fr::from(200002u64)),
                             scalar_to_bigint(leaf_exist_1),
                         ),
                     ];
 
-                    prepare_smt_proof_with_overrides(key, &overrides, SMT_LEVELS)
+                    prepare_smt_proof_with_overrides::<C>(key, &overrides, SMT_LEVELS)
                 },
                 asp,
                 None::<fn(&mut Inputs)>,
@@ -1528,21 +1511,21 @@ mod tests {
     /// that share its lowest `shared_bits` bits and differ from it at bit
     /// `shared_bits`, so the path of `key` ends at an empty slot after
     /// `shared_bits + 1` siblings.
-    fn non_membership_proof_at_depth(key: &BigInt, shared_bits: u64) -> SMTProof {
+    fn non_membership_proof_at_depth<C: CircomCurve>(key: &BigInt, shared_bits: u64) -> SMTProof {
         let next_bit = shared_bits.checked_add(1).expect("bit index overflow");
         let mut a = key.clone();
         a.set_bit(shared_bits, !key.bit(shared_bits));
         let mut b = a.clone();
         b.set_bit(next_bit, !a.bit(next_bit));
 
-        let modulus = BigInt::from_bytes_be(Sign::Plus, &Scalar::MODULUS.to_bytes_be());
+        let modulus = BigInt::from_bytes_be(Sign::Plus, &C::Fr::MODULUS.to_bytes_be());
         assert!(
             a < modulus && b < modulus,
             "blocked keys must be field elements"
         );
 
         let overrides = vec![(a.clone(), a), (b.clone(), b)];
-        let proof = prepare_smt_proof_with_overrides(key, &overrides, SMT_LEVELS);
+        let proof = prepare_smt_proof_with_overrides::<C>(key, &overrides, SMT_LEVELS);
 
         let zero = BigInt::from(0u32);
         let last_sibling = proof.siblings.iter().rposition(|s| *s != zero);
@@ -1554,7 +1537,7 @@ mod tests {
         proof
     }
 
-    fn run_non_membership_depth_case(
+    fn run_non_membership_depth_case<C: CircomCurve>(
         asp: PolicyAspWitness,
         wasm: &PathBuf,
         r1cs: &PathBuf,
@@ -1564,72 +1547,68 @@ mod tests {
             vec![
                 InputNote {
                     leaf_index: 0,
-                    priv_key: Scalar::from(101u64),
-                    blinding: Scalar::from(201u64),
-                    amount: Scalar::from(0u64),
+                    priv_key: C::Fr::from(101u64),
+                    blinding: C::Fr::from(201u64),
+                    amount: C::Fr::from(0u64),
                 },
                 InputNote {
                     leaf_index: 7,
-                    priv_key: Scalar::from(102u64),
-                    blinding: Scalar::from(211u64),
-                    amount: Scalar::from(13u64),
+                    priv_key: C::Fr::from(102u64),
+                    blinding: C::Fr::from(211u64),
+                    amount: C::Fr::from(13u64),
                 },
             ],
             vec![
                 OutputNote {
-                    pub_key: Scalar::from(501u64),
-                    blinding: Scalar::from(601u64),
-                    amount: Scalar::from(13u64),
+                    pub_key: C::Fr::from(501u64),
+                    blinding: C::Fr::from(601u64),
+                    amount: C::Fr::from(13u64),
                 },
                 OutputNote {
-                    pub_key: Scalar::from(502u64),
-                    blinding: Scalar::from(602u64),
-                    amount: Scalar::from(0u64),
+                    pub_key: C::Fr::from(502u64),
+                    blinding: C::Fr::from(602u64),
+                    amount: C::Fr::from(0u64),
                 },
             ],
         );
 
-        let leaves = prepopulated_prefix(
+        let leaves = prepopulated_prefix::<C>(
             0xDEAD_BEEFu64,
             &[case.inputs[0].leaf_index, case.inputs[1].leaf_index],
             LEAF_PREFIX,
         );
 
-        let membership_trees = default_membership_trees(&case, 0x1234_5678u64);
-        let keys = default_non_membership_keys(&case);
+        let membership_trees = default_membership_trees::<C>(&case, 0x1234_5678u64);
+        let keys = default_non_membership_keys::<C>(&case);
 
-        run_case_with_non_membership_builder(
+        run_case_with_non_membership_builder::<C, _, _>(
             wasm,
             r1cs,
             &case,
             leaves,
-            Scalar::from(0u64),
+            C::Fr::from(0u64),
             &membership_trees,
             &keys,
-            |key, _pubs| non_membership_proof_at_depth(key, shared_bits),
+            |key, _pubs| non_membership_proof_at_depth::<C>(key, shared_bits),
             asp,
             None::<fn(&mut Inputs)>,
         )
     }
 
-    #[test]
-    #[ignore]
-    fn test_non_membership_deepest_provable_path() -> Result<()> {
+    fn test_non_membership_deepest_provable_path<C: CircomCurve>() -> Result<()> {
         // A path of SMT_LEVELS - 1 siblings leaves the last slot zero.
         let shared_bits = u64::try_from(SMT_LEVELS - 2)?;
-        for_each_policy(PolicyCircuitSet::NonMembership, |asp, wasm, r1cs| {
-            run_non_membership_depth_case(asp, wasm, r1cs, shared_bits)
+        for_each_policy::<C, _>(PolicyCircuitSet::NonMembership, |asp, wasm, r1cs| {
+            run_non_membership_depth_case::<C>(asp, wasm, r1cs, shared_bits)
         })
     }
 
-    #[test]
-    #[ignore]
-    fn test_non_membership_path_beyond_depth_fails() -> Result<()> {
+    fn test_non_membership_path_beyond_depth_fails<C: CircomCurve>() -> Result<()> {
         // A path of SMT_LEVELS siblings fills the last slot, which the circuit
         // requires to be zero.
         let shared_bits = u64::try_from(SMT_LEVELS - 1)?;
-        for_each_policy(PolicyCircuitSet::NonMembership, |asp, wasm, r1cs| {
-            let res = run_non_membership_depth_case(asp, wasm, r1cs, shared_bits);
+        for_each_policy::<C, _>(PolicyCircuitSet::NonMembership, |asp, wasm, r1cs| {
+            let res = run_non_membership_depth_case::<C>(asp, wasm, r1cs, shared_bits);
             expect_proof_rejected(res, "path filling every sibling slot must not verify")
         })
     }
@@ -1637,22 +1616,22 @@ mod tests {
     /// Proves a transfer of 13 on `policy_tx_2_2_B`, then blocks the spender's
     /// key `pk` as leaf `(pk, pk)` and expects a rejection once `forge(pk)`
     /// replaces the `oldKey`, `oldValue`, and `isOld0` of its witness.
-    fn expect_blocked_key_rejected(
-        forge: impl FnOnce(Scalar) -> [Scalar; 3],
+    fn expect_blocked_key_rejected<C: CircomCurve>(
+        forge: impl FnOnce(C::Fr) -> [C::Fr; 3],
         context: &str,
     ) -> Result<()> {
-        let (wasm, r1cs) = load_artifacts("policy_tx_2_2_B")?;
-        let amount = Scalar::from(13u64);
-        let case = amounts_case([amount, Scalar::zero()], [amount, Scalar::zero()]);
-        let keys = default_non_membership_keys(&case);
-        let pk = derive_public_key(case.inputs[0].priv_key);
+        let (wasm, r1cs) = load_artifacts::<C>("policy_tx_2_2_B")?;
+        let amount = C::Fr::from(13u64);
+        let case = amounts_case::<C>([amount, C::Fr::zero()], [amount, C::Fr::zero()]);
+        let keys = default_non_membership_keys::<C>(&case);
+        let pk = derive_public_key::<C>(case.inputs[0].priv_key);
 
-        run_case(
+        run_case::<C, _>(
             &wasm,
             &r1cs,
             &case,
-            amounts_leaves(),
-            Scalar::zero(),
+            amounts_leaves::<C>(),
+            C::Fr::zero(),
             &[],
             &keys,
             PolicyAspWitness::NonMembership,
@@ -1667,18 +1646,18 @@ mod tests {
                 .field(name)
         };
         expect_proof_rejected(
-            run_case_with_non_membership_builder(
+            run_case_with_non_membership_builder::<C, _, _>(
                 &wasm,
                 &r1cs,
                 &case,
-                amounts_leaves(),
-                Scalar::zero(),
+                amounts_leaves::<C>(),
+                C::Fr::zero(),
                 &[],
                 &keys,
                 |key, pubs| {
-                    let mut leaves = non_membership_overrides_from_pubs(pubs);
+                    let mut leaves = non_membership_overrides_from_pubs::<C>(pubs);
                     leaves.push(blocked.clone());
-                    prepare_smt_proof_with_overrides(key, &leaves, SMT_LEVELS)
+                    prepare_smt_proof_with_overrides::<C>(key, &leaves, SMT_LEVELS)
                 },
                 PolicyAspWitness::NonMembership,
                 Some(|inputs: &mut Inputs| {
@@ -1694,11 +1673,9 @@ mod tests {
     /// Spends from a blocked key whose witness names the key's own leaf as the
     /// leaf it collides with. Only the check that `oldKey` differs from the key
     /// refuses it.
-    #[test]
-    #[ignore]
-    fn test_blocked_key_with_its_own_leaf_as_old_should_fail() -> Result<()> {
-        expect_blocked_key_rejected(
-            |pk| [pk, pk, Scalar::zero()],
+    fn test_blocked_key_with_its_own_leaf_as_old_should_fail<C: CircomCurve>() -> Result<()> {
+        expect_blocked_key_rejected::<C>(
+            |pk| [pk, pk, C::Fr::zero()],
             "a blocked key naming its own leaf must not verify",
         )
     }
@@ -1706,27 +1683,23 @@ mod tests {
     /// Spends from a blocked key with leaf `(1, 0)` as `oldKey` and `oldValue`,
     /// and an `isOld0` that scales that leaf's hash into the blocked leaf's.
     /// Only the bit check on `isOld0` refuses it.
-    #[test]
-    #[ignore]
-    fn test_blocked_key_with_a_non_boolean_is_old0_should_fail() -> Result<()> {
-        let one = Scalar::from(1u64);
-        let leaf = |key, value| poseidon2_hash2(key, value, Some(one));
-        expect_blocked_key_rejected(
+    fn test_blocked_key_with_a_non_boolean_is_old0_should_fail<C: CircomCurve>() -> Result<()> {
+        let one = C::Fr::from(1u64);
+        let leaf = |key, value| poseidon2_hash2::<C>(key, value, Some(one));
+        expect_blocked_key_rejected::<C>(
             |pk| {
                 [
                     one,
-                    Scalar::zero(),
-                    one - leaf(pk, pk) / leaf(one, Scalar::zero()),
+                    C::Fr::zero(),
+                    one - leaf(pk, pk) / leaf(one, C::Fr::zero()),
                 ]
             },
             "a non-boolean isOld0 must not verify",
         )
     }
 
-    #[test]
-    #[ignore]
-    fn test_tx_randomized_stress() -> Result<()> {
-        for_each_policy(PolicyCircuitSet::All, |asp, wasm, r1cs| {
+    fn test_tx_randomized_stress<C: CircomCurve>() -> Result<()> {
+        for_each_policy::<C, _>(PolicyCircuitSet::All, |asp, wasm, r1cs| {
             #[inline]
             fn next_u64(state: &mut u128) -> u64 {
                 *state = (*state)
@@ -1736,8 +1709,8 @@ mod tests {
             }
 
             #[inline]
-            fn rand_scalar(state: &mut u128) -> Scalar {
-                Scalar::from(next_u64(state))
+            fn rand_scalar<F: PrimeField>(state: &mut u128) -> F {
+                F::from(next_u64(state))
             }
             #[inline]
             fn nonzero_amount_u64(state: &mut u128, max: u64) -> u64 {
@@ -1761,20 +1734,20 @@ mod tests {
                 };
 
                 let leaves_seed = next_u64(&mut rng);
-                let leaves = prepopulated_prefix(leaves_seed, &[0, real_idx], LEAF_PREFIX);
+                let leaves = prepopulated_prefix::<C>(leaves_seed, &[0, real_idx], LEAF_PREFIX);
 
                 let in0_dummy = InputNote {
                     leaf_index: 0,
                     priv_key: rand_scalar(&mut rng),
                     blinding: rand_scalar(&mut rng),
-                    amount: Scalar::from(0u64),
+                    amount: C::Fr::from(0u64),
                 };
                 let in1_amt_u64 = nonzero_amount_u64(&mut rng, 1_000);
                 let in1_real = InputNote {
                     leaf_index: real_idx,
                     priv_key: rand_scalar(&mut rng),
                     blinding: rand_scalar(&mut rng),
-                    amount: Scalar::from(in1_amt_u64),
+                    amount: C::Fr::from(in1_amt_u64),
                 };
 
                 let in0_alt_amt_u64 = nonzero_amount_u64(&mut rng, 1_000);
@@ -1782,7 +1755,7 @@ mod tests {
                     leaf_index: 0,
                     priv_key: rand_scalar(&mut rng),
                     blinding: rand_scalar(&mut rng),
-                    amount: Scalar::from(in0_alt_amt_u64),
+                    amount: C::Fr::from(in0_alt_amt_u64),
                 };
 
                 let (in0_used, in1_used, out0_amt_u64, out1_amt_u64) = match scenario {
@@ -1807,24 +1780,24 @@ mod tests {
                 let out0 = OutputNote {
                     pub_key: rand_scalar(&mut rng),
                     blinding: rand_scalar(&mut rng),
-                    amount: Scalar::from(out0_amt_u64),
+                    amount: C::Fr::from(out0_amt_u64),
                 };
                 let out1 = OutputNote {
                     pub_key: rand_scalar(&mut rng),
                     blinding: rand_scalar(&mut rng),
-                    amount: Scalar::from(out1_amt_u64),
+                    amount: C::Fr::from(out1_amt_u64),
                 };
 
                 let case = TxCase::new(vec![in0_used, in1_used], vec![out0, out1]);
 
                 // membership trees: distinct baseline per j
-                let membership_trees = build_membership_trees(&case, |j| {
+                let membership_trees = build_membership_trees::<C, _>(&case, |j| {
                     0xFEED_FACEu64 ^ ((j as u64) << 40) ^ leaves_seed
                 });
 
-                let keys = default_non_membership_keys(&case);
+                let keys = default_non_membership_keys::<C>(&case);
 
-                run_case(wasm, r1cs, &case, leaves, Scalar::from(0u64), &membership_trees, &keys, asp, None::<fn(&mut Inputs)>).with_context(|| {
+                run_case::<C, _>(wasm, r1cs, &case, leaves, C::Fr::from(0u64), &membership_trees, &keys, asp, None::<fn(&mut Inputs)>).with_context(|| {
             format!(
                 "randomized iteration failed (seed=0x{leaves_seed:x}, scenario={scenario}, real_idx={real_idx}, \
                                   keys=[{}, {}])",
@@ -1849,86 +1822,88 @@ mod tests {
     /// A test run (verified) for `policy_tx_2_2*_gvk_*`, shared by every test
     /// below that needs its public signals.
     /// 2 inputs (50 + 30) and 2 outputs (60 + 20)
-    struct PolicyGvkProof {
+    struct PolicyGvkProof<F> {
         stem: &'static str,
         encrypt_inputs: bool,
-        d: (Scalar, Scalar),
-        d_priv: Scalar,
-        nonce: Scalar,
-        in_notes: Vec<InputNote>,
-        out_notes: Vec<OutputNote>,
-        in_salts: Vec<Scalar>,
-        out_salts: Vec<Scalar>,
-        witness: TransactionWitness,
-        public_amount: Scalar,
-        publics: Vec<Scalar>,
+        d: (F, F),
+        d_priv: F,
+        nonce: F,
+        in_notes: Vec<InputNote<F>>,
+        out_notes: Vec<OutputNote<F>>,
+        in_salts: Vec<F>,
+        out_salts: Vec<F>,
+        witness: TransactionWitness<F>,
+        public_amount: F,
+        publics: Vec<F>,
     }
 
     /// Prove a `policy_tx_2_2*_gvk_*` circuit for the fixed scenario described
-    /// on [`PolicyGvkProof`] and assert it verifies.
+    /// on [`PolicyGvkProof<C::Fr>`] and assert it verifies.
     #[allow(clippy::arithmetic_side_effects)]
-    fn prove_policy_gvk_case(circuit: PolicyGvkCircuit) -> Result<PolicyGvkProof> {
-        let (wasm, r1cs) = load_artifacts(circuit.stem)
+    fn prove_policy_gvk_case<C: CircomCurve>(
+        circuit: PolicyGvkCircuit,
+    ) -> Result<PolicyGvkProof<C::Fr>> {
+        let (wasm, r1cs) = load_artifacts::<C>(circuit.stem)
             .with_context(|| format!("load policy+gvk circuit {}", circuit.stem))?;
-        let keys = generate_keys(&r1cs)?;
+        let keys = generate_keys::<C>(&r1cs)?;
 
-        let d_priv = Scalar::from(0x5EEDu64);
-        let d = admin_public_key(d_priv);
-        let nonce = Scalar::from(0xFEED_FACEu64);
+        let d_priv = C::Fr::from(0x5EEDu64);
+        let d = admin_public_key::<C>(d_priv);
+        let nonce = C::Fr::from(0xFEED_FACEu64);
 
         // 2 inputs (50 + 30) and 2 outputs (60 + 20) balance with publicAmount
         // 0.
         let in_notes = vec![
             InputNote {
                 leaf_index: 3,
-                priv_key: Scalar::from(111u64),
-                blinding: Scalar::from(11u64),
-                amount: Scalar::from(50u64),
+                priv_key: C::Fr::from(111u64),
+                blinding: C::Fr::from(11u64),
+                amount: C::Fr::from(50u64),
             },
             InputNote {
                 leaf_index: 8,
-                priv_key: Scalar::from(222u64),
-                blinding: Scalar::from(22u64),
-                amount: Scalar::from(30u64),
+                priv_key: C::Fr::from(222u64),
+                blinding: C::Fr::from(22u64),
+                amount: C::Fr::from(30u64),
             },
         ];
         let out_notes = vec![
             OutputNote {
-                pub_key: derive_public_key(Scalar::from(333u64)),
-                blinding: Scalar::from(33u64),
-                amount: Scalar::from(60u64),
+                pub_key: derive_public_key::<C>(C::Fr::from(333u64)),
+                blinding: C::Fr::from(33u64),
+                amount: C::Fr::from(60u64),
             },
             OutputNote {
-                pub_key: derive_public_key(Scalar::from(444u64)),
-                blinding: Scalar::from(44u64),
-                amount: Scalar::from(20u64),
+                pub_key: derive_public_key::<C>(C::Fr::from(444u64)),
+                blinding: C::Fr::from(44u64),
+                amount: C::Fr::from(20u64),
             },
         ];
         let n_ins = in_notes.len();
 
         // Fresh per-note salts seeding the GVK encryption.
-        let in_salts: Vec<Scalar> = (0..n_ins)
-            .map(|i| Scalar::from(0xDEADBEEFu64 + u64::try_from(i).expect("idx")))
+        let in_salts: Vec<C::Fr> = (0..n_ins)
+            .map(|i| C::Fr::from(0xDEADBEEFu64 + u64::try_from(i).expect("idx")))
             .collect();
-        let out_salts: Vec<Scalar> = (0..out_notes.len())
-            .map(|i| Scalar::from(0xC0FFEu64 + u64::try_from(i).expect("idx")))
+        let out_salts: Vec<C::Fr> = (0..out_notes.len())
+            .map(|i| C::Fr::from(0xC0FFEu64 + u64::try_from(i).expect("idx")))
             .collect();
 
         let case = TxCase::new(in_notes.clone(), out_notes.clone());
-        let leaves = prepopulated_prefix(0xABCDu64, &[3, 8], LEAF_PREFIX);
-        let membership_trees = default_membership_trees(&case, 0x1234_5678u64);
-        let non_membership = default_non_membership_keys(&case);
+        let leaves = prepopulated_prefix::<C>(0xABCDu64, &[3, 8], LEAF_PREFIX);
+        let membership_trees = default_membership_trees::<C>(&case, 0x1234_5678u64);
+        let non_membership = default_non_membership_keys::<C>(&case);
 
-        let witness = prepare_transaction_witness(&case, leaves, LEVELS)?;
-        let public_amount = Scalar::from(0u64);
-        let mut inputs = build_base_inputs(&case, &witness, public_amount);
-        apply_policy_asp_witness(
+        let witness = prepare_transaction_witness::<C>(&case, leaves, LEVELS)?;
+        let public_amount = C::Fr::from(0u64);
+        let mut inputs = build_base_inputs::<C>(&case, &witness, public_amount);
+        apply_policy_asp_witness::<C, _>(
             &mut inputs,
             &case,
             &witness.public_keys,
             &membership_trees,
             &non_membership,
-            default_non_membership_proof_builder,
+            default_non_membership_proof_builder::<C>,
             circuit.asp,
         )?;
         inputs.set("D", vec![d.0, d.1]);
@@ -1936,10 +1911,10 @@ mod tests {
         inputs.set("inSalt", in_salts.clone());
         inputs.set("outSalt", out_salts.clone());
 
-        let res = prove_and_verify_with_keys(&wasm, &r1cs, &inputs, &keys)?;
+        let res = prove_and_verify_with_keys::<C>(&wasm, &r1cs, &inputs, &keys)?;
         assert!(res.verified, "{} proof did not verify", circuit.stem);
 
-        let publics: Vec<Scalar> = res.public_inputs.clone();
+        let publics: Vec<C::Fr> = res.public_inputs.clone();
 
         Ok(PolicyGvkProof {
             stem: circuit.stem,
@@ -1963,22 +1938,22 @@ mod tests {
     /// Checks the public signals as a multiset only. See
     /// `run_policy_gvk_public_input_order` below for the exact-order pin.
     #[allow(clippy::arithmetic_side_effects)]
-    fn run_policy_gvk(circuit: PolicyGvkCircuit) -> Result<()> {
-        let proof = prove_policy_gvk_case(circuit)?;
+    fn run_policy_gvk<C: CircomCurve>(circuit: PolicyGvkCircuit) -> Result<()> {
+        let proof = prove_policy_gvk_case::<C>(circuit)?;
         let n_ins = proof.in_notes.len();
 
         // The admin decrypts each emitted ciphertext back to its note. Outputs
         // are encrypted at idx nIns+k; inputs (traceable only) at idx
         // k.
-        let check = |note: Note, idx: usize| {
-            let ct = encrypt_note(
+        let check = |note: Note<C::Fr>, idx: usize| {
+            let ct = encrypt_note::<C>(
                 &note,
                 proof.d,
                 proof.nonce,
-                Scalar::from(u64::try_from(idx).expect("idx")),
+                C::Fr::from(u64::try_from(idx).expect("idx")),
             );
             assert_eq!(
-                decrypt_note(&ct, proof.d_priv),
+                decrypt_note::<C>(&ct, proof.d_priv),
                 note.recovered(),
                 "admin must recover the note"
             );
@@ -2006,7 +1981,7 @@ mod tests {
             for (k, inp) in proof.in_notes.iter().enumerate() {
                 check(
                     Note {
-                        pk: derive_public_key(inp.priv_key),
+                        pk: derive_public_key::<C>(inp.priv_key),
                         amount: inp.amount,
                         blinding: inp.blinding,
                         salt: proof.in_salts[k],
@@ -2018,80 +1993,64 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    #[ignore]
-    fn policy_gvk_open_viewonly() -> Result<()> {
-        run_policy_gvk(PolicyGvkCircuit {
+    fn policy_gvk_open_viewonly<C: CircomCurve>() -> Result<()> {
+        run_policy_gvk::<C>(PolicyGvkCircuit {
             stem: "policy_tx_2_2_gvk_V",
             asp: PolicyAspWitness::None,
             encrypt_inputs: false,
         })
     }
 
-    #[test]
-    #[ignore]
-    fn policy_gvk_open_traceable() -> Result<()> {
-        run_policy_gvk(PolicyGvkCircuit {
+    fn policy_gvk_open_traceable<C: CircomCurve>() -> Result<()> {
+        run_policy_gvk::<C>(PolicyGvkCircuit {
             stem: "policy_tx_2_2_gvk_T",
             asp: PolicyAspWitness::None,
             encrypt_inputs: true,
         })
     }
 
-    #[test]
-    #[ignore]
-    fn policy_gvk_allowlist_viewonly() -> Result<()> {
-        run_policy_gvk(PolicyGvkCircuit {
+    fn policy_gvk_allowlist_viewonly<C: CircomCurve>() -> Result<()> {
+        run_policy_gvk::<C>(PolicyGvkCircuit {
             stem: "policy_tx_2_2_A_gvk_V",
             asp: PolicyAspWitness::Membership,
             encrypt_inputs: false,
         })
     }
 
-    #[test]
-    #[ignore]
-    fn policy_gvk_allowlist_traceable() -> Result<()> {
-        run_policy_gvk(PolicyGvkCircuit {
+    fn policy_gvk_allowlist_traceable<C: CircomCurve>() -> Result<()> {
+        run_policy_gvk::<C>(PolicyGvkCircuit {
             stem: "policy_tx_2_2_A_gvk_T",
             asp: PolicyAspWitness::Membership,
             encrypt_inputs: true,
         })
     }
 
-    #[test]
-    #[ignore]
-    fn policy_gvk_blocklist_viewonly() -> Result<()> {
-        run_policy_gvk(PolicyGvkCircuit {
+    fn policy_gvk_blocklist_viewonly<C: CircomCurve>() -> Result<()> {
+        run_policy_gvk::<C>(PolicyGvkCircuit {
             stem: "policy_tx_2_2_B_gvk_V",
             asp: PolicyAspWitness::NonMembership,
             encrypt_inputs: false,
         })
     }
 
-    #[test]
-    #[ignore]
-    fn policy_gvk_blocklist_traceable() -> Result<()> {
-        run_policy_gvk(PolicyGvkCircuit {
+    fn policy_gvk_blocklist_traceable<C: CircomCurve>() -> Result<()> {
+        run_policy_gvk::<C>(PolicyGvkCircuit {
             stem: "policy_tx_2_2_B_gvk_T",
             asp: PolicyAspWitness::NonMembership,
             encrypt_inputs: true,
         })
     }
 
-    #[test]
-    #[ignore]
-    fn policy_gvk_both_viewonly() -> Result<()> {
-        run_policy_gvk(PolicyGvkCircuit {
+    fn policy_gvk_both_viewonly<C: CircomCurve>() -> Result<()> {
+        run_policy_gvk::<C>(PolicyGvkCircuit {
             stem: "policy_tx_2_2_AB_gvk_V",
             asp: PolicyAspWitness::Both,
             encrypt_inputs: false,
         })
     }
 
-    #[test]
-    #[ignore]
-    fn policy_gvk_both_traceable() -> Result<()> {
-        run_policy_gvk(PolicyGvkCircuit {
+    fn policy_gvk_both_traceable<C: CircomCurve>() -> Result<()> {
+        run_policy_gvk::<C>(PolicyGvkCircuit {
             stem: "policy_tx_2_2_AB_gvk_T",
             asp: PolicyAspWitness::Both,
             encrypt_inputs: true,
@@ -2106,23 +2065,23 @@ mod tests {
     /// this is the load-bearing fact the pool-gvk contract's `verify_proof`
     /// public-input assembly will depend on.
     #[allow(clippy::arithmetic_side_effects)]
-    fn run_policy_gvk_public_input_order(circuit: PolicyGvkCircuit) -> Result<()> {
-        let proof = prove_policy_gvk_case(circuit)?;
+    fn run_policy_gvk_public_input_order<C: CircomCurve>(circuit: PolicyGvkCircuit) -> Result<()> {
+        let proof = prove_policy_gvk_case::<C>(circuit)?;
         let n_ins = proof.in_notes.len();
         // build_base_inputs always sets extDataHash to 0 in these tests.
-        let ext_data_hash = Scalar::from(0u64);
+        let ext_data_hash = C::Fr::from(0u64);
 
-        let idx = |i: usize| Scalar::from(u64::try_from(i).expect("small note index"));
+        let idx = |i: usize| C::Fr::from(u64::try_from(i).expect("small note index"));
         let mut ciphertexts = Vec::new();
         if proof.encrypt_inputs {
             for (k, inp) in proof.in_notes.iter().enumerate() {
                 let note = Note {
-                    pk: derive_public_key(inp.priv_key),
+                    pk: derive_public_key::<C>(inp.priv_key),
                     amount: inp.amount,
                     blinding: inp.blinding,
                     salt: proof.in_salts[k],
                 };
-                ciphertexts.push(encrypt_note(&note, proof.d, proof.nonce, idx(k)));
+                ciphertexts.push(encrypt_note::<C>(&note, proof.d, proof.nonce, idx(k)));
             }
         }
         for (k, out) in proof.out_notes.iter().enumerate() {
@@ -2132,10 +2091,15 @@ mod tests {
                 blinding: out.blinding,
                 salt: proof.out_salts[k],
             };
-            ciphertexts.push(encrypt_note(&note, proof.d, proof.nonce, idx(n_ins + k)));
+            ciphertexts.push(encrypt_note::<C>(
+                &note,
+                proof.d,
+                proof.nonce,
+                idx(n_ins + k),
+            ));
         }
 
-        let mut expected: Vec<Scalar> = Vec::new();
+        let mut expected: Vec<C::Fr> = Vec::new();
         for ct in &ciphertexts {
             expected.push(ct.r.0);
             expected.push(ct.r.1);
@@ -2165,7 +2129,7 @@ mod tests {
             proof
                 .out_notes
                 .iter()
-                .map(|out| commitment(out.amount, out.pub_key, out.blinding)),
+                .map(|out| commitment::<C>(out.amount, out.pub_key, out.blinding)),
         );
 
         assert_eq!(
@@ -2176,23 +2140,57 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    #[ignore]
-    fn policy_tx_2_2_gvk_viewonly_public_input_order() -> Result<()> {
-        run_policy_gvk_public_input_order(PolicyGvkCircuit {
+    fn policy_tx_2_2_gvk_viewonly_public_input_order<C: CircomCurve>() -> Result<()> {
+        run_policy_gvk_public_input_order::<C>(PolicyGvkCircuit {
             stem: "policy_tx_2_2_gvk_V",
             asp: PolicyAspWitness::None,
             encrypt_inputs: false,
         })
     }
 
-    #[test]
-    #[ignore]
-    fn policy_tx_2_2_gvk_traceable_public_input_order() -> Result<()> {
-        run_policy_gvk_public_input_order(PolicyGvkCircuit {
+    fn policy_tx_2_2_gvk_traceable_public_input_order<C: CircomCurve>() -> Result<()> {
+        run_policy_gvk_public_input_order::<C>(PolicyGvkCircuit {
             stem: "policy_tx_2_2_gvk_T",
             asp: PolicyAspWitness::None,
             encrypt_inputs: true,
         })
     }
+
+    zk_primitives::for_each_selected_curve!(
+        #[ignore]
+        test_tx_1in_1out,
+        test_tx_2in_1out,
+        test_tx_1in_2out_split,
+        test_tx_2in_2out_split,
+        test_tx_chained_spend,
+        test_tx_only_adds_notes_deposit,
+        test_tx_only_spends_notes_withdraw_one_real,
+        test_tx_only_spends_notes_withdraw_two_real,
+        test_tx_same_nullifier_should_fail,
+        test_public_amount_off_by_one_should_fail,
+        test_output_wrapping_the_field_should_fail,
+        test_output_at_two_to_the_248_should_fail,
+        test_nonzero_input_against_an_earlier_root_should_fail,
+        test_zero_amount_inputs_ignore_the_root,
+        test_leaf_index_aliased_past_the_depth_should_fail,
+        test_membership_should_fail_wrong_privkey,
+        test_membership_should_fail_wrong_path,
+        test_membership_should_fail_wrong_root,
+        test_non_membership_fails,
+        test_non_membership_deepest_provable_path,
+        test_non_membership_path_beyond_depth_fails,
+        test_blocked_key_with_its_own_leaf_as_old_should_fail,
+        test_blocked_key_with_a_non_boolean_is_old0_should_fail,
+        test_tx_randomized_stress,
+        policy_gvk_open_viewonly,
+        policy_gvk_open_traceable,
+        policy_gvk_allowlist_viewonly,
+        policy_gvk_allowlist_traceable,
+        policy_gvk_blocklist_viewonly,
+        policy_gvk_blocklist_traceable,
+        policy_gvk_both_viewonly,
+        policy_gvk_both_traceable,
+        policy_tx_2_2_gvk_viewonly_public_input_order,
+        policy_tx_2_2_gvk_traceable_public_input_order
+    );
 }

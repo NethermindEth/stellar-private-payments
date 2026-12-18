@@ -156,10 +156,18 @@ pub(crate) fn map_build_disclosure_inputs(
 
 fn validate_receipt_context(
     receipt: &DisclosureReceipt,
+    expected_curve: Curve,
     expected_network: &str,
     expected_pool: Option<&str>,
     expected_authority: Option<&str>,
 ) -> Result<(), Error> {
+    if receipt.circuit.curve != expected_curve {
+        return Err(Error::DisclosureVerification(format!(
+            "curve mismatch: expected {expected_curve}, got {}",
+            receipt.circuit.curve,
+        )));
+    }
+
     if receipt.context.network.trim() != expected_network.trim() {
         return Err(Error::DisclosureVerification(format!(
             "network mismatch: expected {}, got {}",
@@ -207,6 +215,7 @@ pub async fn verify_disclosure_receipt(
 ) -> Result<DisclosureVerificationReport, Error> {
     validate_receipt_context(
         receipt,
+        fetcher.contract_config().curve,
         &fetcher.contract_config().network,
         expected_pool,
         expected_authority,
@@ -268,6 +277,7 @@ mod tests {
             version: 1,
             circuit: DisclosureCircuitMetadata {
                 name: "selectiveDisclosure_1".to_string(),
+                curve: Curve::Bn254,
                 levels: 20,
                 n_notes: 1,
                 vk_hash: "0x0000000000000000000000000000000000000000000000000000000000000000"
@@ -300,6 +310,7 @@ mod tests {
         assert!(
             validate_receipt_context(
                 &receipt,
+                Curve::Bn254,
                 "testnet",
                 Some("CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
                 None,
@@ -313,6 +324,7 @@ mod tests {
         let receipt = test_receipt();
         let result = validate_receipt_context(
             &receipt,
+            Curve::Bn254,
             "testnet",
             Some("CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"),
             None,
@@ -325,19 +337,19 @@ mod tests {
     #[test]
     fn validate_receipt_context_pool_none() {
         let receipt = test_receipt();
-        assert!(validate_receipt_context(&receipt, "testnet", None, None).is_ok());
+        assert!(validate_receipt_context(&receipt, Curve::Bn254, "testnet", None, None).is_ok());
     }
 
     #[test]
     fn validate_receipt_context_network_match() {
         let receipt = test_receipt();
-        assert!(validate_receipt_context(&receipt, "testnet", None, None).is_ok());
+        assert!(validate_receipt_context(&receipt, Curve::Bn254, "testnet", None, None).is_ok());
     }
 
     #[test]
     fn validate_receipt_context_network_mismatch() {
         let receipt = test_receipt();
-        let result = validate_receipt_context(&receipt, "mainnet", None, None);
+        let result = validate_receipt_context(&receipt, Curve::Bn254, "mainnet", None, None);
         assert!(
             matches!(result, Err(Error::DisclosureVerification(msg)) if msg.contains("network mismatch"))
         );
@@ -347,15 +359,22 @@ mod tests {
     fn validate_receipt_context_authority_match() {
         let receipt = test_receipt();
         assert!(
-            validate_receipt_context(&receipt, "testnet", None, Some("0x617574686f72697479"),)
-                .is_ok()
+            validate_receipt_context(
+                &receipt,
+                Curve::Bn254,
+                "testnet",
+                None,
+                Some("0x617574686f72697479"),
+            )
+            .is_ok()
         );
     }
 
     #[test]
     fn validate_receipt_context_authority_mismatch() {
         let receipt = test_receipt();
-        let result = validate_receipt_context(&receipt, "testnet", None, Some("0xdeadbeef"));
+        let result =
+            validate_receipt_context(&receipt, Curve::Bn254, "testnet", None, Some("0xdeadbeef"));
         assert!(
             matches!(result, Err(Error::DisclosureVerification(msg)) if msg.contains("authority mismatch"))
         );
@@ -364,6 +383,15 @@ mod tests {
     #[test]
     fn validate_receipt_context_authority_none() {
         let receipt = test_receipt();
-        assert!(validate_receipt_context(&receipt, "testnet", None, None).is_ok());
+        assert!(validate_receipt_context(&receipt, Curve::Bn254, "testnet", None, None).is_ok());
+    }
+
+    #[test]
+    fn validate_receipt_context_curve_mismatch() {
+        let receipt = test_receipt();
+        let result = validate_receipt_context(&receipt, Curve::Bls12_381, "testnet", None, None);
+        assert!(
+            matches!(result, Err(Error::DisclosureVerification(msg)) if msg.contains("curve mismatch"))
+        );
     }
 }

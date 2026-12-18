@@ -15,7 +15,7 @@ ark-ff = { workspace = true }
 # workspace
 asp-membership = { workspace = true }
 asp-non-membership = { workspace = true }
-circom-groth16-verifier = { workspace = true }
+circom-groth16-verifier = { workspace = true, features = ["testutils"] }
 # Circuit dependencies
 circuits = { workspace = true, features = ["std"] }
 # Contract dependencies

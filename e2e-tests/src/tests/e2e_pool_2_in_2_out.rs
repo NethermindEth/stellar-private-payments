@@ -6,16 +6,15 @@
 //! the SDK and the browser use.
 use super::utils::{
     ASP_MEMBERSHIP_LEVELS, DeployedContracts, LEAF_PREFIX, NonMembership, TRANSACT_STEMS,
-    TransactOutcome, build_membership_trees, build_policy_inputs, deploy_contracts,
+    TransactOutcome, build_membership_trees, build_policy_inputs, contract_curve, deploy_contracts,
     deploy_contracts_with_fee, deploy_same_code, membership_leaves, prove_transaction,
     prove_with_graph, scalar_to_u256, sync_contract_state, test_env, transact,
 };
 use anyhow::Result;
-use ark_bn254::Fr as Scalar;
 use asp_membership::ASPMembershipClient;
 use asp_non_membership::ASPNonMembershipClient;
 use circuits::test::utils::{
-    circom_tester::Inputs,
+    circom_tester::{CircomCurve, Inputs},
     general::scalar_to_bigint,
     keypair::derive_public_key,
     transaction::{commitment, prepopulated_prefix},
@@ -30,14 +29,14 @@ use stellar_private_payments::types::PolicyFlags;
 
 /// A pool transaction that is ready for `transact`, with its proof made from
 /// the committed witness graph.
-struct TransactFixture {
+struct TransactFixture<C> {
     env: soroban_sdk::Env,
-    contracts: DeployedContracts,
+    contracts: DeployedContracts<C>,
     proof: Proof,
     ext_data: ExtData,
 }
 
-impl TransactFixture {
+impl<C> TransactFixture<C> {
     /// Send the transaction to the pool contract.
     fn transact(&self) -> TransactOutcome {
         transact(&self.env, &self.contracts, &self.proof, &self.ext_data)
@@ -55,16 +54,16 @@ impl TransactFixture {
 ///
 /// The amounts must balance: `inputs + ext_amount = outputs + fee`. A positive
 /// `ext_amount` is a deposit, and zero is a private transfer.
-fn transact_fixture(
+fn transact_fixture<C: CircomCurve>(
     in_amounts: [u64; 2],
     out_amounts: [u64; 2],
     ext_amount: i32,
     fee: i128,
     minimum: i128,
-) -> Result<TransactFixture> {
+) -> Result<TransactFixture<C>> {
     let env = test_env();
     env.mock_all_auths();
-    let contracts = deploy_contracts_with_fee(&env, fee, minimum);
+    let contracts = deploy_contracts_with_fee::<C>(&env, fee, minimum);
     let mut proven = prove_transaction(&env, &contracts, in_amounts, out_amounts, ext_amount, 0)?;
 
     let roots = sync_contract_state(
@@ -109,13 +108,13 @@ fn inputs_for_flags(all: &Inputs, flags: PolicyFlags) -> Inputs {
 
 /// Deploys an empty allowlist, of the code `allowlist` runs, under a fresh
 /// admin.
-fn deploy_allowlist(env: &Env, allowlist: &Address) -> Address {
+fn deploy_allowlist(env: &Env, curve: contract_types::Curve, allowlist: &Address) -> Address {
     deploy_same_code(
         env,
         allowlist,
         (
             Address::generate(env),
-            contract_types::Curve::Bn254,
+            curve,
             u32::try_from(ASP_MEMBERSHIP_LEVELS).expect("ASP_MEMBERSHIP_LEVELS fits in u32"),
         ),
     )
@@ -123,20 +122,16 @@ fn deploy_allowlist(env: &Env, allowlist: &Address) -> Address {
 
 /// A deposit moves value into the pool, so `publicAmount` is not zero, which
 /// covers the public amount encoding that a transfer leaves at zero.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn transact_deposit_succeeds() -> Result<()> {
-    let fixture = transact_fixture([0, 0], [13, 0], 13, 0, 0)?;
+fn transact_deposit_succeeds<C: CircomCurve>() -> Result<()> {
+    let fixture = transact_fixture::<C>([0, 0], [13, 0], 13, 0, 0)?;
     assert!(fixture.transact().is_ok(), "deposit should succeed");
     Ok(())
 }
 
 /// A paused pool refuses a deposit whose proof is valid, and the same proof
 /// lands once deposits resume, so the refusal spent no nullifier.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn a_real_deposit_is_refused_while_deposits_are_paused() -> Result<()> {
-    let fixture = transact_fixture([0, 0], [13, 0], 13, 0, 0)?;
+fn a_real_deposit_is_refused_while_deposits_are_paused<C: CircomCurve>() -> Result<()> {
+    let fixture = transact_fixture::<C>([0, 0], [13, 0], 13, 0, 0)?;
 
     fixture.pool().pause_deposits();
     assert_eq!(fixture.transact(), Err(Ok(Error::DepositsPaused)));
@@ -147,10 +142,8 @@ fn a_real_deposit_is_refused_while_deposits_are_paused() -> Result<()> {
 }
 
 /// A deposit pause leaves withdrawals open.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn a_real_withdrawal_lands_while_deposits_are_paused() -> Result<()> {
-    let fixture = transact_fixture([13, 0], [0, 0], -13, 0, 0)?;
+fn a_real_withdrawal_lands_while_deposits_are_paused<C: CircomCurve>() -> Result<()> {
+    let fixture = transact_fixture::<C>([13, 0], [0, 0], -13, 0, 0)?;
 
     fixture.pool().pause_deposits();
     assert_eq!(fixture.transact(), Ok(Ok(())));
@@ -158,10 +151,8 @@ fn a_real_withdrawal_lands_while_deposits_are_paused() -> Result<()> {
 }
 
 /// A deposit pause leaves private transfers open.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn a_real_transfer_lands_while_deposits_are_paused() -> Result<()> {
-    let fixture = transact_fixture([0, 13], [13, 0], 0, 0, 0)?;
+fn a_real_transfer_lands_while_deposits_are_paused<C: CircomCurve>() -> Result<()> {
+    let fixture = transact_fixture::<C>([0, 13], [13, 0], 0, 0, 0)?;
 
     fixture.pool().pause_deposits();
     assert_eq!(fixture.transact(), Ok(Ok(())));
@@ -170,10 +161,8 @@ fn a_real_transfer_lands_while_deposits_are_paused() -> Result<()> {
 
 /// The real verifier checks a public amount net of the fee, and a transfer's
 /// is non-zero only because of the fee.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn a_real_transfer_pays_the_fee() -> Result<()> {
-    let fixture = transact_fixture([13, 0], [10, 0], 0, 3, 1)?;
+fn a_real_transfer_pays_the_fee<C: CircomCurve>() -> Result<()> {
+    let fixture = transact_fixture::<C>([13, 0], [10, 0], 0, 3, 1)?;
     let env = &fixture.env;
 
     assert_eq!(fixture.transact(), Ok(Ok(())));
@@ -189,13 +178,13 @@ fn a_real_transfer_pays_the_fee() -> Result<()> {
 
 /// After a re-point to an allowlist that never held the proof's root, the pool
 /// refuses the proof.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn a_re_point_to_an_allowlist_without_the_leaf_refuses_a_real_proof() -> Result<()> {
-    let fixture = transact_fixture([0, 13], [13, 0], 0, 0, 0)?;
+fn a_re_point_to_an_allowlist_without_the_leaf_refuses_a_real_proof<C: CircomCurve>() -> Result<()>
+{
+    let fixture = transact_fixture::<C>([0, 13], [13, 0], 0, 0, 0)?;
 
     fixture.pool().update_asp_membership(&deploy_allowlist(
         &fixture.env,
+        contract_curve::<C>(),
         &fixture.contracts.asp_membership,
     ));
     assert_eq!(fixture.transact(), Err(Ok(Error::InvalidProof)));
@@ -204,12 +193,11 @@ fn a_re_point_to_an_allowlist_without_the_leaf_refuses_a_real_proof() -> Result<
 
 /// An allowlist with the same leaves in the same order has the same root, so
 /// the proof still lands after a re-point.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn a_re_point_to_an_allowlist_with_the_same_leaves_keeps_a_real_proof_valid() -> Result<()> {
+fn a_re_point_to_an_allowlist_with_the_same_leaves_keeps_a_real_proof_valid<C: CircomCurve>()
+-> Result<()> {
     let env = test_env();
     env.mock_all_auths();
-    let contracts = deploy_contracts(&env);
+    let contracts = deploy_contracts::<C>(&env);
     let mut proven = prove_transaction(&env, &contracts, [0, 13], [13, 0], 0, 0)?;
     let roots = sync_contract_state(
         &env,
@@ -220,9 +208,9 @@ fn a_re_point_to_an_allowlist_with_the_same_leaves_keeps_a_real_proof_valid() ->
         &proven.witness,
     );
 
-    let second = deploy_allowlist(&env, &contracts.asp_membership);
+    let second = deploy_allowlist(&env, contract_curve::<C>(), &contracts.asp_membership);
     let second_client = ASPMembershipClient::new(&env, &second);
-    for leaf in &membership_leaves(
+    for leaf in &membership_leaves::<C>(
         &proven.membership_trees,
         &proven.witness,
         proven.case.inputs.len(),
@@ -244,10 +232,8 @@ fn a_re_point_to_an_allowlist_with_the_same_leaves_keeps_a_real_proof_valid() ->
 
 /// Pools accept only the blocklist's current root, so any blocklist write
 /// voids every earlier proof, even one whose keys it does not touch.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn a_blocklist_write_voids_a_real_proof_built_before_it() -> Result<()> {
-    let fixture = transact_fixture([0, 13], [13, 0], 0, 0, 0)?;
+fn a_blocklist_write_voids_a_real_proof_built_before_it<C: CircomCurve>() -> Result<()> {
+    let fixture = transact_fixture::<C>([0, 13], [13, 0], 0, 0, 0)?;
     let env = &fixture.env;
 
     ASPNonMembershipClient::new(env, &fixture.contracts.asp_non_membership).insert_leaves(
@@ -268,16 +254,10 @@ fn a_blocklist_write_voids_a_real_proof_built_before_it() -> Result<()> {
 /// verifier's `Groth16Error`. The two enums are separate and their codes do not
 /// line up — `Groth16Error::InvalidProof` is 0, which is not a pool error code
 /// at all — so the pool catches the call and answers for itself.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn transact_rejects_tampered_output_commitment() -> Result<()> {
-    let mut fixture = transact_fixture([0, 13], [13, 0], 0, 0, 0)?;
+fn transact_rejects_tampered_output_commitment<C: CircomCurve>() -> Result<()> {
+    let mut fixture = transact_fixture::<C>([0, 13], [13, 0], 0, 0, 0)?;
 
-    let tampered = commitment(
-        Scalar::from(13u64),
-        Scalar::from(501u64),
-        Scalar::from(999u64),
-    );
+    let tampered = commitment::<C>(C::Fr::from(13u64), C::Fr::from(501u64), C::Fr::from(999u64));
     fixture.proof.output_commitment0 = scalar_to_u256(&fixture.env, tampered);
 
     let outcome = fixture.transact();
@@ -295,10 +275,8 @@ fn transact_rejects_tampered_output_commitment() -> Result<()> {
 /// The pool refuses a settled proof sent again, and with each nullifier `n`
 /// sent as `n + r`. The spent check keys on the raw value and misses the alias;
 /// the canonical check stops the verifier from reducing it to a spent `n`.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn transact_rejects_a_settled_proof_and_its_field_aliases() -> Result<()> {
-    let mut fixture = transact_fixture([0, 13], [13, 0], 0, 0, 0)?;
+fn transact_rejects_a_settled_proof_and_its_field_aliases<C: CircomCurve>() -> Result<()> {
+    let mut fixture = transact_fixture::<C>([0, 13], [13, 0], 0, 0, 0)?;
     assert_eq!(fixture.transact(), Ok(Ok(())), "the first send settles");
 
     let err = fixture
@@ -307,7 +285,7 @@ fn transact_rejects_a_settled_proof_and_its_field_aliases() -> Result<()> {
     assert_eq!(err, Ok(Error::AlreadySpentNullifier));
 
     // An unaliased nullifier would answer `AlreadySpentNullifier` first.
-    let r = scalar_modulus(&fixture.env, contract_types::Curve::Bn254);
+    let r = scalar_modulus(&fixture.env, contract_curve::<C>());
     fixture.proof.input_nullifiers = SorobanVec::from_iter(
         &fixture.env,
         fixture.proof.input_nullifiers.iter().map(|n| n.add(&r)),
@@ -324,56 +302,55 @@ fn transact_rejects_a_settled_proof_and_its_field_aliases() -> Result<()> {
 /// The verifier contract holds one verification key only, so the other three
 /// stems are checked off chain. The test is expensive (four Groth16 proofs), so
 /// it stays behind `--ignored` and runs in the release CI job.
-#[test]
-#[ignore = "expensive: proves all four transact circuits"]
-fn all_transact_graphs_prove_and_verify() -> Result<()> {
+fn all_transact_graphs_prove_and_verify<C: CircomCurve>() -> Result<()> {
     let case = TxCase::new(
         vec![
             InputNote {
                 leaf_index: 0,
-                priv_key: Scalar::from(101u64),
-                blinding: Scalar::from(201u64),
-                amount: Scalar::from(0u64),
+                priv_key: C::Fr::from(101u64),
+                blinding: C::Fr::from(201u64),
+                amount: C::Fr::from(0u64),
             },
             InputNote {
                 leaf_index: 1,
-                priv_key: Scalar::from(102u64),
-                blinding: Scalar::from(211u64),
-                amount: Scalar::from(13u64),
+                priv_key: C::Fr::from(102u64),
+                blinding: C::Fr::from(211u64),
+                amount: C::Fr::from(13u64),
             },
         ],
         vec![
             OutputNote {
-                pub_key: Scalar::from(501u64),
-                blinding: Scalar::from(601u64),
-                amount: Scalar::from(13u64),
+                pub_key: C::Fr::from(501u64),
+                blinding: C::Fr::from(601u64),
+                amount: C::Fr::from(13u64),
             },
             OutputNote {
-                pub_key: Scalar::from(502u64),
-                blinding: Scalar::from(602u64),
-                amount: Scalar::from(0u64),
+                pub_key: C::Fr::from(502u64),
+                blinding: C::Fr::from(602u64),
+                amount: C::Fr::from(0u64),
             },
         ],
     );
 
-    let leaves = prepopulated_prefix(
+    let leaves = prepopulated_prefix::<C>(
         0xDEAD_BEEFu64,
         &[case.inputs[0].leaf_index, case.inputs[1].leaf_index],
         LEAF_PREFIX,
     );
-    let membership_trees = build_membership_trees(&case, |j| 0xFEED_FACEu64 ^ ((j as u64) << 40));
+    let membership_trees =
+        build_membership_trees::<C>(&case, |j| 0xFEED_FACEu64 ^ ((j as u64) << 40));
     let keys = case
         .inputs
         .iter()
         .map(|input| NonMembership {
-            key_non_inclusion: scalar_to_bigint(derive_public_key(input.priv_key)),
+            key_non_inclusion: scalar_to_bigint(derive_public_key::<C>(input.priv_key)),
         })
         .collect::<Vec<_>>();
 
-    let all_inputs = build_policy_inputs(
+    let all_inputs = build_policy_inputs::<C>(
         &case,
         leaves,
-        Scalar::from(0u64),
+        C::Fr::from(0u64),
         &membership_trees,
         &keys,
         None,
@@ -382,7 +359,7 @@ fn all_transact_graphs_prove_and_verify() -> Result<()> {
     for stem in TRANSACT_STEMS {
         let flags = PolicyFlags::from_stem(stem)?;
         let inputs = inputs_for_flags(&all_inputs, flags);
-        let result = prove_with_graph(stem, &inputs)?;
+        let result = prove_with_graph::<C>(stem, &inputs)?;
         assert!(result.verified, "{stem}: proof should verify locally");
         assert!(
             result.num_public_inputs() > 0,
@@ -391,3 +368,22 @@ fn all_transact_graphs_prove_and_verify() -> Result<()> {
     }
     Ok(())
 }
+
+zk_primitives::for_each_selected_curve!(
+    #[cfg_attr(miri, ignore)]
+    transact_deposit_succeeds,
+    a_real_deposit_is_refused_while_deposits_are_paused,
+    a_real_withdrawal_lands_while_deposits_are_paused,
+    a_real_transfer_lands_while_deposits_are_paused,
+    a_real_transfer_pays_the_fee,
+    a_re_point_to_an_allowlist_without_the_leaf_refuses_a_real_proof,
+    a_re_point_to_an_allowlist_with_the_same_leaves_keeps_a_real_proof_valid,
+    a_blocklist_write_voids_a_real_proof_built_before_it,
+    transact_rejects_tampered_output_commitment,
+    transact_rejects_a_settled_proof_and_its_field_aliases,
+);
+
+zk_primitives::for_each_selected_curve!(
+    #[ignore = "expensive: proves all four transact circuits"]
+    all_transact_graphs_prove_and_verify
+);

@@ -205,6 +205,7 @@ impl OfflinePoolBuilder {
 
         let wallet = WalletFile::new();
         sdk_tests::seed::seed_prove_wallet(
+            Curve::Bn254,
             &wallet.0,
             &pool_id,
             &strkey(&deployment.token),
@@ -269,7 +270,8 @@ impl OfflinePoolBuilder {
             let commitment = pool_leaves
                 .get(leaf_index as usize)
                 .with_context(|| format!("no seeded note at leaf {leaf_index}"))?;
-            let nullifier = sdk_tests::seed::seeded_note_nullifier(commitment, leaf_index)?;
+            let nullifier =
+                sdk_tests::seed::seeded_note_nullifier(Curve::Bn254, commitment, leaf_index)?;
             mark_spent(&deployment, nullifier)?;
             history.push(PoolEvent::Nullifier(nullifier));
         }
@@ -294,7 +296,7 @@ impl OfflinePoolBuilder {
                     .get(leaf_index as usize)
                     .with_context(|| format!("no seeded note at leaf {leaf_index}"))?;
                 Ok(PoolEvent::Nullifier(
-                    sdk_tests::seed::seeded_note_nullifier(commitment, leaf_index)?,
+                    sdk_tests::seed::seeded_note_nullifier(Curve::Bn254, commitment, leaf_index)?,
                 ))
             })
             .collect::<Result<Vec<_>>>()?;

@@ -150,7 +150,12 @@ async fn the_reader_sees_a_paused_pool() -> Result<()> {
 async fn the_reader_sees_a_nearly_full_pool_and_its_notes_total() -> Result<()> {
     let deployment = deploy();
     let capacity = 1u64 << LEVELS;
-    fast_forward_pool_tree(&deployment.env, &deployment.pool, &[], capacity - 2);
+    fast_forward_pool_tree::<zk_primitives::Bn254>(
+        &deployment.env,
+        &deployment.pool,
+        &[],
+        capacity - 2,
+    );
     deployment.env.as_contract(&deployment.pool, || {
         pool_core::totals::record(&deployment.env, 1_234, 0).expect("the total takes the credit");
     });

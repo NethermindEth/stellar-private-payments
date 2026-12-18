@@ -28,23 +28,36 @@ import { refreshTokenDecimals } from './token-metadata.js';
 
 // Source of truth: sdk/native/src/zk/disclosure/mod.rs (test: vk_hash_matches_committed_keys)
 const CANONICAL_SELECTIVE_DISCLOSURE_VK_HASHES = {
-  selectiveDisclosure_1:
-    '0x2a42364021aec5cf50ad9e4208ab46e030e291265034858db1b1b5722595a3f6',
-  selectiveDisclosure_2:
-    '0xbbe01e47a2d541a63c27385c1d7fdf190c24b86aa5d66764d6fd9e1b2432cab6',
-  selectiveDisclosure_3:
-    '0x83b8ede8385f79021514606e889da1aab2afcaf8fc347b0981bb9ec0ea790e98',
-  selectiveDisclosure_4:
-    '0x43b20ff4c51c2c6a665b70f1e7daddd1f1a953d3475cd6ff0de3c621c8de2bba',
+  bn254: {
+    selectiveDisclosure_1:
+      '0x2a42364021aec5cf50ad9e4208ab46e030e291265034858db1b1b5722595a3f6',
+    selectiveDisclosure_2:
+      '0xbbe01e47a2d541a63c27385c1d7fdf190c24b86aa5d66764d6fd9e1b2432cab6',
+    selectiveDisclosure_3:
+      '0x83b8ede8385f79021514606e889da1aab2afcaf8fc347b0981bb9ec0ea790e98',
+    selectiveDisclosure_4:
+      '0x43b20ff4c51c2c6a665b70f1e7daddd1f1a953d3475cd6ff0de3c621c8de2bba',
+  },
+  'bls12-381': {
+    selectiveDisclosure_1:
+      '0x806ea6b271dcff7ec14c1ecb25fd8147dd0a27195d806803049ff66d5f112376',
+    selectiveDisclosure_2:
+      '0x8478a33026deedab2c6e6e877cdee84cef9f8c51bf902624b13fe8c8d53f7ee2',
+    selectiveDisclosure_3:
+      '0xe16a52da542d9c5844e1e5a78eba365e9cddecb3fb0ba6baf968f12e969e4d01',
+    selectiveDisclosure_4:
+      '0x8155d3f0845102ad3fb97f563c99a03b35ecdc7cc3a7c42627968d86f8fb2a83',
+  },
 };
+
+// Source of truth: zk_primitives::Curve::compressed_proof_bytes
+const COMPRESSED_PROOF_BYTES = { bn254: 128, 'bls12-381': 192 };
 
 import { deploymentDefaults } from './network-config.js';
 
 // ---------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------
-
-const BN254_PRIME = 21888242871839275222246405745257275088548364400416034343698204186575808495617n;
 
 const state = {
   notes: [],
@@ -373,13 +386,13 @@ export function mountGenerate(container) {
   });
   formWrap.appendChild(purposeField.wrap);
 
+  // 31 bytes, so the nonce is below every curve's scalar modulus.
   const generateRandomNonce = () => {
-    const bytes = new Uint8Array(32);
+    const bytes = new Uint8Array(31);
     crypto.getRandomValues(bytes);
     let hex = '';
     for (const b of bytes) hex += b.toString(16).padStart(2, '0');
-    const val = BigInt('0x' + hex) % BN254_PRIME;
-    return '0x' + val.toString(16).padStart(64, '0');
+    return '0x' + hex.padStart(64, '0');
   };
 
   const nonceField = makeField('context-nonce', 'Context nonce', {
@@ -798,7 +811,7 @@ export function mountVerify(container) {
   // VK hash field (canonical default, editable override)
   const vkInput = el('input', 'field flex-1 font-mono text-xs');
   vkInput.type = 'text';
-  vkInput.value = CANONICAL_SELECTIVE_DISCLOSURE_VK_HASHES.selectiveDisclosure_1;
+  vkInput.value = CANONICAL_SELECTIVE_DISCLOSURE_VK_HASHES.bn254.selectiveDisclosure_1;
   vkInput.readOnly = true;
 
   const vkOverrideBtn = el('button', 'btn-secondary', 'Override');
@@ -883,6 +896,8 @@ export function mountVerify(container) {
 
     if (!r.circuit || typeof r.circuit !== 'object') return 'Missing circuit metadata';
     if (!r.circuit.name) return 'Missing or empty circuit name';
+    const proofBytes = COMPRESSED_PROOF_BYTES[r.circuit.curve];
+    if (!proofBytes) return 'Missing or unknown circuit.curve';
     if (!r.circuit.vkHash || typeof r.circuit.vkHash !== 'string')
       return 'Missing or invalid vkHash';
     const vkHex = r.circuit.vkHash;
@@ -892,8 +907,12 @@ export function mountVerify(container) {
     if (!r.proofCompressedHex || typeof r.proofCompressedHex !== 'string')
       return 'Missing proofCompressedHex';
     const proofHex = r.proofCompressedHex;
-    if (!proofHex.startsWith('0x') || proofHex.length !== 258 || !/^[0-9a-f]+$/.test(proofHex.slice(2)))
-      return 'Invalid proof: expected 0x-prefixed 128-byte lowercase hex';
+    if (
+      !proofHex.startsWith('0x') ||
+      proofHex.length !== 2 + 2 * proofBytes ||
+      !/^[0-9a-f]+$/.test(proofHex.slice(2))
+    )
+      return `Invalid proof: expected 0x-prefixed ${proofBytes}-byte lowercase hex`;
 
     if (!r.context || typeof r.context !== 'object') return 'Missing receipt context';
     if (!r.publicInputs || typeof r.publicInputs !== 'object') return 'Missing public inputs';
@@ -980,9 +999,8 @@ export function mountVerify(container) {
   const renderSummary = (r) => {
     summaryGrid.replaceChildren();
 
-    const defaultVkHash =
-      CANONICAL_SELECTIVE_DISCLOSURE_VK_HASHES[r.circuit.name] ||
-      CANONICAL_SELECTIVE_DISCLOSURE_VK_HASHES.selectiveDisclosure_1;
+    const canonical = CANONICAL_SELECTIVE_DISCLOSURE_VK_HASHES[r.circuit.curve];
+    const defaultVkHash = canonical[r.circuit.name] || canonical.selectiveDisclosure_1;
     if (vkInput.readOnly) {
       vkInput.value = defaultVkHash;
     }
@@ -1004,6 +1022,7 @@ export function mountVerify(container) {
       { label: 'Nonce', value: r.context.contextNonce },
       { label: 'Issued at (unverified)', value: r.issuedAt },
       { label: 'Circuit', value: r.circuit.name },
+      { label: 'Curve', value: r.circuit.curve },
       { label: 'Receipt VK hash', value: shortHex(r.circuit.vkHash) },
       { label: 'Disclosed amount', value: amountSummary },
       { label: 'Nullifiers', value: `${nullifierCount} disclosed` },

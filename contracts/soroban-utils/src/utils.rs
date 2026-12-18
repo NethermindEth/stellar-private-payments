@@ -212,7 +212,8 @@ impl MockToken {
 }
 
 /// A verifier that accepts every proof, so a test reaches the steps after
-/// verification without a proving key. It skips the pairing check entirely.
+/// verification without a proving key. It skips the pairing check entirely,
+/// and reports the curve it is registered with.
 #[cfg(any(test, feature = "testutils"))]
 #[contract]
 pub struct AcceptingVerifier;
@@ -220,8 +221,17 @@ pub struct AcceptingVerifier;
 #[cfg(any(test, feature = "testutils"))]
 #[contractimpl]
 impl AcceptingVerifier {
-    pub fn get_curve(_env: Env) -> Curve {
-        Curve::Bn254
+    pub fn __constructor(env: Env, curve: Curve) {
+        env.storage()
+            .instance()
+            .set(&soroban_sdk::symbol_short!("curve"), &curve);
+    }
+
+    pub fn get_curve(env: Env) -> Curve {
+        env.storage()
+            .instance()
+            .get(&soroban_sdk::symbol_short!("curve"))
+            .expect("registered with a curve")
     }
 
     pub fn verify(

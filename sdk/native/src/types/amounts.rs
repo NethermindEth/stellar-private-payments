@@ -560,6 +560,7 @@ impl TryFrom<Field> for NoteAmount {
 mod tests {
     use super::*;
     use anyhow::Result;
+    use zk_primitives::ProvingCurve;
 
     #[test]
     fn decimal_token_precision() -> Result<()> {
@@ -724,34 +725,35 @@ mod tests {
         let z = Field::from_0x_hex_be(zero_hex)?;
         assert_eq!(z, Field(U256::from(0u64)));
 
-        // p-1 is valid.
-        let p = Field::modulus(Curve::Bn254);
-        let pm1 = Field(p - U256::from(1u64));
-        let pm1_roundtrip = Field::from_0x_hex_be(&pm1.to_0x_hex_be())?;
-        assert_eq!(pm1_roundtrip, pm1);
+        // p-1 is valid for every curve.
+        for curve in Curve::ALL {
+            let pm1 = Field(Field::modulus(curve) - U256::from(1u64));
+            let pm1_roundtrip = Field::from_0x_hex_be(&pm1.to_0x_hex_be())?;
+            assert_eq!(pm1_roundtrip, pm1);
+        }
 
-        // Modulus itself is out of range (field elements must be < p).
-        let mod_hex = encode_0x_hex(&Curve::Bn254.fr_modulus_be());
-        assert!(Field::from_0x_hex_be(&mod_hex).is_err());
+        // The largest modulus is out of range.
+        let bound_hex = Field(Field::bound()).to_0x_hex_be();
+        assert!(Field::from_0x_hex_be(&bound_hex).is_err());
         Ok(())
     }
 
-    #[test]
-    fn field_try_from_ext_amount_negative_mapping_matches_js() -> Result<()> {
+    #[allow(clippy::arithmetic_side_effects)] // arithmetic next to the modulus
+    fn field_try_from_ext_amount_negative_mapping_matches_js<C: ProvingCurve>() -> Result<()> {
         // JS toFieldElement(-1) => p - 1
         let one = U256::from(1u64);
-        let p = Field::modulus(Curve::Bn254);
+        let p = Field::modulus(C::ID);
 
-        let fe_neg1 = ExtAmount(-1).to_field(Curve::Bn254)?;
+        let fe_neg1 = ExtAmount(-1).to_field(C::ID)?;
         assert_eq!(U256::from(fe_neg1), p - one);
 
-        let fe_zero = ExtAmount(0).to_field(Curve::Bn254)?;
+        let fe_zero = ExtAmount(0).to_field(C::ID)?;
         assert_eq!(U256::from(fe_zero), U256::from(0u64));
         Ok(())
     }
 
-    #[test]
-    fn try_from_amounts_to_field_corners() -> Result<()> {
+    #[allow(clippy::arithmetic_side_effects)] // arithmetic next to the modulus
+    fn try_from_amounts_to_field_corners<C: ProvingCurve>() -> Result<()> {
         // NoteAmount always maps directly.
         let n0 = Field::from(NoteAmount(0));
         assert_eq!(U256::from(n0), U256::from(0u64));
@@ -759,49 +761,48 @@ mod tests {
         assert_eq!(U256::from(nmax), U256::from(u128::MAX));
 
         // ExtAmount maps signed values into the field.
-        let p = Field::modulus(Curve::Bn254);
-        let e0 = ExtAmount(0).to_field(Curve::Bn254)?;
+        let p = Field::modulus(C::ID);
+        let e0 = ExtAmount(0).to_field(C::ID)?;
         assert_eq!(U256::from(e0), U256::from(0u64));
 
-        let epos = ExtAmount(123).to_field(Curve::Bn254)?;
+        let epos = ExtAmount(123).to_field(C::ID)?;
         assert_eq!(U256::from(epos), U256::from(123u64));
 
-        let eneg = ExtAmount(-123).to_field(Curve::Bn254)?;
+        let eneg = ExtAmount(-123).to_field(C::ID)?;
         assert_eq!(U256::from(eneg), p - U256::from(123u64));
 
         // i128::MIN maps to p - 2^127.
-        let emin = ExtAmount(i128::MIN).to_field(Curve::Bn254)?;
+        let emin = ExtAmount(i128::MIN).to_field(C::ID)?;
         let abs = U256::from(1u128 << 127);
         assert_eq!(U256::from(emin), p - abs);
         Ok(())
     }
 
-    #[test]
-    fn field_try_from_le_bytes_roundtrip() -> Result<()> {
-        let f = ExtAmount(-123).to_field(Curve::Bn254)?;
+    fn field_try_from_le_bytes_roundtrip<C: ProvingCurve>() -> Result<()> {
+        let f = ExtAmount(-123).to_field(C::ID)?;
         let le = f.to_le_bytes();
         let parsed = Field::try_from_le_bytes(le)?;
         assert_eq!(parsed, f);
         Ok(())
     }
 
-    #[test]
-    fn field_from_le_bytes_mod_order_reduces_correctly() -> Result<()> {
+    #[allow(clippy::arithmetic_side_effects)] // arithmetic next to the modulus
+    fn field_from_le_bytes_mod_order_reduces_correctly<C: ProvingCurve>() -> Result<()> {
         // A value one greater than the prime should reduce to 1.
-        let p = Field::modulus(Curve::Bn254);
+        let p = Field::modulus(C::ID);
         let le = (p + U256::from(1u64)).to_little_endian();
-        let f = Field::from_le_bytes_mod_order(le, Curve::Bn254);
+        let f = Field::from_le_bytes_mod_order(le, C::ID);
         assert_eq!(f, Field::ONE);
 
         // A value equal to the prime should reduce to 0.
         let le = p.to_little_endian();
-        let f = Field::from_le_bytes_mod_order(le, Curve::Bn254);
+        let f = Field::from_le_bytes_mod_order(le, C::ID);
         assert_eq!(f, Field::ZERO);
 
         // A value below the prime should remain unchanged.
         let small = U256::from(42u64);
         let le = small.to_little_endian();
-        let f = Field::from_le_bytes_mod_order(le, Curve::Bn254);
+        let f = Field::from_le_bytes_mod_order(le, C::ID);
         assert_eq!(U256::from(f), small);
 
         Ok(())
@@ -849,6 +850,13 @@ mod tests {
 
         Ok(())
     }
+
+    zk_primitives::for_each_curve!(
+        field_try_from_ext_amount_negative_mapping_matches_js,
+        try_from_amounts_to_field_corners,
+        field_try_from_le_bytes_roundtrip,
+        field_from_le_bytes_mod_order_reduces_correctly,
+    );
 }
 
 mod rusqlite_impls {

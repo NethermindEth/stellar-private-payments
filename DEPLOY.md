@@ -53,7 +53,7 @@ Changing either level is possible but requires changing the circuits' `component
 
 | Option | Meaning |
 |---|---|
-| `--curve <NAME>` | Proving curve of every contract: `bn254` (the default). Every verification key, and the GVK public key's embedded curve, must match it |
+| `--curve <NAME>` | Proving curve of every contract: `bn254` (the default) or `bls12-381`. Every verification key, and the GVK public key's embedded curve, must match it |
 | `--admin <ADDRESS>` | Admin address (`G...` or `C...`); defaults to the deployer's. For the multisig admin account a shared deployment needs, see the [governance runbook](https://github.com/NethermindEth/stellar-private-payments/blob/main/docs/src/governance.md) |
 | `--gvk-authority-pubkey <JSON>` / `--gvk-authority-pubkey-file <PATH>` | Admin Baby JubJub public key (`{"x":"0x..","y":"0x.."}`), required by any pool using `gvk-viewonly` or `gvk-traceable` |
 | `--vk-json <JSON>` / `--vk-file <PATH>` | Verification key for allowlist-blocklist (AB) ceremony builds only — other VKs load automatically from `deployments/<network>/circuit_keys/<curve>/` |

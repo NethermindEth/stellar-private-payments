@@ -6,15 +6,16 @@ use alloc::vec::Vec;
 use ark_ec::{AffineRepr, pairing::Pairing};
 use ark_ff::{BigInteger, Field, PrimeField};
 
-/// G1 point as `x || y`. The point at infinity is all zeros.
+/// G1 point as `x || y`. The point at infinity is zeros with the curve's
+/// [`infinity_flag`](crate::Curve::infinity_flag).
 pub fn g1_bytes<C: ProvingCurve>(p: &<C::Engine as Pairing>::G1Affine) -> Vec<u8> {
-    point_bytes(p, C::ID.fq_bytes(), C::ID.g1_bytes())
+    point_bytes::<C, _>(p, C::ID.g1_bytes())
 }
 
-/// G2 point as `x.c1 || x.c0 || y.c1 || y.c0`. The point at infinity is all
-/// zeros.
+/// G2 point as `x.c1 || x.c0 || y.c1 || y.c0`. The point at infinity is zeros
+/// with the curve's [`infinity_flag`](crate::Curve::infinity_flag).
 pub fn g2_bytes<C: ProvingCurve>(p: &<C::Engine as Pairing>::G2Affine) -> Vec<u8> {
-    point_bytes(p, C::ID.fq_bytes(), C::ID.g2_bytes())
+    point_bytes::<C, _>(p, C::ID.g2_bytes())
 }
 
 /// Groth16 proof as `A || B || C`.
@@ -30,11 +31,14 @@ pub fn proof_bytes<C: ProvingCurve>(
     out
 }
 
-fn point_bytes<A: AffineRepr>(p: &A, fq_bytes: usize, len: usize) -> Vec<u8> {
+fn point_bytes<C: ProvingCurve, A: AffineRepr>(p: &A, len: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(len);
-    if let Some((x, y)) = p.xy() {
-        push_coordinate(&mut out, &x, fq_bytes);
-        push_coordinate(&mut out, &y, fq_bytes);
+    match p.xy() {
+        Some((x, y)) => {
+            push_coordinate(&mut out, &x, C::ID.fq_bytes());
+            push_coordinate(&mut out, &y, C::ID.fq_bytes());
+        }
+        None => out.push(C::ID.infinity_flag()),
     }
     out.resize(len, 0);
     out
@@ -53,7 +57,7 @@ fn push_coordinate<F: Field>(out: &mut Vec<u8>, value: &F, fq_bytes: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Bn254;
+    use crate::{Bls12_381, Bn254};
     use ark_ec::PrimeGroup;
     use ark_ff::BigInteger;
 
@@ -105,6 +109,40 @@ mod tests {
                 g1_bytes::<Bn254>(&c)
             ]
             .concat()
+        );
+    }
+
+    #[test]
+    fn bls12_381_g1_is_x_then_y() {
+        let g = ark_bls12_381::G1Affine::generator();
+        let bytes = g1_bytes::<Bls12_381>(&g);
+        assert_eq!(bytes.len(), 96);
+        assert_eq!(bytes[..48], be(g.x));
+        assert_eq!(bytes[48..], be(g.y));
+    }
+
+    #[test]
+    fn bls12_381_g2_puts_the_imaginary_part_first() {
+        let g = ark_bls12_381::G2Affine::generator();
+        let bytes = g2_bytes::<Bls12_381>(&g);
+        let expected = [be(g.x.c1), be(g.x.c0), be(g.y.c1), be(g.y.c0)].concat();
+        assert_eq!(bytes, expected);
+    }
+
+    /// The uncompressed zcash encoding, which Soroban's host reads.
+    #[test]
+    fn bls12_381_infinity_sets_the_infinity_flag() {
+        let mut g1 = [0u8; 96];
+        g1[0] = 0x40;
+        let mut g2 = [0u8; 192];
+        g2[0] = 0x40;
+        assert_eq!(
+            g1_bytes::<Bls12_381>(&ark_bls12_381::G1Affine::zero()),
+            g1.to_vec()
+        );
+        assert_eq!(
+            g2_bytes::<Bls12_381>(&ark_bls12_381::G2Affine::zero()),
+            g2.to_vec()
         );
     }
 }

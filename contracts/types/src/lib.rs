@@ -8,6 +8,7 @@ use soroban_sdk::{Bytes, BytesN, Vec, contracterror, contracttype};
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum Curve {
     Bn254,
+    Bls12_381,
 }
 
 /// Errors that can occur during Groth16 proof verification.

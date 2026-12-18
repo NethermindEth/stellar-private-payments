@@ -16,6 +16,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # Curves the proving tests run on: the artifacts are built for these.
+  CURVES: bls12-381
 
 jobs:
   build:
@@ -31,7 +33,11 @@ jobs:
           key: ignored
       # compiled under --release for faster run times
       - name: Build circuit artifacts
-        run: make circuits TESTS=1
+        run: |
+          for curve in $(echo "$CURVES" | tr , ' '); do
+            CURVE="$curve" sh deployments/scripts/circuit-artifacts.sh seed
+            make circuits CURVE="$curve" TESTS=1
+          done
       - name: Build
         run: cargo test --release --workspace --no-run
       - name: Run tests

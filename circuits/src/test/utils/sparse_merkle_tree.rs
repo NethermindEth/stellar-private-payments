@@ -5,31 +5,28 @@
 //!
 //! This implementation uses Poseidon2 hash function for compatibility with
 //! circomlib circuits.
-use crate::test::utils::general::{
-    poseidon2_compression as poseidon2_compression_bn256, poseidon2_hash2 as poseidon2_hash2_bn256,
-};
+use crate::test::utils::general::{poseidon2_compression, poseidon2_hash2};
 use anyhow::{Result, anyhow};
-use ark_bn254::Fr;
 use ark_ff::{BigInteger, PrimeField};
 use num_bigint::{BigInt, BigUint};
 use num_integer::Integer;
-use std::{collections::HashMap, ops::Shr};
-/// Reduce a num_bigint::BigInt modulo the BN256 field modulus and convert to
-/// Fr. Circom circuits operate inside the BN256 scalar field, so every
-/// BigInt we hash must be reduced.
-fn big_int_to_fp(x: &BigInt) -> Fr {
+use std::{collections::HashMap, marker::PhantomData, ops::Shr};
+use zk_primitives::ProvingCurve;
+/// Reduce a num_bigint::BigInt modulo the field modulus. Circom circuits
+/// operate inside the scalar field, so every BigInt we hash must be reduced.
+fn big_int_to_fp<F: PrimeField>(x: &BigInt) -> F {
     // Get the field modulus as a num_bigint::BigInt
-    let modulus_bytes = Fr::MODULUS.to_bytes_be();
+    let modulus_bytes = F::MODULUS.to_bytes_be();
     let modulus_bigint = BigInt::from_bytes_be(num_bigint::Sign::Plus, &modulus_bytes);
 
     // Floor-mod reduce into [0, modulus)
     let reduced = x.mod_floor(&modulus_bigint);
 
-    // Convert non-negative BigInt to BigUint, then into Fr
+    // Convert non-negative BigInt to BigUint, then into the field
     let (_sign, bytes) = reduced.to_bytes_be();
     let as_biguint = BigUint::from_bytes_be(&bytes);
 
-    Fr::from(as_biguint)
+    F::from(as_biguint)
 }
 
 /// Poseidon2 hash of two field elements using optimized compression mode
@@ -46,13 +43,13 @@ fn big_int_to_fp(x: &BigInt) -> Fr {
 /// # Returns
 ///
 /// Returns the hash result as a BigInt value.
-pub fn poseidon2_compression_sparse(left: &BigInt, right: &BigInt) -> BigInt {
+pub fn poseidon2_compression_sparse<C: ProvingCurve>(left: &BigInt, right: &BigInt) -> BigInt {
     let left_fp = big_int_to_fp(left);
     let right_fp = big_int_to_fp(right);
 
-    let perm = poseidon2_compression_bn256(left_fp, right_fp);
+    let perm = poseidon2_compression::<C>(left_fp, right_fp);
 
-    fp_bn256_to_big_int(&perm)
+    fp_to_big_int(&perm)
 }
 
 /// Poseidon2 hash function for leaf nodes (key, value, 1)
@@ -69,18 +66,18 @@ pub fn poseidon2_compression_sparse(left: &BigInt, right: &BigInt) -> BigInt {
 /// # Returns
 ///
 /// Returns the leaf hash as a BigInt value.
-pub fn poseidon2_hash3_sparse(key: &BigInt, value: &BigInt) -> BigInt {
+pub fn poseidon2_hash3_sparse<C: ProvingCurve>(key: &BigInt, value: &BigInt) -> BigInt {
     let key_fp = big_int_to_fp(key);
     let value_fp = big_int_to_fp(value);
-    let one_fp = Fr::from(1u64);
+    let one_fp = C::Fr::from(1u64);
 
-    let result = poseidon2_hash2_bn256(key_fp, value_fp, Some(one_fp));
+    let result = poseidon2_hash2::<C>(key_fp, value_fp, Some(one_fp));
 
-    fp_bn256_to_big_int(&result)
+    fp_to_big_int(&result)
 }
 
-/// Convert Fr to BigInt
-fn fp_bn256_to_big_int(fp: &Fr) -> BigInt {
+/// Convert a field element to BigInt
+fn fp_to_big_int<F: PrimeField>(fp: &F) -> BigInt {
     let bytes = fp.into_bigint().to_bytes_be();
     BigInt::from_bytes_be(num_bigint::Sign::Plus, &bytes)
 }
@@ -164,9 +161,10 @@ impl SMTDatabase for SMTMemDB {
 /// Provides insert/update/delete/find helpers that operate entirely over
 /// BigInts so test harnesses can generate witnesses identical to the JavaScript
 /// reference implementation.
-pub struct SparseMerkleTree<DB: SMTDatabase> {
+pub struct SparseMerkleTree<C: ProvingCurve, DB: SMTDatabase> {
     db: DB,
     root: BigInt,
+    curve: PhantomData<C>,
 }
 
 /// Result of SMT operations
@@ -207,7 +205,7 @@ pub struct FindResult {
     pub is_old0: bool,
 }
 
-impl<DB: SMTDatabase> SparseMerkleTree<DB> {
+impl<C: ProvingCurve, DB: SMTDatabase> SparseMerkleTree<C, DB> {
     /// Create a new Sparse Merkle Tree
     ///
     /// # Arguments
@@ -219,7 +217,11 @@ impl<DB: SMTDatabase> SparseMerkleTree<DB> {
     ///
     /// Returns a new `SparseMerkleTree` instance.
     pub fn new(db: DB, root: BigInt) -> Self {
-        Self { db, root }
+        Self {
+            db,
+            root,
+            curve: PhantomData,
+        }
     }
 
     /// Get the current root of the tree
@@ -280,8 +282,8 @@ impl<DB: SMTDatabase> SparseMerkleTree<DB> {
         let mut inserts = Vec::new();
         let mut deletes = Vec::new();
 
-        let rt_old = poseidon2_hash3_sparse(key, &res_find.found_value);
-        let rt_new = poseidon2_hash3_sparse(key, new_value);
+        let rt_old = poseidon2_hash3_sparse::<C>(key, &res_find.found_value);
+        let rt_new = poseidon2_hash3_sparse::<C>(key, new_value);
         inserts.push((
             rt_new.clone(),
             vec![BigInt::from(1u32), key.clone(), new_value.clone()],
@@ -308,8 +310,8 @@ impl<DB: SMTDatabase> SparseMerkleTree<DB> {
                 )
             };
 
-            current_rt_old = poseidon2_compression_sparse(&old_node[0], &old_node[1]);
-            current_rt_new = poseidon2_compression_sparse(&new_node[0], &new_node[1]);
+            current_rt_old = poseidon2_compression_sparse::<C>(&old_node[0], &old_node[1]);
+            current_rt_new = poseidon2_compression_sparse::<C>(&new_node[0], &new_node[1]);
             deletes.push(current_rt_old.clone());
             inserts.push((current_rt_new.clone(), new_node));
         }
@@ -358,7 +360,7 @@ impl<DB: SMTDatabase> SparseMerkleTree<DB> {
 
         let mut deletes = Vec::new();
         let mut inserts = Vec::new();
-        let mut rt_old = poseidon2_hash3_sparse(key, &res_find.found_value);
+        let mut rt_old = poseidon2_hash3_sparse::<C>(key, &res_find.found_value);
         let mut rt_new;
         deletes.push(rt_old.clone());
 
@@ -400,9 +402,9 @@ impl<DB: SMTDatabase> SparseMerkleTree<DB> {
 
             // Remove the old branch hash because the leaf is being deleted.
             if key_bits[level] {
-                rt_old = poseidon2_compression_sparse(&old_sibling, &rt_old);
+                rt_old = poseidon2_compression_sparse::<C>(&old_sibling, &rt_old);
             } else {
-                rt_old = poseidon2_compression_sparse(&rt_old, &old_sibling);
+                rt_old = poseidon2_compression_sparse::<C>(&rt_old, &old_sibling);
             }
             deletes.push(rt_old.clone());
 
@@ -419,7 +421,7 @@ impl<DB: SMTDatabase> SparseMerkleTree<DB> {
                 } else {
                     vec![rt_new.clone(), new_sibling]
                 };
-                rt_new = poseidon2_compression_sparse(&new_node[0], &new_node[1]);
+                rt_new = poseidon2_compression_sparse::<C>(&new_node[0], &new_node[1]);
                 inserts.push((rt_new.clone(), new_node));
             }
         }
@@ -481,7 +483,8 @@ impl<DB: SMTDatabase> SparseMerkleTree<DB> {
                 res.siblings.push(BigInt::from(0u32));
                 i = i.saturating_add(1);
             }
-            rt_old = poseidon2_hash3_sparse(&res_find.not_found_key, &res_find.not_found_value);
+            rt_old =
+                poseidon2_hash3_sparse::<C>(&res_find.not_found_key, &res_find.not_found_value);
             res.siblings.push(rt_old.clone());
             added_one = true;
             mixed = false;
@@ -493,7 +496,7 @@ impl<DB: SMTDatabase> SparseMerkleTree<DB> {
         let mut inserts = Vec::new();
         let mut deletes = Vec::new();
 
-        let mut rt = poseidon2_hash3_sparse(key, value);
+        let mut rt = poseidon2_hash3_sparse::<C>(key, value);
         inserts.push((
             rt.clone(),
             vec![BigInt::from(1u32), key.clone(), value.clone()],
@@ -507,17 +510,17 @@ impl<DB: SMTDatabase> SparseMerkleTree<DB> {
             if mixed {
                 let old_sibling = res_find.siblings[i].clone();
                 if new_key_bits[i] {
-                    rt_old = poseidon2_compression_sparse(&old_sibling, &rt_old);
+                    rt_old = poseidon2_compression_sparse::<C>(&old_sibling, &rt_old);
                 } else {
-                    rt_old = poseidon2_compression_sparse(&rt_old, &old_sibling);
+                    rt_old = poseidon2_compression_sparse::<C>(&rt_old, &old_sibling);
                 }
                 deletes.push(rt_old.clone());
             }
 
             let new_rt = if new_key_bits[i] {
-                poseidon2_compression_sparse(&res.siblings[i], &rt)
+                poseidon2_compression_sparse::<C>(&res.siblings[i], &rt)
             } else {
-                poseidon2_compression_sparse(&rt, &res.siblings[i])
+                poseidon2_compression_sparse::<C>(&rt, &res.siblings[i])
             };
             let new_node = if new_key_bits[i] {
                 vec![res.siblings[i].clone(), rt.clone()]
@@ -654,7 +657,11 @@ pub struct SMTProof {
     pub root: BigInt,
 }
 
-fn finalize_proof(tree: &SparseMerkleTree<SMTMemDB>, key: &BigInt, max_levels: usize) -> SMTProof {
+fn finalize_proof<C: ProvingCurve>(
+    tree: &SparseMerkleTree<C, SMTMemDB>,
+    key: &BigInt,
+    max_levels: usize,
+) -> SMTProof {
     let find_result = tree.find(key).expect("Failed to find key");
 
     // Pad siblings with zeros to reach max_levels
@@ -689,9 +696,9 @@ fn finalize_proof(tree: &SparseMerkleTree<SMTMemDB>, key: &BigInt, max_levels: u
 /// # Returns
 ///
 /// Returns an `SMTProof` containing the proof data for the specified key.
-pub fn prepare_smt_proof(key: &BigInt, max_levels: usize) -> SMTProof {
+pub fn prepare_smt_proof<C: ProvingCurve>(key: &BigInt, max_levels: usize) -> SMTProof {
     let db = SMTMemDB::new();
-    let mut smt = SparseMerkleTree::new(db, BigInt::from(0u32));
+    let mut smt = SparseMerkleTree::<C, _>::new(db, BigInt::from(0u32));
 
     // Tree can address at most 2^max_levels leaves.
     let max_leaves = 1usize
@@ -710,13 +717,13 @@ pub fn prepare_smt_proof(key: &BigInt, max_levels: usize) -> SMTProof {
 
 /// Build a sparse SMT from `overrides` and return a proof for `key`.
 /// `overrides` is (key, value) pairs already reduced modulo field.
-pub fn prepare_smt_proof_with_overrides(
+pub fn prepare_smt_proof_with_overrides<C: ProvingCurve>(
     key: &BigInt,
     overrides: &[(BigInt, BigInt)],
     max_levels: usize,
 ) -> SMTProof {
     let db = SMTMemDB::new();
-    let mut smt = SparseMerkleTree::new(db, BigInt::from(0u32));
+    let mut smt = SparseMerkleTree::<C, _>::new(db, BigInt::from(0u32));
 
     for (k, v) in overrides {
         smt.insert(k, v).expect("SMT insert failed");
@@ -726,7 +733,7 @@ pub fn prepare_smt_proof_with_overrides(
 }
 
 /// Create a new empty SMT with an in-memory database
-pub fn new_mem_empty_trie() -> SparseMerkleTree<SMTMemDB> {
+pub fn new_mem_empty_trie<C: ProvingCurve>() -> SparseMerkleTree<C, SMTMemDB> {
     let db = SMTMemDB::new();
     let root = db.get_root();
     SparseMerkleTree::new(db, root)
@@ -737,16 +744,17 @@ mod tests {
     use super::*;
     use num_bigint::BigInt;
     use std::str::FromStr;
+    use zk_primitives::Bn254;
 
     #[test]
     fn test_smt_creation() {
-        let smt = new_mem_empty_trie();
+        let smt = new_mem_empty_trie::<Bn254>();
         assert_eq!(*smt.root(), BigInt::from(0u32));
     }
 
     #[test]
     fn test_smt_insert() {
-        let mut smt = new_mem_empty_trie();
+        let mut smt = new_mem_empty_trie::<Bn254>();
         let key = BigInt::from(1u32);
         let value = BigInt::from(42u32);
 
@@ -758,7 +766,7 @@ mod tests {
 
     #[test]
     fn test_smt_update() {
-        let mut smt = new_mem_empty_trie();
+        let mut smt = new_mem_empty_trie::<Bn254>();
         let key = BigInt::from(42u32);
         let value1 = BigInt::from(42u32);
         let value2 = BigInt::from(100u32);
@@ -773,7 +781,7 @@ mod tests {
 
     #[test]
     fn test_smt_delete() {
-        let mut smt = new_mem_empty_trie();
+        let mut smt = new_mem_empty_trie::<Bn254>();
         let key = BigInt::from(1u32);
         let value = BigInt::from(42u32);
 
@@ -786,7 +794,7 @@ mod tests {
 
     #[test]
     fn test_smt_find() {
-        let mut smt = new_mem_empty_trie();
+        let mut smt = new_mem_empty_trie::<Bn254>();
         let key = BigInt::from(1u32);
         let value = BigInt::from(42u32);
 
@@ -799,7 +807,7 @@ mod tests {
 
     #[test]
     fn test_smt_multiple_keys() {
-        let mut smt = new_mem_empty_trie();
+        let mut smt = new_mem_empty_trie::<Bn254>();
         let keys = [
             BigInt::from(1u32),
             BigInt::from(2u32),
@@ -825,7 +833,7 @@ mod tests {
 
     #[test]
     fn test_smt_duplicate_insert() {
-        let mut smt = new_mem_empty_trie();
+        let mut smt = new_mem_empty_trie::<Bn254>();
         let key = BigInt::from(1u32);
         let value = BigInt::from(42u32);
 
@@ -843,7 +851,7 @@ mod tests {
 
     #[test]
     fn test_smt_delete_nonexistent() {
-        let mut smt = new_mem_empty_trie();
+        let mut smt = new_mem_empty_trie::<Bn254>();
         let key = BigInt::from(1u32);
 
         let result = smt.delete(&key);
@@ -860,7 +868,7 @@ mod tests {
     // Expected values are extracted from the original JS implementation
     #[test]
     fn test_new_tree() {
-        let mut smt = new_mem_empty_trie();
+        let mut smt = new_mem_empty_trie::<Bn254>();
         assert_eq!(*smt.root(), BigInt::from(0u32));
 
         let result = smt
@@ -912,7 +920,7 @@ mod tests {
     // Expected values are extracted from the original JS implementation
     #[test]
     fn test_tree_proofs() {
-        let mut smt = new_mem_empty_trie();
+        let mut smt = new_mem_empty_trie::<Bn254>();
         assert_eq!(*smt.root(), BigInt::from(0u32));
 
         // Add some leaves
@@ -1019,9 +1027,10 @@ mod tests {
     #[test]
     fn test_hash_direct() {
         use ark_bn254::Fr as Scalar;
-        use zk_primitives::{Bn254, ProvingCurve};
-        let hash_result = poseidon2_hash3_sparse(&BigInt::from(0u32), &BigInt::from(1u32));
-        let hash_result2 = poseidon2_compression_sparse(&BigInt::from(0u32), &BigInt::from(1u32));
+
+        let hash_result = poseidon2_hash3_sparse::<Bn254>(&BigInt::from(0u32), &BigInt::from(1u32));
+        let hash_result2 =
+            poseidon2_compression_sparse::<Bn254>(&BigInt::from(0u32), &BigInt::from(1u32));
 
         // T = 2
         let perm = Bn254::poseidon2_t2(&[Scalar::from(0u64), Scalar::from(1u64)]);

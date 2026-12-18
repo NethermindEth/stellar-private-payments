@@ -186,7 +186,7 @@ impl Prover for LocalProver {
         receipt: &DisclosureReceipt,
         expected_vk_hash: &str,
     ) -> Result<bool, Error> {
-        let circuit = validate_registered_receipt(receipt, expected_vk_hash)
+        let circuit = validate_registered_receipt(receipt, self.curve, expected_vk_hash)
             .context("validate disclosure receipt")?;
         let disclosure = self.disclosure.lock().unwrap_or_else(|e| e.into_inner());
         let engine = disclosure.get(circuit.name).ok_or_else(|| {

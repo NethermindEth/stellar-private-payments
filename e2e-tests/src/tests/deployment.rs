@@ -64,7 +64,7 @@ pub fn deploy() -> Deployment {
     env.mock_all_auths();
     let admin = Address::generate(&env);
     let token = Address::generate(&env);
-    let verifier = env.register(AcceptingVerifier, ());
+    let verifier = env.register(AcceptingVerifier, (contract_types::Curve::Bn254,));
     let asp_membership = env.register(
         ASPMembership,
         (

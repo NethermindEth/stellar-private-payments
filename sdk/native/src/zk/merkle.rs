@@ -498,12 +498,8 @@ mod tests {
     use super::*;
     use crate::zk::serialization::scalar_to_bytes;
     use ark_ff::{BigInteger, PrimeField, Zero};
-    use zk_primitives::Bn254;
 
-    type Scalar = <Bn254 as ProvingCurve>::Fr;
-
-    #[test]
-    fn prefix_built_root_matches_prefix_root() {
+    fn prefix_built_root_matches_prefix_root<C: ProvingCurve>() {
         let depth = 8u32;
         let leaves = [
             Field::try_from_le_bytes([7u8; 32]).expect("field"),
@@ -511,14 +507,13 @@ mod tests {
             Field::try_from_le_bytes([11u8; 32]).expect("field"),
         ];
 
-        let tree = MerklePrefixTree::new(Curve::Bn254, depth, &leaves).expect("new");
+        let tree = MerklePrefixTree::new(C::ID, depth, &leaves).expect("new");
         let built = tree.build();
 
         assert_eq!(tree.root().expect("root"), built.root().expect("root"));
     }
 
-    #[test]
-    fn prefix_built_proof_matches_circuits_full_tree() {
+    fn prefix_built_proof_matches_circuits_full_tree<C: ProvingCurve>() {
         let depth = 4u32;
         let leaves = [
             Field::try_from_le_bytes([1u8; 32]).expect("field"),
@@ -526,28 +521,27 @@ mod tests {
             Field::try_from_le_bytes([3u8; 32]).expect("field"),
         ];
 
-        let tree = MerklePrefixTree::new(Curve::Bn254, depth, &leaves)
+        let tree = MerklePrefixTree::new(C::ID, depth, &leaves)
             .expect("new")
             .into_built();
 
-        let zero = crypto::zero_leaf(Curve::Bn254);
+        let zero = crypto::zero_leaf(C::ID);
 
         let depth_usize = usize::try_from(depth).expect("depth");
         let expected_leaves = 1usize << depth_usize;
-        let mut full: Vec<Scalar> =
-            vec![field_to_scalar(&zero).expect("in range"); expected_leaves];
+        let mut full: Vec<C::Fr> = vec![field_to_scalar(&zero).expect("in range"); expected_leaves];
         for (i, leaf) in leaves.iter().enumerate() {
             full[i] = field_to_scalar(leaf).expect("in range");
         }
 
-        let root_scalar = merkle_root::<Bn254>(full.clone());
+        let root_scalar = merkle_root::<C>(full.clone());
         let root_le = scalar_to_bytes(&root_scalar);
         let root_le: [u8; 32] = root_le.try_into().expect("32");
         let root_field = Field::try_from_le_bytes(root_le).expect("field");
         assert_eq!(tree.root().expect("root"), root_field);
 
         for idx in 0..leaves.len() {
-            let (path, indices, levels) = merkle_proof_internal::<Bn254>(&full, idx);
+            let (path, indices, levels) = merkle_proof_internal::<C>(&full, idx);
             assert_eq!(levels, depth_usize);
 
             let proof = tree
@@ -569,9 +563,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn empty_built_tree_has_no_leaves() {
-        let tree = MerklePrefixTree::new(Curve::Bn254, 8, &[]).expect("new");
+    fn empty_built_tree_has_no_leaves<C: ProvingCurve>() {
+        let tree = MerklePrefixTree::new(C::ID, 8, &[]).expect("new");
         let unbuilt_root = tree.root().expect("root");
         let built = tree.into_built();
 
@@ -591,8 +584,13 @@ mod tests {
     }
 
     /// Root and every proof of `tree` equal a fresh build over `all`.
-    fn assert_matches_rebuild(depth: u32, tree: &MerklePrefixTreeBuilt, all: &[Field]) {
-        let rebuilt = MerklePrefixTree::new(Curve::Bn254, depth, all)
+    fn assert_matches_rebuild(
+        curve: Curve,
+        depth: u32,
+        tree: &MerklePrefixTreeBuilt,
+        all: &[Field],
+    ) {
+        let rebuilt = MerklePrefixTree::new(curve, depth, all)
             .expect("new")
             .into_built();
         let n = all.len();
@@ -614,104 +612,98 @@ mod tests {
         assert!(tree.proof(u32::try_from(n).expect("n")).is_err());
     }
 
-    #[test]
-    fn append_to_empty_tree_matches_rebuild() {
-        let mut tree = MerklePrefixTree::new(Curve::Bn254, 8, &[])
+    fn append_to_empty_tree_matches_rebuild<C: ProvingCurve>() {
+        let mut tree = MerklePrefixTree::new(C::ID, 8, &[])
             .expect("new")
             .into_built();
         tree.append(&leaves(1, 2)).expect("append");
-        assert_matches_rebuild(8, &tree, &leaves(1, 2));
+        assert_matches_rebuild(C::ID, 8, &tree, &leaves(1, 2));
 
-        let mut tree = MerklePrefixTree::new(Curve::Bn254, 8, &[])
+        let mut tree = MerklePrefixTree::new(C::ID, 8, &[])
             .expect("new")
             .into_built();
         tree.append(&leaves(1, 4)).expect("append");
-        assert_matches_rebuild(8, &tree, &leaves(1, 4));
+        assert_matches_rebuild(C::ID, 8, &tree, &leaves(1, 4));
     }
 
     /// Every split of every prefix of a depth-5 tree, so appends start and
     /// end on and across each power-of-two boundary up to full capacity.
-    #[test]
-    fn append_every_split_matches_rebuild() {
+    fn append_every_split_matches_rebuild<C: ProvingCurve>() {
         const DEPTH: u32 = 5;
         let cap = 1u64 << DEPTH;
         for start in 0..=cap {
             for end in start..=cap {
                 let mut tree =
-                    MerklePrefixTree::new(Curve::Bn254, DEPTH, &leaves(1, start.saturating_add(1)))
+                    MerklePrefixTree::new(C::ID, DEPTH, &leaves(1, start.saturating_add(1)))
                         .expect("new")
                         .into_built();
                 tree.append(&leaves(start.saturating_add(1), end.saturating_add(1)))
                     .expect("append");
-                assert_matches_rebuild(DEPTH, &tree, &leaves(1, end.saturating_add(1)));
+                assert_matches_rebuild(C::ID, DEPTH, &tree, &leaves(1, end.saturating_add(1)));
             }
         }
     }
 
-    #[test]
-    fn many_single_appends_match_rebuild() {
+    fn many_single_appends_match_rebuild<C: ProvingCurve>() {
         const DEPTH: u32 = 7;
-        let mut tree = MerklePrefixTree::new(Curve::Bn254, DEPTH, &[])
+        let mut tree = MerklePrefixTree::new(C::ID, DEPTH, &[])
             .expect("new")
             .into_built();
         for n in 1..=(1u64 << DEPTH) {
             tree.append(&[leaf(n)]).expect("append");
-            assert_matches_rebuild(DEPTH, &tree, &leaves(1, n.saturating_add(1)));
+            assert_matches_rebuild(C::ID, DEPTH, &tree, &leaves(1, n.saturating_add(1)));
         }
     }
 
-    #[test]
-    fn append_past_capacity_fails_and_leaves_tree_unchanged() {
-        let mut tree = MerklePrefixTree::new(Curve::Bn254, 3, &leaves(1, 7))
+    fn append_past_capacity_fails_and_leaves_tree_unchanged<C: ProvingCurve>() {
+        let mut tree = MerklePrefixTree::new(C::ID, 3, &leaves(1, 7))
             .expect("new")
             .into_built();
 
         assert!(tree.append(&leaves(7, 10)).is_err());
-        assert_matches_rebuild(3, &tree, &leaves(1, 7));
+        assert_matches_rebuild(C::ID, 3, &tree, &leaves(1, 7));
 
         tree.append(&leaves(7, 9)).expect("fill to capacity");
-        assert_matches_rebuild(3, &tree, &leaves(1, 9));
+        assert_matches_rebuild(C::ID, 3, &tree, &leaves(1, 9));
 
         assert!(tree.append(&[leaf(9)]).is_err());
-        assert_matches_rebuild(3, &tree, &leaves(1, 9));
+        assert_matches_rebuild(C::ID, 3, &tree, &leaves(1, 9));
     }
 
-    #[test]
-    fn append_at_min_and_max_depth_matches_rebuild() {
-        let mut tree = MerklePrefixTree::new(Curve::Bn254, 1, &[])
+    fn append_at_min_and_max_depth_matches_rebuild<C: ProvingCurve>() {
+        let mut tree = MerklePrefixTree::new(C::ID, 1, &[])
             .expect("new")
             .into_built();
         tree.append(&[leaf(1)]).expect("append");
         tree.append(&[leaf(2)]).expect("append");
-        assert_matches_rebuild(1, &tree, &leaves(1, 3));
+        assert_matches_rebuild(C::ID, 1, &tree, &leaves(1, 3));
         assert!(tree.append(&[leaf(3)]).is_err());
 
-        let mut tree = MerklePrefixTree::new(Curve::Bn254, 32, &leaves(1, 4))
+        let mut tree = MerklePrefixTree::new(C::ID, 32, &leaves(1, 4))
             .expect("new")
             .into_built();
         tree.append(&leaves(4, 6)).expect("append");
         tree.append(&[leaf(6)]).expect("append");
-        assert_matches_rebuild(32, &tree, &leaves(1, 7));
+        assert_matches_rebuild(C::ID, 32, &tree, &leaves(1, 7));
     }
 
-    #[test]
-    fn field_to_scalar_roundtrip_zero_and_one() {
+    fn field_to_scalar_roundtrip_zero_and_one<C: ProvingCurve>() {
         let zero = Field::ZERO;
         let one = Field::ONE;
 
         assert_eq!(
-            field_to_scalar::<Scalar>(&zero).expect("in range"),
-            Scalar::from(0u64)
+            field_to_scalar::<C::Fr>(&zero).expect("in range"),
+            C::Fr::from(0u64)
         );
         assert_eq!(
-            field_to_scalar::<Scalar>(&one).expect("in range"),
-            Scalar::from(1u64)
+            field_to_scalar::<C::Fr>(&one).expect("in range"),
+            C::Fr::from(1u64)
         );
     }
 
-    #[test]
-    fn field_to_scalar_roundtrip_modulus_minus_one() {
-        let mut modulus_le = Scalar::MODULUS.to_bytes_le();
+    #[allow(clippy::arithmetic_side_effects)] // arithmetic next to the modulus
+    fn field_to_scalar_roundtrip_modulus_minus_one<C: ProvingCurve>() {
+        let mut modulus_le = C::Fr::MODULUS.to_bytes_le();
         let mut borrow = 1u8;
         for byte in &mut modulus_le {
             if *byte >= borrow {
@@ -725,26 +717,39 @@ mod tests {
         }
         assert_eq!(borrow, 0, "modulus should be > 0");
 
-        let scalar = Scalar::from_le_bytes_mod_order(&modulus_le);
+        let scalar = C::Fr::from_le_bytes_mod_order(&modulus_le);
         let field = scalar_to_field(&scalar);
 
-        assert_eq!(field_to_scalar::<Scalar>(&field).expect("in range"), scalar);
+        assert_eq!(field_to_scalar::<C::Fr>(&field).expect("in range"), scalar);
     }
 
-    #[test]
-    fn field_to_scalar_modulus_reduces_to_zero() {
-        let modulus_le = Scalar::MODULUS.to_bytes_le();
+    fn field_to_scalar_modulus_reduces_to_zero<C: ProvingCurve>() {
+        let modulus_le = C::Fr::MODULUS.to_bytes_le();
         let modulus_le: [u8; 32] = modulus_le
             .try_into()
             .expect("modulus bytes should be 32 bytes");
-        let reduced = Scalar::from_le_bytes_mod_order(&modulus_le);
+        let reduced = C::Fr::from_le_bytes_mod_order(&modulus_le);
 
         assert!(reduced.is_zero());
 
         let field = scalar_to_field(&reduced);
         assert_eq!(
-            field_to_scalar::<Scalar>(&field).expect("in range"),
-            Scalar::from(0u64)
+            field_to_scalar::<C::Fr>(&field).expect("in range"),
+            C::Fr::from(0u64)
         );
     }
+
+    zk_primitives::for_each_curve!(
+        prefix_built_root_matches_prefix_root,
+        prefix_built_proof_matches_circuits_full_tree,
+        empty_built_tree_has_no_leaves,
+        append_to_empty_tree_matches_rebuild,
+        append_every_split_matches_rebuild,
+        many_single_appends_match_rebuild,
+        append_past_capacity_fails_and_leaves_tree_unchanged,
+        append_at_min_and_max_depth_matches_rebuild,
+        field_to_scalar_roundtrip_zero_and_one,
+        field_to_scalar_roundtrip_modulus_minus_one,
+        field_to_scalar_modulus_reduces_to_zero,
+    );
 }

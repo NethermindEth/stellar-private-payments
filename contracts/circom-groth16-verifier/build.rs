@@ -141,6 +141,7 @@ fn fmt_bytes(bytes: &[u8]) -> String {
 fn backend(curve: Curve) -> &'static str {
     match curve {
         Curve::Bn254 => "Bn254",
+        Curve::Bls12_381 => "Bls12_381",
     }
 }
 

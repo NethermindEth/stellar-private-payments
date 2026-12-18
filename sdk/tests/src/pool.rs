@@ -49,15 +49,17 @@ const TEST_SIGNER_SECRET: &str = "SADQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOB
 
 pub use crate::seed::TEST_NETWORK;
 
-pub fn test_account(wallet: Option<&[u64]>) -> Result<Account> {
-    Ok(test_client_and_account(wallet)?.1)
+pub fn test_account(curve: Curve, wallet: Option<&[u64]>) -> Result<Account> {
+    Ok(test_client_and_account(curve, wallet)?.1)
 }
 
-pub fn test_pool(wallet: Option<&[u64]>) -> Result<PrivatePool> {
-    Ok(test_client_and_account(wallet)?.1.pool(POOL_CONTRACT_ID)?)
+pub fn test_pool(curve: Curve, wallet: Option<&[u64]>) -> Result<PrivatePool> {
+    Ok(test_client_and_account(curve, wallet)?
+        .1
+        .pool(POOL_CONTRACT_ID)?)
 }
 
-fn test_client_and_account(wallet: Option<&[u64]>) -> Result<(Client, Account)> {
+fn test_client_and_account(curve: Curve, wallet: Option<&[u64]>) -> Result<(Client, Account)> {
     static RUN: AtomicUsize = AtomicUsize::new(0);
     let db_path = std::env::temp_dir().join(format!(
         "stellar-sdk-test-{}-{}.sqlite",
@@ -68,6 +70,7 @@ fn test_client_and_account(wallet: Option<&[u64]>) -> Result<(Client, Account)> 
 
     let amounts: Vec<u64> = wallet.unwrap_or_default().to_vec();
     seed::seed_prove_wallet(
+        curve,
         &db_path,
         POOL_CONTRACT_ID,
         TOKEN_CONTRACT_ID,
@@ -83,12 +86,13 @@ fn test_client_and_account(wallet: Option<&[u64]>) -> Result<(Client, Account)> 
         seed::database_key(),
         stellar_private_payments::state::database_key::OpenPurpose::OpenExisting,
     )?;
-    let artifacts = test_prover_artifacts()?;
+    let artifacts = test_prover_artifacts(curve)?;
     let stem = CircuitStem::transact(
         PolicyFlags::ALLOWLIST | PolicyFlags::BLOCKLIST,
         GvkMode::Off,
     );
-    let contract_config: ContractConfig = serde_json::from_str(TEST_CONFIG_JSON)?;
+    let mut contract_config: ContractConfig = serde_json::from_str(TEST_CONFIG_JSON)?;
+    contract_config.curve = curve;
     let prover = ProverHandle::from(LocalProver::from_artifacts(
         contract_config.curve,
         &[(stem, artifacts)],
@@ -138,8 +142,8 @@ pub fn artifact_dirs(curve: Curve) -> (std::path::PathBuf, std::path::PathBuf) {
     )
 }
 
-fn test_prover_artifacts() -> Result<stellar_private_payments::types::ProverArtifacts> {
-    let (keys, circuits) = artifact_dirs(Curve::Bn254);
+fn test_prover_artifacts(curve: Curve) -> Result<stellar_private_payments::types::ProverArtifacts> {
+    let (keys, circuits) = artifact_dirs(curve);
     Ok(stellar_private_payments::types::ProverArtifacts {
         proving_key: std::fs::read(keys.join("policy_tx_2_2_AB_proving_key.bin"))?,
         circuit_graph: std::fs::read(keys.join("policy_tx_2_2_AB.graph.bin"))?,

@@ -238,10 +238,7 @@ jobs:
       - name: Prepare canonical circuit keys
         if: steps.registry.outputs.publish == 'true'
         working-directory: .
-        run: |
-          mkdir -p testdata/bn254
-          cp deployments/testnet/circuit_keys/bn254/*.bin testdata/bn254/
-          cp deployments/testnet/circuit_keys/bn254/*.json testdata/bn254/
+        run: sh deployments/scripts/circuit-artifacts.sh seed
       - name: Build circuit artifacts
         if: steps.registry.outputs.publish == 'true'
         working-directory: .
@@ -329,10 +326,7 @@ jobs:
           fi
 
       - name: Provide canonical keys (skip trusted setup)
-        run: |
-          mkdir -p testdata/bn254
-          cp deployments/testnet/circuit_keys/bn254/*.bin testdata/bn254/
-          cp deployments/testnet/circuit_keys/bn254/*.json testdata/bn254/
+        run: sh deployments/scripts/circuit-artifacts.sh seed
 
       - name: Build circuits (release) — produces r1cs
         run: make circuits
@@ -417,9 +411,7 @@ jobs:
           git -C circuits/src/circomlib fetch --depth 1 origin "$LOCK"
           git -C circuits/src/circomlib checkout --detach FETCH_HEAD
           # Canonical keys so circuit-compiler does not run a (random) trusted setup.
-          mkdir -p testdata/bn254
-          cp deployments/testnet/circuit_keys/bn254/*.bin testdata/bn254/
-          cp deployments/testnet/circuit_keys/bn254/*.json testdata/bn254/
+          sh deployments/scripts/circuit-artifacts.sh seed
 
       - name: Install cross
         if: matrix.cross

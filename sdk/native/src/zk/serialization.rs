@@ -116,47 +116,48 @@ pub fn witness_element_count(witness_bytes: &[u8]) -> Result<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::Curve;
     use std::string::String;
-    use zk_primitives::{Bn254, ProvingCurve};
+    use zk_primitives::ProvingCurve;
 
-    type Scalar = <Bn254 as ProvingCurve>::Fr;
-
-    #[test]
-    fn field_to_scalar_rejects_values_at_or_above_the_modulus() {
-        let p = Field::modulus(Curve::Bn254);
+    #[allow(clippy::arithmetic_side_effects)] // arithmetic next to the modulus
+    fn field_to_scalar_rejects_values_at_or_above_the_modulus<C: ProvingCurve>() {
+        let p = Field::modulus(C::ID);
         let below = Field(p - U256::from(1u64));
-        let scalar: Scalar = field_to_scalar(&below).expect("p - 1 is in range");
+        let scalar: C::Fr = field_to_scalar(&below).expect("p - 1 is in range");
         assert_eq!(scalar_to_field(&scalar), below);
-        assert!(field_to_scalar::<Scalar>(&Field(p)).is_err());
+        assert!(field_to_scalar::<C::Fr>(&Field(p)).is_err());
     }
 
-    #[test]
-    fn scalar_roundtrip_bytes() {
-        let original = Scalar::from(123u64);
+    fn scalar_roundtrip_bytes<C: ProvingCurve>() {
+        let original = C::Fr::from(123u64);
         let bytes = scalar_to_bytes(&original);
-        let parsed: Scalar = bytes_to_scalar(&bytes).expect("bytes_to_scalar failed");
+        let parsed: C::Fr = bytes_to_scalar(&bytes).expect("bytes_to_scalar failed");
         assert_eq!(scalar_to_bytes(&parsed), bytes);
     }
 
-    #[test]
-    fn scalar_roundtrip_hex() {
-        let original = Scalar::from(123u64);
+    fn scalar_roundtrip_hex<C: ProvingCurve>() {
+        let original = C::Fr::from(123u64);
         let hex = scalar_to_hex(&original);
-        let parsed: Scalar = hex_to_scalar(&hex).expect("hex_to_scalar failed");
+        let parsed: C::Fr = hex_to_scalar(&hex).expect("hex_to_scalar failed");
         assert_eq!(scalar_to_bytes(&parsed), scalar_to_bytes(&original));
     }
 
-    #[test]
-    fn bytes_to_scalar_rejects_wrong_len() {
-        assert!(bytes_to_scalar::<Scalar>(&[0u8; 31]).is_err());
-        assert!(bytes_to_scalar::<Scalar>(&[0u8; 33]).is_err());
+    fn bytes_to_scalar_rejects_wrong_len<C: ProvingCurve>() {
+        assert!(bytes_to_scalar::<C::Fr>(&[0u8; 31]).is_err());
+        assert!(bytes_to_scalar::<C::Fr>(&[0u8; 33]).is_err());
     }
 
-    #[test]
-    fn hex_to_scalar_rejects_too_long() {
+    fn hex_to_scalar_rejects_too_long<C: ProvingCurve>() {
         let mut too_long = String::from("0x");
         too_long.push_str(&"aa".repeat(33));
-        assert!(hex_to_scalar::<Scalar>(&too_long).is_err());
+        assert!(hex_to_scalar::<C::Fr>(&too_long).is_err());
     }
+
+    zk_primitives::for_each_curve!(
+        field_to_scalar_rejects_values_at_or_above_the_modulus,
+        scalar_roundtrip_bytes,
+        scalar_roundtrip_hex,
+        bytes_to_scalar_rejects_wrong_len,
+        hex_to_scalar_rejects_too_long,
+    );
 }

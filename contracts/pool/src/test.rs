@@ -31,6 +31,10 @@ use soroban_utils::{
 };
 
 /// Number of levels for the ASP Membership Merkle tree in tests
+/// The curve of every contract here: the one the verifier's embedded key is
+/// over.
+const CURVE: Curve = circom_groth16_verifier::EMBEDDED_CURVE;
+
 const ASP_MEMBERSHIP_LEVELS: u32 = 8;
 
 // Helper to get 32 bytes
@@ -51,7 +55,7 @@ fn mk_ext_data(env: &Env, recipient: Address, ext_amount: i32) -> ExtData {
 /// the real `hash_ext_data` inside `pool`'s contract frame rather than
 /// reimplementing the encoding.
 fn compute_ext_hash(env: &Env, pool: &Address, token: &Address, ext: &ExtData) -> BytesN<32> {
-    env.as_contract(pool, || hash_ext_data(env, Curve::Bn254, ext, token))
+    env.as_contract(pool, || hash_ext_data(env, CURVE, ext, token))
 }
 
 fn register_mock_token(env: &Env) -> Address {
@@ -115,14 +119,12 @@ fn setup_test_contracts(env: &Env) -> TestSetup {
     let admin = Address::generate(env);
 
     // Register ASP Membership contract
-    let asp_membership_address = env.register(
-        ASPMembership,
-        (admin.clone(), Curve::Bn254, ASP_MEMBERSHIP_LEVELS),
-    );
+    let asp_membership_address =
+        env.register(ASPMembership, (admin.clone(), CURVE, ASP_MEMBERSHIP_LEVELS));
     let asp_membership_client = ASPMembershipClient::new(env, &asp_membership_address);
 
     // Register ASP Non-Membership contract
-    let asp_non_membership_address = env.register(ASPNonMembership, (admin.clone(), Curve::Bn254));
+    let asp_non_membership_address = env.register(ASPNonMembership, (admin.clone(), CURVE));
     let asp_non_membership_client = ASPNonMembershipClient::new(env, &asp_non_membership_address);
 
     // Register CircomGroth16Verifier contract
@@ -214,7 +216,7 @@ fn register_pool_with(
             [
                 setup.admin.into_val(env),
                 setup.token.into_val(env),
-                Curve::Bn254.into_val(env),
+                CURVE.into_val(env),
                 setup.verifier.into_val(env),
                 setup.asp_membership_address.into_val(env),
                 setup.asp_non_membership_address.into_val(env),
@@ -328,14 +330,14 @@ fn assert_policy_transact_rejects_wrong_asp_root(
 fn assert_policy_transact_skips_ignored_asp_root_validation(flags: u32, nullifier: u32) {
     let env = test_env();
     let mut setup = setup_test_contracts(&env);
-    setup.verifier = env.register(AcceptingVerifier, ());
+    setup.verifier = env.register(AcceptingVerifier, (CURVE,));
     let pool_id = register_pool(&env, &setup, U256::from_u32(&env, 1000), 3, flags);
     let pool = PoolContractClient::new(&env, &pool_id);
     env.mock_all_auths();
     let sender = Address::generate(&env);
 
     let (member_root, non_member_root) = asp_roots(&setup);
-    let non_canonical = scalar_modulus(&env, Curve::Bn254);
+    let non_canonical = scalar_modulus(&env, CURVE);
     let (asp_membership_root, asp_non_membership_root) = match flags {
         0u32 => (non_canonical.clone(), non_canonical),
         policy::ALLOWLIST_BIT => (member_root, non_canonical),
@@ -382,7 +384,7 @@ fn insert_pair(env: &Env, pool_id: &Address, left: u32, right: u32) {
     env.as_contract(pool_id, || {
         MerkleTreeWithHistory::insert_two_leaves(
             env,
-            Curve::Bn254,
+            CURVE,
             U256::from_u32(env, left),
             U256::from_u32(env, right),
         )
@@ -440,7 +442,7 @@ fn pool_constructor_sets_state() {
     assert_eq!(stored_admin, setup.admin);
     assert_eq!(stored_max, max);
     assert_eq!(root_index, 0);
-    assert_eq!(pool.get_curve(), Curve::Bn254);
+    assert_eq!(pool.get_curve(), CURVE);
     let _root = pool.get_root();
 }
 
@@ -466,7 +468,7 @@ fn merkle_init_only_once() {
     );
 
     env.as_contract(&pool_id, || {
-        let result = MerkleTreeWithHistory::init(&env, Curve::Bn254, levels);
+        let result = MerkleTreeWithHistory::init(&env, CURVE, levels);
         assert!(matches!(result, Err(MerkleError::AlreadyInitialized)));
     });
 }
@@ -526,7 +528,7 @@ fn the_tree_is_one_persistent_entry() {
     // `FailingTree`, with its own hash passed for both trees, passes the code
     // and curve checks as either.
     let tree = env.register(FailingTree, ());
-    let verifier = env.register(AcceptingVerifier, ());
+    let verifier = env.register(AcceptingVerifier, (CURVE,));
     let pool_id = env.register(
         PoolContract,
         Vec::<Val>::from_array(
@@ -534,7 +536,7 @@ fn the_tree_is_one_persistent_entry() {
             [
                 Address::generate(&env).into_val(&env),
                 Address::generate(&env).into_val(&env),
-                Curve::Bn254.into_val(&env),
+                CURVE.into_val(&env),
                 verifier.into_val(&env),
                 tree.into_val(&env),
                 tree.into_val(&env),
@@ -766,7 +768,7 @@ fn update_asp_membership_rewrites_the_instance_key() {
     let new_asp_membership = deploy_same_code(
         &env,
         &setup.asp_membership_address,
-        (setup.admin.clone(), Curve::Bn254, ASP_MEMBERSHIP_LEVELS),
+        (setup.admin.clone(), CURVE, ASP_MEMBERSHIP_LEVELS),
     );
     pool.update_asp_membership(&new_asp_membership);
 
@@ -796,7 +798,7 @@ fn update_asp_non_membership_rewrites_the_instance_key() {
     let new_asp_non_membership = deploy_same_code(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(), Curve::Bn254),
+        (setup.admin.clone(), CURVE),
     );
     pool.update_asp_non_membership(&new_asp_non_membership);
 
@@ -825,7 +827,7 @@ fn constructor_refuses_an_allowlist_of_another_code() {
             [
                 setup.admin.into_val(&env),
                 setup.token.into_val(&env),
-                Curve::Bn254.into_val(&env),
+                CURVE.into_val(&env),
                 setup.verifier.into_val(&env),
                 setup.asp_membership_address.into_val(&env),
                 setup.asp_non_membership_address.into_val(&env),
@@ -858,7 +860,7 @@ fn constructor_refuses_a_blocklist_of_another_code() {
             [
                 setup.admin.into_val(&env),
                 setup.token.into_val(&env),
-                Curve::Bn254.into_val(&env),
+                CURVE.into_val(&env),
                 setup.verifier.into_val(&env),
                 setup.asp_membership_address.into_val(&env),
                 setup.asp_non_membership_address.into_val(&env),
@@ -1059,7 +1061,7 @@ fn update_asp_membership_publishes_the_old_and_new_tree() {
     let new_tree = deploy_same_code(
         &env,
         &setup.asp_membership_address,
-        (setup.admin.clone(), Curve::Bn254, ASP_MEMBERSHIP_LEVELS),
+        (setup.admin.clone(), CURVE, ASP_MEMBERSHIP_LEVELS),
     );
 
     pool.update_asp_membership(&new_tree);
@@ -1085,7 +1087,7 @@ fn update_asp_non_membership_publishes_the_old_and_new_tree() {
     let new_tree = deploy_same_code(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(), Curve::Bn254),
+        (setup.admin.clone(), CURVE),
     );
 
     pool.update_asp_non_membership(&new_tree);
@@ -1117,12 +1119,12 @@ fn update_asp_membership_checks_only_the_membership_hash() {
     let allowlist = deploy_same_code(
         &env,
         &setup.asp_membership_address,
-        (setup.admin.clone(), Curve::Bn254, ASP_MEMBERSHIP_LEVELS),
+        (setup.admin.clone(), CURVE, ASP_MEMBERSHIP_LEVELS),
     );
     let blocklist = deploy_same_code(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(), Curve::Bn254),
+        (setup.admin.clone(), CURVE),
     );
 
     assert_eq!(pool.try_update_asp_membership(&allowlist), Ok(Ok(())));
@@ -1149,12 +1151,12 @@ fn update_asp_non_membership_checks_only_the_non_membership_hash() {
     let allowlist = deploy_same_code(
         &env,
         &setup.asp_membership_address,
-        (setup.admin.clone(), Curve::Bn254, ASP_MEMBERSHIP_LEVELS),
+        (setup.admin.clone(), CURVE, ASP_MEMBERSHIP_LEVELS),
     );
     let blocklist = deploy_same_code(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(), Curve::Bn254),
+        (setup.admin.clone(), CURVE),
     );
 
     assert_eq!(pool.try_update_asp_non_membership(&blocklist), Ok(Ok(())));
@@ -1201,9 +1203,8 @@ fn merkle_insert_updates_root_and_index() {
         let leaf1 = U256::from_u32(&env, 0x01);
         let leaf2 = U256::from_u32(&env, 0x02);
 
-        let (idx_0, idx_1) =
-            MerkleTreeWithHistory::insert_two_leaves(&env, Curve::Bn254, leaf1, leaf2)
-                .unwrap_or_else(|err| panic!("expected leaf insertion to succeed: {err:?}"));
+        let (idx_0, idx_1) = MerkleTreeWithHistory::insert_two_leaves(&env, CURVE, leaf1, leaf2)
+            .unwrap_or_else(|err| panic!("expected leaf insertion to succeed: {err:?}"));
         assert_eq!(idx_0, 0);
         assert_eq!(idx_1, 1);
 
@@ -1253,7 +1254,7 @@ fn pool_is_known_root_returns_true_for_recent_historical_root() {
     env.as_contract(&pool_id, || {
         MerkleTreeWithHistory::insert_two_leaves(
             &env,
-            Curve::Bn254,
+            CURVE,
             U256::from_u32(&env, 1),
             U256::from_u32(&env, 2),
         )
@@ -1263,7 +1264,7 @@ fn pool_is_known_root_returns_true_for_recent_historical_root() {
     env.as_contract(&pool_id, || {
         MerkleTreeWithHistory::insert_two_leaves(
             &env,
-            Curve::Bn254,
+            CURVE,
             U256::from_u32(&env, 3),
             U256::from_u32(&env, 4),
         )
@@ -1310,7 +1311,7 @@ fn pool_is_known_root_returns_false_for_evicted_root() {
     env.as_contract(&pool_id, || {
         MerkleTreeWithHistory::insert_two_leaves(
             &env,
-            Curve::Bn254,
+            CURVE,
             U256::from_u32(&env, 1),
             U256::from_u32(&env, 2),
         )
@@ -1329,7 +1330,7 @@ fn pool_is_known_root_returns_false_for_evicted_root() {
         env.as_contract(&pool_id, || {
             MerkleTreeWithHistory::insert_two_leaves(
                 &env,
-                Curve::Bn254,
+                CURVE,
                 U256::from_u32(&env, left),
                 U256::from_u32(&env, right),
             )
@@ -1363,16 +1364,12 @@ fn merkle_insert_fails_when_full() {
         let leaf2 = U256::from_u32(&env, 0x0B);
 
         // First insert should succeed
-        let result1 = MerkleTreeWithHistory::insert_two_leaves(
-            &env,
-            Curve::Bn254,
-            leaf1.clone(),
-            leaf2.clone(),
-        );
+        let result1 =
+            MerkleTreeWithHistory::insert_two_leaves(&env, CURVE, leaf1.clone(), leaf2.clone());
         assert!(result1.is_ok());
 
         // Second insert should fail with MerkleTreeFull error
-        let result2 = MerkleTreeWithHistory::insert_two_leaves(&env, Curve::Bn254, leaf1, leaf2);
+        let result2 = MerkleTreeWithHistory::insert_two_leaves(&env, CURVE, leaf1, leaf2);
         assert!(matches!(result2, Err(MerkleError::MerkleTreeFull)));
     });
 }
@@ -1396,7 +1393,7 @@ fn merkle_init_rejects_zero_levels() {
     let levels = 0u32;
 
     env.as_contract(&pool_id, || {
-        let result = MerkleTreeWithHistory::init(&env, Curve::Bn254, levels);
+        let result = MerkleTreeWithHistory::init(&env, CURVE, levels);
         assert!(matches!(result, Err(MerkleError::WrongLevels)));
     });
 }
@@ -1411,7 +1408,7 @@ fn merkle_init_bounds_the_depth_at_32() {
 
     env.as_contract(&pool_id, || {
         assert!(matches!(
-            MerkleTreeWithHistory::init(&env, Curve::Bn254, 33),
+            MerkleTreeWithHistory::init(&env, CURVE, 33),
             Err(MerkleError::WrongLevels)
         ));
     });
@@ -1549,7 +1546,7 @@ fn transact_bounds_withdrawals_to_i128() {
     let (member_root, non_member_root) = asp_roots(&setup);
     env.mock_all_auths();
 
-    let r = scalar_modulus(&env, Curve::Bn254);
+    let r = scalar_modulus(&env, CURVE);
     let cases = [
         (
             I256::from_i128(&env, i128::MIN),
@@ -1615,7 +1612,7 @@ fn transact_rejects_non_canonical_nullifier() {
         root,
         input_nullifiers: {
             let mut v: Vec<U256> = Vec::new(&env);
-            let non_canonical_nullifier = scalar_modulus(&env, Curve::Bn254);
+            let non_canonical_nullifier = scalar_modulus(&env, CURVE);
             v.push_back(non_canonical_nullifier);
             v.push_back(U256::from_u32(&env, 0x07));
             v
@@ -1685,7 +1682,7 @@ fn transact_accepts_a_previous_asp_membership_root() {
     let (mut proof, ext) =
         mk_transact_proof(&env, &pool, &setup.token, stale_root, non_member_root, 0xB8);
     // Checked after the ASP roots, so reaching it means the stale root passed.
-    proof.output_commitment0 = scalar_modulus(&env, Curve::Bn254);
+    proof.output_commitment0 = scalar_modulus(&env, CURVE);
 
     assert!(matches!(
         pool.try_transact(&proof, &ext, &Address::generate(&env)),
@@ -1723,7 +1720,7 @@ fn transact_rejects_an_evicted_asp_membership_root() {
         non_member_root,
         0xB9,
     );
-    proof.output_commitment0 = scalar_modulus(&env, Curve::Bn254);
+    proof.output_commitment0 = scalar_modulus(&env, CURVE);
 
     assert!(matches!(
         pool.try_transact(&proof, &ext, &Address::generate(&env)),
@@ -1755,7 +1752,7 @@ fn transact_rejects_a_blocklist_root_one_insert_old() {
 
     let (mut proof, ext) =
         mk_transact_proof(&env, &pool, &setup.token, member_root, stale_root, 0xBA);
-    proof.output_commitment0 = scalar_modulus(&env, Curve::Bn254);
+    proof.output_commitment0 = scalar_modulus(&env, CURVE);
 
     let err = pool
         .try_transact(&proof, &ext, &Address::generate(&env))
@@ -1855,7 +1852,7 @@ fn mk_proof_stopping_after_the_asp_checks(
         non_member_root,
         nullifier,
     );
-    proof.output_commitment0 = scalar_modulus(env, Curve::Bn254);
+    proof.output_commitment0 = scalar_modulus(env, CURVE);
     (proof, ext)
 }
 
@@ -1880,7 +1877,7 @@ fn the_pool_refuses_an_allowlist_whose_code_changed() {
     let (allowlist, owner) = deploy_by_reference(
         &env,
         &setup.asp_membership_address,
-        (setup.admin.clone(), Curve::Bn254, ASP_MEMBERSHIP_LEVELS),
+        (setup.admin.clone(), CURVE, ASP_MEMBERSHIP_LEVELS),
     );
     pool.update_asp_membership(&allowlist);
     let (proof, ext) = mk_proof_stopping_after_the_asp_checks(&env, &setup, &pool, 0xBB);
@@ -1928,7 +1925,7 @@ fn the_pool_refuses_a_blocklist_whose_code_changed() {
     let (blocklist, owner) = deploy_by_reference(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(), Curve::Bn254),
+        (setup.admin.clone(), CURVE),
     );
     pool.update_asp_non_membership(&blocklist);
     let (proof, ext) = mk_proof_stopping_after_the_asp_checks(&env, &setup, &pool, 0xBC);
@@ -1976,7 +1973,7 @@ fn transact_ignores_the_code_of_a_tree_the_policy_skips() {
     let (blocklist, owner) = deploy_by_reference(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(), Curve::Bn254),
+        (setup.admin.clone(), CURVE),
     );
     pool.update_asp_non_membership(&blocklist);
     ReferenceOwnerClient::new(&env, &owner).point(&wasm_hash(&setup.verifier));
@@ -2009,7 +2006,7 @@ fn a_swap_and_restore_forges_a_root_the_pool_accepts() {
     let (blocklist, owner) = deploy_by_reference(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(), Curve::Bn254),
+        (setup.admin.clone(), CURVE),
     );
     pool.update_asp_non_membership(&blocklist);
     let forged = U256::from_u32(&env, 0xF0);
@@ -2025,7 +2022,7 @@ fn a_swap_and_restore_forges_a_root_the_pool_accepts() {
     assert_eq!(pool.get_asp_non_membership_root(), forged);
     let (member_root, _) = asp_roots(&setup);
     let (mut proof, ext) = mk_transact_proof(&env, &pool, &setup.token, member_root, forged, 0xBE);
-    proof.output_commitment0 = scalar_modulus(&env, Curve::Bn254);
+    proof.output_commitment0 = scalar_modulus(&env, CURVE);
     assert_eq!(
         pool.try_transact(&proof, &ext, &Address::generate(&env)),
         Err(Ok(Error::NonCanonicalPublicInput))
@@ -2542,7 +2539,7 @@ fn transact_rejects_non_canonical_output_commitment() {
         proof: mk_mock_groth16_proof(&env),
         root,
         input_nullifiers: mk_nullifiers(&env, 0xEE),
-        output_commitment0: scalar_modulus(&env, Curve::Bn254),
+        output_commitment0: scalar_modulus(&env, CURVE),
         output_commitment1: U256::from_u32(&env, 0x08),
         public_amount: U256::from_u32(&env, 0),
         ext_data_hash: ext_hash,
@@ -2584,12 +2581,12 @@ fn transact_does_not_reject_boundary_canonical_public_input() {
         root,
         input_nullifiers: {
             let mut v: Vec<U256> = Vec::new(&env);
-            let canonical_boundary_nullifier = scalar_modulus(&env, Curve::Bn254).sub(&one);
+            let canonical_boundary_nullifier = scalar_modulus(&env, CURVE).sub(&one);
             v.push_back(canonical_boundary_nullifier.sub(&one));
             v.push_back(canonical_boundary_nullifier);
             v
         },
-        output_commitment0: scalar_modulus(&env, Curve::Bn254).sub(&one),
+        output_commitment0: scalar_modulus(&env, CURVE).sub(&one),
         output_commitment1: U256::from_u32(&env, 0x08),
         public_amount: U256::from_u32(&env, 0),
         ext_data_hash: ext_hash,
@@ -2815,7 +2812,7 @@ fn transact_accepts_deposit_at_maximum_bound() {
 
     let sender = Address::generate(&env);
     setup.token = register_funded_token(&env, &sender, 10_000);
-    setup.verifier = env.register(AcceptingVerifier, ());
+    setup.verifier = env.register(AcceptingVerifier, (CURVE,));
     let token = TokenClient::new(&env, &setup.token);
 
     let pool_id = register_pool(&env, &setup, U256::from_u32(&env, 1000), 3, 0);
@@ -2987,7 +2984,7 @@ fn transact_leaves_duplicate_nullifier_detection_to_the_circuit() {
 fn transact_refuses_a_wrong_nullifier_count() {
     let env = test_env();
     let mut setup = setup_test_contracts(&env);
-    setup.verifier = env.register(AcceptingVerifier, ());
+    setup.verifier = env.register(AcceptingVerifier, (CURVE,));
     let pool_id = register_pool(&env, &setup, U256::from_u32(&env, 1000), 3, 0);
     let pool = PoolContractClient::new(&env, &pool_id);
     let (member_root, non_member_root) = asp_roots(&setup);
@@ -3029,7 +3026,7 @@ fn rotate_root(env: &Env, pool_id: &Address, left: u32, right: u32) {
     env.as_contract(pool_id, || {
         MerkleTreeWithHistory::insert_two_leaves(
             env,
-            Curve::Bn254,
+            CURVE,
             U256::from_u32(env, left),
             U256::from_u32(env, right),
         )
@@ -3238,7 +3235,7 @@ struct FailingTree;
 #[contractimpl]
 impl FailingTree {
     pub fn get_curve() -> Curve {
-        Curve::Bn254
+        CURVE
     }
 
     pub fn get_root() -> Result<U256, TreeError> {
@@ -3272,7 +3269,7 @@ fn assert_transact_reports_a_failing_tree(field: PolicyAspRootField, nullifier: 
     let zero = U256::from_u32(&env, 0);
     let (mut proof, ext) =
         mk_transact_proof(&env, &pool, &setup.token, zero.clone(), zero, nullifier);
-    proof.output_commitment0 = scalar_modulus(&env, Curve::Bn254);
+    proof.output_commitment0 = scalar_modulus(&env, CURVE);
 
     assert_eq!(
         pool.try_transact(&proof, &ext, &Address::generate(&env)),
@@ -3505,7 +3502,7 @@ fn transact_accepts_positive_ext_amount_deposit() {
     let sender = Address::generate(&env);
     let funded = 1_000i128;
     setup.token = register_funded_token(&env, &sender, funded);
-    setup.verifier = env.register(AcceptingVerifier, ());
+    setup.verifier = env.register(AcceptingVerifier, (CURVE,));
     let token = TokenClient::new(&env, &setup.token);
 
     let pool_id = register_pool(&env, &setup, U256::from_u32(&env, 1000), 3, 0);
@@ -3533,7 +3530,7 @@ fn transact_accepts_negative_ext_amount_withdrawal() {
     let sender = Address::generate(&env);
     let funded = 1_000i128;
     setup.token = register_funded_token(&env, &sender, 0);
-    setup.verifier = env.register(AcceptingVerifier, ());
+    setup.verifier = env.register(AcceptingVerifier, (CURVE,));
     let token = TokenClient::new(&env, &setup.token);
 
     let pool_id = register_pool(&env, &setup, U256::from_u32(&env, 1000), 3, 0);
@@ -3565,7 +3562,7 @@ fn transact_refuses_an_insertion_into_a_full_tree() {
 
     let sender = Address::generate(&env);
     setup.token = register_funded_token(&env, &sender, 10_000);
-    setup.verifier = env.register(AcceptingVerifier, ());
+    setup.verifier = env.register(AcceptingVerifier, (CURVE,));
     let token = TokenClient::new(&env, &setup.token);
 
     let pool_id = register_pool(&env, &setup, U256::from_u32(&env, 1000), 1, 0);
@@ -3705,7 +3702,7 @@ fn mk_moving_transact_proof(
     let ext = mk_ext_data(env, Address::generate(env), ext_amount);
     proof.ext_data_hash = compute_ext_hash(env, &pool.address, token, &ext);
     proof.public_amount =
-        pool_core::amounts::calculate_public_amount(env, Curve::Bn254, ext.ext_amount.clone())
+        pool_core::amounts::calculate_public_amount(env, CURVE, ext.ext_amount.clone())
             .expect("the amount must fit the field");
     (proof, ext)
 }
@@ -4065,7 +4062,7 @@ fn mk_paying_proof(
     let (mut proof, ext) = mk_moving_transact_proof(env, pool, token, ext_amount, nullifier);
     proof.public_amount = pool_core::amounts::calculate_public_amount(
         env,
-        Curve::Bn254,
+        CURVE,
         I256::from_i128(env, public_amount),
     )
     .expect("the amount must fit the field");
@@ -4210,7 +4207,7 @@ fn deposit_fifty_charging_five(env: &Env) -> (PoolContractClient<'static>, Token
     env.mock_all_auths();
     let sender = Address::generate(env);
     setup.token = register_funded_token(env, &sender, 50);
-    setup.verifier = env.register(AcceptingVerifier, ());
+    setup.verifier = env.register(AcceptingVerifier, (CURVE,));
     let pool = PoolContractClient::new(env, &register_pool_charging(env, &setup, 5, 1));
     let (proof, deposit) = mk_paying_proof(env, &pool, &setup.token, 50, 45, 0xFB);
     pool.transact(&proof, &deposit, &sender);
@@ -4539,7 +4536,7 @@ fn the_event_chain_covers_every_event_the_pool_publishes() {
     env.mock_all_auths();
     let sender = Address::generate(&env);
     setup.token = register_funded_token(&env, &sender, 50);
-    setup.verifier = env.register(AcceptingVerifier, ());
+    setup.verifier = env.register(AcceptingVerifier, (CURVE,));
     let pool = PoolContractClient::new(&env, &register_pool_charging(&env, &setup, 5, 1));
     let mut chain = soroban_utils::EventChain::empty(&env);
     assert_eq!(pool.event_chain(), chain);
@@ -4559,14 +4556,14 @@ fn the_event_chain_covers_every_event_the_pool_publishes() {
     let membership = deploy_same_code(
         &env,
         &setup.asp_membership_address,
-        (setup.admin.clone(), Curve::Bn254, ASP_MEMBERSHIP_LEVELS),
+        (setup.admin.clone(), CURVE, ASP_MEMBERSHIP_LEVELS),
     );
     pool.update_asp_membership(&membership);
     chain = follow_chain(&env, &pool, &chain, 1);
     let non_membership = deploy_same_code(
         &env,
         &setup.asp_non_membership_address,
-        (setup.admin.clone(), Curve::Bn254),
+        (setup.admin.clone(), CURVE),
     );
     pool.update_asp_non_membership(&non_membership);
     chain = follow_chain(&env, &pool, &chain, 1);

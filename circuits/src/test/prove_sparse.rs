@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
     use crate::test::utils::{
-        circom_tester::{Inputs, prove_and_verify},
+        circom_tester::{CircomCurve, Inputs, prove_and_verify},
         general::load_artifacts,
         sparse_merkle_tree::prepare_smt_proof,
     };
@@ -26,13 +26,13 @@ mod tests {
     ///
     /// Returns `Ok(())` if the proof verifies successfully, or an error
     /// otherwise.
-    fn run_case(
+    fn run_case<C: CircomCurve>(
         wasm: &PathBuf,
         r1cs: &PathBuf,
         queried_key: BigInt,
         max_levels: usize,
     ) -> Result<()> {
-        let smt_proof = prepare_smt_proof(&queried_key, max_levels);
+        let smt_proof = prepare_smt_proof::<C>(&queried_key, max_levels);
 
         // Map SMT proof to circuit inputs
         let enabled = BigInt::from(1u32);
@@ -87,19 +87,17 @@ mod tests {
         inputs.set("value", value_for_circuit);
         inputs.set("fnc", fnc);
 
-        let res =
-            prove_and_verify(wasm, r1cs, &inputs).context("Failed to prove and verify circuit")?;
+        let res = prove_and_verify::<C>(wasm, r1cs, &inputs)
+            .context("Failed to prove and verify circuit")?;
 
         assert!(res.verified, "Proof did not verify for key {queried_key}");
 
         Ok(())
     }
 
-    #[test]
-    #[ignore]
-    fn test_sparse_merkle_tree_membership_matrix() -> anyhow::Result<()> {
+    fn test_sparse_merkle_tree_membership_matrix<C: CircomCurve>() -> anyhow::Result<()> {
         // === PATH SETUP ===
-        let (wasm, r1cs) = load_artifacts("sparse_merkle_tree")?;
+        let (wasm, r1cs) = load_artifacts::<C>("sparse_merkle_tree")?;
 
         // === TEST MATRIX ===
         const MAX_LEVELS: usize = 254;
@@ -107,17 +105,22 @@ mod tests {
         // Inclusion cases
         let inclusion_keys = [0u32, 1, 50, 99];
         for k in inclusion_keys {
-            run_case(&wasm, &r1cs, BigInt::from(k), MAX_LEVELS)
+            run_case::<C>(&wasm, &r1cs, BigInt::from(k), MAX_LEVELS)
                 .with_context(|| format!("Inclusion case failed for key {k}"))?;
         }
 
         // Non-inclusion cases
         let non_inclusion_keys = [100u32, 200, 123_456];
         for k in non_inclusion_keys {
-            run_case(&wasm, &r1cs, BigInt::from(k), MAX_LEVELS)
+            run_case::<C>(&wasm, &r1cs, BigInt::from(k), MAX_LEVELS)
                 .with_context(|| format!("Non-inclusion case failed for key {k}"))?;
         }
 
         Ok(())
     }
+
+    zk_primitives::for_each_selected_curve!(
+        #[ignore]
+        test_sparse_merkle_tree_membership_matrix
+    );
 }

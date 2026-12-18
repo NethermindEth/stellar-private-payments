@@ -140,12 +140,13 @@ fn validate_artifacts(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zk_primitives::ProvingCurve;
 
-    #[test]
-    fn runtime_locks_accept_their_own_artifacts_and_reject_other_bundles() -> Result<()> {
+    fn runtime_locks_accept_their_own_artifacts_and_reject_other_bundles<C: ProvingCurve>()
+    -> Result<()> {
         let original = stellar_private_payments::circuit_lock(
             include_str!("../../deployments/testnet/circuits.json"),
-            stellar_private_payments::types::Curve::Bn254,
+            C::ID,
         )?;
         let stem = "selectiveDisclosure_1";
         let mut first = original.clone();
@@ -286,9 +287,7 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    #[ignore = "requires make circuits and committed deployment keys; generates an offline proof"]
-    fn repository_default_generates_and_verifies_a_proof() -> Result<()> {
+    fn repository_default_generates_and_verifies_a_proof<C: ProvingCurve>() -> Result<()> {
         use stellar_private_payments::{
             prover::ProverEngine,
             types::{
@@ -297,7 +296,8 @@ mod tests {
             },
             zk::flows::{TransactOutput, TransactParams},
         };
-        let config = repository_config()?;
+        let mut config = repository_config()?;
+        config.deployment.curve = C::ID;
         let artifacts = load_transact_artifacts_for_stem(
             &config.circuits_dir_path(),
             &config.circuit_keys_dir_path(),
@@ -346,4 +346,13 @@ mod tests {
         );
         Ok(())
     }
+
+    zk_primitives::for_each_curve!(
+        runtime_locks_accept_their_own_artifacts_and_reject_other_bundles
+    );
+
+    zk_primitives::for_each_selected_curve!(
+        #[ignore = "requires make circuits and committed deployment keys; generates an offline proof"]
+        repository_default_generates_and_verifies_a_proof
+    );
 }

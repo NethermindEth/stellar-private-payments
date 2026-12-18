@@ -196,24 +196,52 @@ pub(crate) fn nullifier<C: ProvingCurve>(
 mod tests {
     use super::*;
 
-    #[test]
-    fn bn254_zero_leaf_is_pinned() {
-        let expected = AppField::from_0x_hex_be(
-            "0x25302288db99350344974183ce310d63b53abb9ef0f8575753eed36e0118f9ce",
-        )
-        .expect("zero leaf hex");
-        assert_eq!(zero_leaf(Curve::Bn254), expected);
+    /// Pinned outputs for fixed inputs, per curve.
+    struct Pinned {
+        zero_leaf: &'static str,
+        public_key: &'static str,
+        commitment: &'static str,
+        signature: &'static str,
+        nullifier: &'static str,
+        asp_leaf: &'static str,
     }
 
-    #[test]
-    fn asp_membership_leaf_matches_poseidon2_hash2() {
+    fn pinned(curve: Curve) -> Pinned {
+        match curve {
+            Curve::Bn254 => Pinned {
+                zero_leaf: "25302288db99350344974183ce310d63b53abb9ef0f8575753eed36e0118f9ce",
+                public_key: "188600ca9158a0d4226526b5d68e3f2d5f480fdeeb13b8127f1ef60a2478b82a",
+                commitment: "c5276960d78e83fd6a0b9be2e3217cb12924dd9f9833be216529f7a7f123e72b",
+                signature: "7b9aa2600ada2a07d401c46273c283e8f0d1cd80d5732aa98508bf8c6b858c1b",
+                nullifier: "0a478275d6ef0c2401d834c642eeff4e2f884dcff38f08b646c579881a01f31f",
+                asp_leaf: "e9a4889a4597badbe38099747747729bf1f0df550b4907ee07bc0a0551c23016",
+            },
+            Curve::Bls12_381 => Pinned {
+                zero_leaf: "1f252f8438e35b2b27862a1fdd6c3118297d2919112c4857bbf26d77189bbea4",
+                public_key: "c41dd523ae8dfa6a27fcd4524c0aaad00520b25c007f0bf2f3bdf9e6b1c25011",
+                commitment: "3b35ccdc9220b31d82bef6c9e529e3059850a69960147e4b17a23e65ba2e8c44",
+                signature: "a54259d34010dcd90e5b37d75a991e3d29b4563e6b527b5da35bdd338b80e453",
+                nullifier: "f2858fa5432f64b568709b6a4a438b6992bb2020a2cdbc3a754dc44a9dc7d736",
+                asp_leaf: "c13ddfcb8e87ba4f09d365262f64197fb356044bd4a967e0fd66cc06357a6f10",
+            },
+        }
+    }
+
+    /// The zero leaf is `poseidon2("XLM")`, the value the contracts' zero
+    /// hash table starts with.
+    fn zero_leaf_is_pinned<C: ProvingCurve>() {
+        let expected = AppField::from_0x_hex_be(&format!("0x{}", pinned(C::ID).zero_leaf))
+            .expect("zero leaf hex");
+        assert_eq!(zero_leaf(C::ID), expected);
+    }
+
+    fn asp_membership_leaf_matches_poseidon2_hash2<C: ProvingCurve>() {
         let pk = NotePublicKey([7u8; 32]);
         let blinding = AppField::try_from_le_bytes([9u8; 32]).expect("valid field bytes");
 
-        let got =
-            asp_membership_leaf(Curve::Bn254, &pk, &blinding).expect("asp_membership_leaf failed");
+        let got = asp_membership_leaf(C::ID, &pk, &blinding).expect("asp_membership_leaf failed");
 
-        let leaf_le = poseidon2_hash2(Curve::Bn254, pk.as_ref(), &blinding.to_le_bytes(), 1)
+        let leaf_le = poseidon2_hash2(C::ID, pk.as_ref(), &blinding.to_le_bytes(), 1)
             .expect("poseidon2_hash2 failed");
         let leaf_le: [u8; 32] = leaf_le.try_into().expect("expected 32 bytes");
         let expected = AppField::try_from_le_bytes(leaf_le).expect("valid field bytes");
@@ -224,8 +252,9 @@ mod tests {
     /// Pinned outputs for fixed inputs (32-byte little-endian small integers).
     /// These hashes are what the circuits and contracts recompute, so changing
     /// one breaks every existing note, nullifier and tree leaf.
-    #[test]
-    fn poseidon_derived_values_are_pinned() {
+    fn poseidon_derived_values_are_pinned<C: ProvingCurve>() {
+        let curve = C::ID;
+        let want = pinned(curve);
         let n = |v: u8| {
             let mut b = [0u8; 32];
             b[0] = v;
@@ -234,33 +263,29 @@ mod tests {
         let h = |bytes: Vec<u8>| hex::encode(bytes);
 
         assert_eq!(
-            h(derive_public_key(Curve::Bn254, &n(5)).expect("public key")),
-            "188600ca9158a0d4226526b5d68e3f2d5f480fdeeb13b8127f1ef60a2478b82a"
+            h(derive_public_key(curve, &n(5)).expect("public key")),
+            want.public_key
         );
-        let commitment = compute_commitment(Curve::Bn254, &n(1), &n(2), &n(3)).expect("commitment");
+        let commitment = compute_commitment(curve, &n(1), &n(2), &n(3)).expect("commitment");
+        assert_eq!(h(commitment.clone()), want.commitment);
+        let signature = compute_signature(curve, &n(5), &commitment, &n(6)).expect("signature");
+        assert_eq!(h(signature.clone()), want.signature);
         assert_eq!(
-            h(commitment.clone()),
-            "c5276960d78e83fd6a0b9be2e3217cb12924dd9f9833be216529f7a7f123e72b"
-        );
-        let signature =
-            compute_signature(Curve::Bn254, &n(5), &commitment, &n(6)).expect("signature");
-        assert_eq!(
-            h(signature.clone()),
-            "7b9aa2600ada2a07d401c46273c283e8f0d1cd80d5732aa98508bf8c6b858c1b"
-        );
-        assert_eq!(
-            h(compute_nullifier(Curve::Bn254, &commitment, &n(7), &signature).expect("nullifier")),
-            "0a478275d6ef0c2401d834c642eeff4e2f884dcff38f08b646c579881a01f31f"
+            h(compute_nullifier(curve, &commitment, &n(7), &signature).expect("nullifier")),
+            want.nullifier
         );
         let leaf = asp_membership_leaf(
-            Curve::Bn254,
+            curve,
             &NotePublicKey(n(2)),
             &AppField::try_from_le_bytes(n(3)).expect("blinding"),
         )
         .expect("leaf");
-        assert_eq!(
-            hex::encode(leaf.to_le_bytes()),
-            "e9a4889a4597badbe38099747747729bf1f0df550b4907ee07bc0a0551c23016"
-        );
+        assert_eq!(hex::encode(leaf.to_le_bytes()), want.asp_leaf);
     }
+
+    zk_primitives::for_each_curve!(
+        zero_leaf_is_pinned,
+        asp_membership_leaf_matches_poseidon2_hash2,
+        poseidon_derived_values_are_pinned,
+    );
 }

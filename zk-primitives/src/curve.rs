@@ -9,16 +9,19 @@ pub enum Curve {
     #[default]
     #[cfg_attr(feature = "serde", serde(rename = "bn254"))]
     Bn254,
+    #[cfg_attr(feature = "serde", serde(rename = "bls12-381"))]
+    Bls12_381,
 }
 
 impl Curve {
     /// Every supported curve.
-    pub const ALL: [Curve; 1] = [Curve::Bn254];
+    pub const ALL: [Curve; 2] = [Curve::Bn254, Curve::Bls12_381];
 
     /// Name used in configuration, on the command line and in artifact paths.
     pub const fn name(self) -> &'static str {
         match self {
             Curve::Bn254 => "bn254",
+            Curve::Bls12_381 => "bls12-381",
         }
     }
 
@@ -26,13 +29,14 @@ impl Curve {
     pub const fn circom_prime(self) -> &'static str {
         match self {
             Curve::Bn254 => "bn128",
+            Curve::Bls12_381 => "bls12381",
         }
     }
 
     /// Bytes of a canonical scalar-field element.
     pub const fn fr_bytes(self) -> usize {
         match self {
-            Curve::Bn254 => 32,
+            Curve::Bn254 | Curve::Bls12_381 => 32,
         }
     }
 
@@ -40,6 +44,7 @@ impl Curve {
     pub const fn fq_bytes(self) -> usize {
         match self {
             Curve::Bn254 => 32,
+            Curve::Bls12_381 => 48,
         }
     }
 
@@ -47,6 +52,7 @@ impl Curve {
     pub const fn g1_bytes(self) -> usize {
         match self {
             Curve::Bn254 => 64,
+            Curve::Bls12_381 => 96,
         }
     }
 
@@ -54,6 +60,7 @@ impl Curve {
     pub const fn g2_bytes(self) -> usize {
         match self {
             Curve::Bn254 => 128,
+            Curve::Bls12_381 => 192,
         }
     }
 
@@ -61,6 +68,7 @@ impl Curve {
     pub const fn proof_bytes(self) -> usize {
         match self {
             Curve::Bn254 => 256,
+            Curve::Bls12_381 => 384,
         }
     }
 
@@ -68,6 +76,7 @@ impl Curve {
     pub const fn compressed_proof_bytes(self) -> usize {
         match self {
             Curve::Bn254 => 128,
+            Curve::Bls12_381 => 192,
         }
     }
 
@@ -79,14 +88,42 @@ impl Curve {
                 0x58, 0x5d, 0x28, 0x33, 0xe8, 0x48, 0x79, 0xb9, 0x70, 0x91, 0x43, 0xe1, 0xf5, 0x93,
                 0xf0, 0x00, 0x00, 0x01,
             ],
+            Curve::Bls12_381 => [
+                0x73, 0xed, 0xa7, 0x53, 0x29, 0x9d, 0x7d, 0x48, 0x33, 0x39, 0xd8, 0x08, 0x09, 0xa1,
+                0xd8, 0x05, 0x53, 0xbd, 0xa4, 0x02, 0xff, 0xfe, 0x5b, 0xfe, 0xff, 0xff, 0xff, 0xff,
+                0x00, 0x00, 0x00, 0x01,
+            ],
         }
     }
 
     /// Coefficients `a` and `d`, big-endian, of the twisted Edwards curve
-    /// embedded in the scalar field: Baby JubJub on BN254.
+    /// embedded in the scalar field: Baby JubJub on BN254, Jubjub on
+    /// BLS12-381.
     pub const fn embedded_coefficients_be(self) -> ([u8; 32], [u8; 32]) {
         match self {
             Curve::Bn254 => (be_u32(168_700), be_u32(168_696)),
+            // a = -1, d = -10240/10241
+            Curve::Bls12_381 => (
+                [
+                    0x73, 0xed, 0xa7, 0x53, 0x29, 0x9d, 0x7d, 0x48, 0x33, 0x39, 0xd8, 0x08, 0x09,
+                    0xa1, 0xd8, 0x05, 0x53, 0xbd, 0xa4, 0x02, 0xff, 0xfe, 0x5b, 0xfe, 0xff, 0xff,
+                    0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
+                ],
+                [
+                    0x2a, 0x93, 0x18, 0xe7, 0x4b, 0xfa, 0x2b, 0x48, 0xf5, 0xfd, 0x92, 0x07, 0xe6,
+                    0xbd, 0x7f, 0xd4, 0x29, 0x2d, 0x7f, 0x6d, 0x37, 0x57, 0x9d, 0x26, 0x01, 0x06,
+                    0x5f, 0xd6, 0xd6, 0x34, 0x3e, 0xb1,
+                ],
+            ),
+        }
+    }
+
+    /// Bits set in the first byte of an uncompressed point to mark the point
+    /// at infinity, whose other bytes are zero.
+    pub const fn infinity_flag(self) -> u8 {
+        match self {
+            Curve::Bn254 => 0,
+            Curve::Bls12_381 => 0x40,
         }
     }
 }
@@ -171,6 +208,23 @@ mod tests {
         for curve in Curve::ALL {
             with_curve!(curve, C => sizes_match_arkworks::<C>());
         }
+    }
+
+    fn id_is_one_of_all<C: ProvingCurve>() {
+        assert!(Curve::ALL.contains(&C::ID));
+    }
+
+    fn returns_a_result<C: ProvingCurve>() -> Result<(), UnknownCurve> {
+        C::ID.name().parse::<Curve>().map(|_| ())
+    }
+
+    crate::for_each_curve!(id_is_one_of_all, returns_a_result);
+
+    /// `for_each_curve!` lists the curves by hand: a new curve needs its test
+    /// there.
+    #[test]
+    fn for_each_curve_names_every_curve() {
+        assert_eq!(Curve::ALL, [Curve::Bn254, Curve::Bls12_381]);
     }
 
     #[test]

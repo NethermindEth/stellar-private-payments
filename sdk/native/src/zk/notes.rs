@@ -92,20 +92,20 @@ mod tests {
     use super::*;
     use crate::types::KeyDerivationSignature;
     use anyhow::anyhow;
+    use zk_primitives::ProvingCurve;
 
     /// A zero-amount output that decrypts and matches its commitment still
     /// yields no note. The same output carrying 5 yields one.
-    #[test]
-    fn zero_amount_note_is_not_a_spendable_note() -> Result<()> {
+    fn zero_amount_note_is_not_a_spendable_note<C: ProvingCurve>() -> Result<()> {
         let (note_keypair, enc_keypair) = encryption::derive_encryption_and_note_keypairs(
-            Curve::Bn254,
+            C::ID,
             KeyDerivationSignature(vec![1u8; 64]),
         )?;
         let blinding = Field::from(NoteAmount::from(7u128));
         let decryptor = encryption::NoteDecryptor::new(&enc_keypair.private)?;
         let derive = |amount: NoteAmount| {
             let commitment: [u8; 32] = crypto::compute_commitment(
-                Curve::Bn254,
+                C::ID,
                 &Field::from(amount).to_le_bytes(),
                 note_keypair.public.as_ref(),
                 &blinding.to_le_bytes(),
@@ -115,7 +115,7 @@ mod tests {
             let encrypted_output =
                 encryption::encrypt_output_note(&enc_keypair.public, amount, &blinding)?;
             try_decrypt_and_derive_user_note(
-                Curve::Bn254,
+                C::ID,
                 &note_keypair,
                 &decryptor,
                 &Field::try_from_le_bytes(commitment)?,
@@ -128,4 +128,6 @@ mod tests {
         assert!(derive(NoteAmount::from(5u128))?.is_some());
         Ok(())
     }
+
+    zk_primitives::for_each_curve!(zero_amount_note_is_not_a_spendable_note);
 }

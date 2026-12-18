@@ -470,9 +470,24 @@ mod tests {
     fn validate_gvk_authority_key_accepts_matching_key() -> Result<()> {
         use crate::zk::encryption::generate_random_blinding;
 
-        let d_priv = generate_random_blinding(Curve::Bn254)?;
-        let pub_key = EdwardsPoint::from_priv_scalar(Curve::Bn254, &d_priv).expect("derive pubkey");
-        validate_gvk_authority_key(Curve::Bn254, &d_priv, &pool_entry(Some(pub_key)))?;
+        for curve in Curve::ALL {
+            let d_priv = generate_random_blinding(curve)?;
+            let pub_key = EdwardsPoint::from_priv_scalar(curve, &d_priv).expect("derive pubkey");
+            validate_gvk_authority_key(curve, &d_priv, &pool_entry(Some(pub_key)))?;
+        }
+        Ok(())
+    }
+
+    /// The same private scalar gives a different point on each embedded
+    /// curve, so a key is valid only for its own curve.
+    #[test]
+    fn validate_gvk_authority_key_rejects_a_key_of_another_curve() -> Result<()> {
+        let d_priv = field(987_654_321);
+        let bn254 = EdwardsPoint::from_priv_scalar(Curve::Bn254, &d_priv).expect("derive pubkey");
+        assert!(
+            validate_gvk_authority_key(Curve::Bls12_381, &d_priv, &pool_entry(Some(bn254)))
+                .is_err()
+        );
         Ok(())
     }
 
@@ -480,14 +495,15 @@ mod tests {
     fn validate_gvk_authority_key_rejects_mismatch() -> Result<()> {
         use crate::zk::encryption::generate_random_blinding;
 
-        let d_priv = generate_random_blinding(Curve::Bn254)?;
-        let err =
-            validate_gvk_authority_key(Curve::Bn254, &d_priv, &pool_entry(Some(point(7, 11))))
+        for curve in Curve::ALL {
+            let d_priv = generate_random_blinding(curve)?;
+            let err = validate_gvk_authority_key(curve, &d_priv, &pool_entry(Some(point(7, 11))))
                 .expect_err("wrong key for configured pubkey");
-        assert!(
-            format!("{err:#}").contains("does not match gvkAuthorityPubKey"),
-            "{err:#}"
-        );
+            assert!(
+                format!("{err:#}").contains("does not match gvkAuthorityPubKey"),
+                "{err:#}"
+            );
+        }
         Ok(())
     }
 
@@ -533,18 +549,29 @@ mod on_chain_mode_tests {
 
     #[test]
     fn gvk_authority_setting_generate_round_trips() -> Result<()> {
-        let setting = GvkAuthoritySetting::generate(Curve::Bn254)?;
-        setting.validate_consistency()?;
-        let json = serde_json::to_string(&setting)?;
-        let parsed: GvkAuthoritySetting = serde_json::from_str(&json)?;
-        assert!(
-            parsed == setting,
-            "round-trip through JSON changed the authority setting"
-        );
-        assert_eq!(
-            EdwardsPoint::from_priv_scalar(parsed.curve, &parsed.private_key),
-            Some(parsed.public_key)
-        );
+        for curve in Curve::ALL {
+            let setting = GvkAuthoritySetting::generate(curve)?;
+            setting.validate_consistency()?;
+            let json = serde_json::to_string(&setting)?;
+            let parsed: GvkAuthoritySetting = serde_json::from_str(&json)?;
+            assert!(
+                parsed == setting,
+                "round-trip through JSON changed the authority setting"
+            );
+            assert_eq!(parsed.curve, curve);
+            assert_eq!(
+                EdwardsPoint::from_priv_scalar(parsed.curve, &parsed.private_key),
+                Some(parsed.public_key)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn gvk_authority_setting_refuses_another_curve() -> Result<()> {
+        let setting = GvkAuthoritySetting::generate(Curve::Bls12_381)?;
+        setting.ensure_curve(Curve::Bls12_381)?;
+        assert!(setting.ensure_curve(Curve::Bn254).is_err());
         Ok(())
     }
 

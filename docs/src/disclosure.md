@@ -17,6 +17,7 @@ A receipt is a JSON object with the following schema:
   "version": 1,
   "circuit": {
     "name": "selectiveDisclosure_2",
+    "curve": "bn254",
     "levels": 20,
     "nNotes": 2,
     "vkHash": "0x937c4ee647d7747f90ec6eff0dcc67f4b00772e8239a87a973267ff15f2dd327"
@@ -45,13 +46,13 @@ A receipt is a JSON object with the following schema:
 
 | Field | Meaning |
 |---|---|
-| `circuit` | Metadata binding the proof to a specific registered circuit and verifying key. |
+| `circuit` | Metadata binding the proof to a specific registered circuit, its curve (`bn254` or `bls12-381`) and verifying key. A receipt over another curve than the deployment's is refused before its proof is read. |
 | `context` | Human-readable authority, purpose, and nonce bound into `extContextHash`. |
 | `publicInputs` | Values the proof commits to: the Merkle roots, the note commitments, the hashed context, note nullifiers, and disclosed amounts. |
-| `proofCompressedHex` | A 128-byte compressed Groth16 proof (BN254) encoded as `0x`-prefixed hex. |
+| `proofCompressedHex` | A compressed Groth16 proof encoded as `0x`-prefixed hex: 128 bytes on BN254, 192 bytes on BLS12-381. |
 | `issuedAt` | ISO-8601 timestamp the generating client wrote. No check covers it, so anyone can edit it: rely on the nonce for freshness. Informational only. |
 
-The `extContextHash` is a SHA-256 hash of all context fields (network, pool address, authority label, identity payload, purpose, nonce) reduced modulo the BN254 prime. Any change to any context field invalidates the context check while leaving the cryptographic proof intact.
+The `extContextHash` is a SHA-256 hash of all context fields (network, pool address, authority label, identity payload, purpose, nonce) reduced modulo the scalar field modulus of the receipt's curve. Any change to any context field invalidates the context check while leaving the cryptographic proof intact.
 
 ---
 
@@ -125,7 +126,7 @@ Anyone with the receipt JSON can verify it in the **Disclosure** view's Verify s
 1. Scroll to the **Verify Disclosure Receipt** section (or open `/#disclosure?verify=1`).
 2. Upload the receipt JSON via the file picker, or paste it into the textarea and click **Load Receipt**.
 3. Review the receipt context summary to confirm *what* is being attested and *for whom*: the pool address, authority identity payload, purpose, and nonce must match your request.
-4. Confirm the **Expected VK hash** field. It defaults to the canonical hash published in this documentation and in `deployments/testnet/circuit_keys/bn254/README.md`. Authorities who pin a different key can click **Override** and paste their own hash.
+4. Confirm the **Expected VK hash** field. It defaults to the canonical hash published in this documentation and in `deployments/testnet/circuit_keys/<curve>/README.md`, for the receipt's curve. Authorities who pin a different key can click **Override** and paste their own hash.
 5. Click **Verify Receipt**.
 
 ### Verifying from the CLI
@@ -150,15 +151,20 @@ key. Use `--require-unspent` when spent notes must make the command fail.
 
 ### Canonical `vk_hash` values
 
-| Circuit | Canonical `vk_hash` |
+| Circuit | BN254 `vk_hash` | BLS12-381 `vk_hash` |
+|---|---|---|
+| `selectiveDisclosure_1` | `0x2a42364021aec5cf50ad9e4208ab46e030e291265034858db1b1b5722595a3f6` | `0x806ea6b271dcff7ec14c1ecb25fd8147dd0a27195d806803049ff66d5f112376` |
+| `selectiveDisclosure_2` | `0xbbe01e47a2d541a63c27385c1d7fdf190c24b86aa5d66764d6fd9e1b2432cab6` | `0x8478a33026deedab2c6e6e877cdee84cef9f8c51bf902624b13fe8c8d53f7ee2` |
+| `selectiveDisclosure_3` | `0x83b8ede8385f79021514606e889da1aab2afcaf8fc347b0981bb9ec0ea790e98` | `0xe16a52da542d9c5844e1e5a78eba365e9cddecb3fb0ba6baf968f12e969e4d01` |
+| `selectiveDisclosure_4` | `0x43b20ff4c51c2c6a665b70f1e7daddd1f1a953d3475cd6ff0de3c621c8de2bba` | `0x8155d3f0845102ad3fb97f563c99a03b35ecdc7cc3a7c42627968d86f8fb2a83` |
+
+The BLS12-381 keys are development keys until its trusted ceremony. The same values are in:
+
+| Where | What |
 |---|---|
-| `selectiveDisclosure_1` | `0x2a42364021aec5cf50ad9e4208ab46e030e291265034858db1b1b5722595a3f6` |
-| `selectiveDisclosure_2` | `0xbbe01e47a2d541a63c27385c1d7fdf190c24b86aa5d66764d6fd9e1b2432cab6` |
-| `selectiveDisclosure_3` | `0x83b8ede8385f79021514606e889da1aab2afcaf8fc347b0981bb9ec0ea790e98` |
-| `selectiveDisclosure_4` | `0x43b20ff4c51c2c6a665b70f1e7daddd1f1a953d3475cd6ff0de3c621c8de2bba` |
-| `deployments/testnet/circuit_keys/bn254/README.md` | Canonical hashes + artifact provenance |
-| `app/js/disclosure.js` | `CANONICAL_SELECTIVE_DISCLOSURE_VK_HASHES` lookup table |
-| `sdk/native/src/zk/disclosure/mod.rs` | `RegisteredCircuit::canonical_vk_hash` used by the CLI |
+| `deployments/testnet/circuit_keys/<curve>/README.md` | Canonical hashes + artifact provenance |
+| `app/js/disclosure.js` | `CANONICAL_SELECTIVE_DISCLOSURE_VK_HASHES` lookup table, by curve |
+| `sdk/native/src/zk/disclosure/mod.rs` | `RegisteredCircuit::canonical_vk_hash(curve)` used by the CLI |
 
 The verifier **must not** trust the `vkHash` value embedded inside the receipt itself. The canonical hash must come from an out-of-band source such as the table above.
 

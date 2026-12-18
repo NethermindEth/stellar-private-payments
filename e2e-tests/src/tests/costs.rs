@@ -34,6 +34,9 @@
 //! The ledger runs with mainnet's entry lifetimes: a fresh persistent entry
 //! lives 120 days and the maximum lifetime is 180 days.
 //!
+//! The rows with the accepting verifier are on BN254; the real-proof rows run
+//! on the curves `CURVES` selects.
+//!
 //! Print the table with:
 //!
 //! ```bash
@@ -41,14 +44,15 @@
 //! ```
 
 use super::utils::{
-    ASP_MEMBERSHIP_LEVELS, LEVELS, deploy_contracts, prove_transaction, sync_contract_state,
-    test_env, wasm_hash,
+    ASP_MEMBERSHIP_LEVELS, LEVELS, contract_curve, deploy_contracts, prove_transaction,
+    sync_contract_state, test_env, wasm_hash,
 };
 use anyhow::Result;
 use ark_bn254::Fr;
 use ark_ff::{BigInteger, MontFp, PrimeField};
 use asp_membership::{ASPMembership, ASPMembershipClient};
 use asp_non_membership::{ASPNonMembership, ASPNonMembershipClient};
+use circuits::test::utils::circom_tester::CircomCurve;
 use contract_types::Groth16Proof;
 use ed25519_dalek::{Signer, SigningKey};
 use pool::{ExtData, PoolContract, PoolContractClient, hash_ext_data, policy};
@@ -221,7 +225,7 @@ impl PoolFixture {
             .address();
         // The pairing check this verifier skips is the one host cost a real
         // verifier adds; the real-proof row measures that separately.
-        let verifier = env.register(AcceptingVerifier, ());
+        let verifier = env.register(AcceptingVerifier, (contract_types::Curve::Bn254,));
         let asp_membership = env.register(
             ASPMembership,
             (
@@ -421,7 +425,7 @@ fn non_membership_rows() -> [Row; 3] {
 
 fn registry_row() -> Row {
     let env = mainnet_env();
-    let verifier = env.register(AcceptingVerifier, ());
+    let verifier = env.register(AcceptingVerifier, (contract_types::Curve::Bn254,));
     let id = env.register(
         PublicKeyRegistry,
         (
@@ -711,11 +715,9 @@ const EXPECTED_REAL_PROOF: (u32, u32) = (14, 5);
 ///
 /// The fixture uses the allowlist-and-blocklist policy and a placeholder token
 /// whose transfers touch no balance entries.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn a_real_proof_transfer_reports_its_pinned_entry_counts() -> Result<()> {
+fn a_real_proof_transfer_reports_its_pinned_entry_counts<C: CircomCurve>() -> Result<()> {
     let env = mainnet_env();
-    let contracts = deploy_contracts(&env);
+    let contracts = deploy_contracts::<C>(&env);
     let mut proven = prove_transaction(&env, &contracts, [0, 13], [13, 0], 0, 0)?;
     let roots = sync_contract_state(
         &env,
@@ -754,14 +756,12 @@ fn a_real_proof_transfer_reports_its_pinned_entry_counts() -> Result<()> {
 /// subtracting from the modulus. Nothing else covers a negative amount through
 /// `prove_transaction`: the withdrawal row above builds its proof from the
 /// contract helper directly, so the two encodings could drift apart unnoticed.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn a_withdrawal_encodes_the_public_amount_the_contract_computes() -> Result<()> {
+fn a_withdrawal_encodes_the_public_amount_the_contract_computes<C: CircomCurve>() -> Result<()> {
     // The amounts balance: 13 + (-10) = 3.
     const WITHDRAWAL: i32 = -10;
 
     let env = mainnet_env();
-    let contracts = deploy_contracts(&env);
+    let contracts = deploy_contracts::<C>(&env);
     let mut proven = prove_transaction(&env, &contracts, [13, 0], [3, 0], WITHDRAWAL, 0)?;
     let roots = sync_contract_state(
         &env,
@@ -777,7 +777,7 @@ fn a_withdrawal_encodes_the_public_amount_the_contract_computes() -> Result<()> 
         proof.public_amount,
         pool_core::amounts::calculate_public_amount(
             &env,
-            contract_types::Curve::Bn254,
+            contract_curve::<C>(),
             I256::from_i32(&env, WITHDRAWAL)
         )
         .expect("amount within range"),
@@ -785,3 +785,9 @@ fn a_withdrawal_encodes_the_public_amount_the_contract_computes() -> Result<()> 
     );
     Ok(())
 }
+
+zk_primitives::for_each_selected_curve!(
+    #[cfg_attr(miri, ignore)]
+    a_real_proof_transfer_reports_its_pinned_entry_counts,
+    a_withdrawal_encodes_the_public_amount_the_contract_computes,
+);

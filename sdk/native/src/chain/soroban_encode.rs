@@ -233,8 +233,16 @@ mod tests {
     use soroban_sdk::{Address, Bytes, BytesN, Env, I256, U256 as SorobanU256, Vec, xdr::ToXdr};
 
     const TEST_ACCOUNT: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
-    use crate::types::{Curve, EdwardsPoint, ExtAmount, GlobalViewKeyCiphertext, U256};
+    use crate::types::{EdwardsPoint, ExtAmount, GlobalViewKeyCiphertext, U256};
     use stellar_xdr::{Limits, ReadXdr, WriteXdr};
+    use zk_primitives::ProvingCurve;
+
+    fn contract_curve<C: ProvingCurve>() -> contract_types::Curve {
+        match C::ID {
+            Curve::Bn254 => contract_types::Curve::Bn254,
+            Curve::Bls12_381 => contract_types::Curve::Bls12_381,
+        }
+    }
 
     fn scval_xdr(sc: &ScVal) -> std::vec::Vec<u8> {
         WriteXdr::to_xdr(sc, Limits::none()).expect("scval xdr")
@@ -264,30 +272,23 @@ mod tests {
         scval_to_address_string(&scval).expect("address string")
     }
 
-    fn mk_mock_groth16_proof(env: &Env) -> Groth16Proof {
-        let g1_bytes = {
-            let mut bytes = [0u8; 64];
-            bytes[31] = 1;
-            bytes[63] = 2;
-            bytes
-        };
-        let g2_bytes = {
-            let mut bytes = [0u8; 128];
-            bytes[31] = 1;
-            bytes[63] = 1;
-            bytes[95] = 1;
-            bytes[127] = 1;
-            bytes
+    /// A proof whose points are distinct, sized for `curve`.
+    fn mk_mock_groth16_proof(env: &Env, curve: Curve) -> Groth16Proof {
+        let point = |len: usize, tag: u8| {
+            let bytes = (0..len)
+                .map(|i| u8::try_from(i % 251).expect("below 251") ^ tag)
+                .collect::<std::vec::Vec<u8>>();
+            Bytes::from_slice(env, &bytes)
         };
         Groth16Proof {
-            a: Bytes::from_array(env, &g1_bytes),
-            b: Bytes::from_array(env, &g2_bytes),
-            c: Bytes::from_array(env, &g1_bytes),
+            a: point(curve.g1_bytes(), 1),
+            b: point(curve.g2_bytes(), 2),
+            c: point(curve.g1_bytes(), 3),
         }
     }
 
     fn proof_uncompressed_from_contract(proof: &Groth16Proof) -> std::vec::Vec<u8> {
-        let mut out = std::vec::Vec::with_capacity(256);
+        let mut out = std::vec::Vec::new();
         out.extend(proof.a.iter());
         out.extend(proof.b.iter());
         out.extend(proof.c.iter());
@@ -312,24 +313,31 @@ mod tests {
             .collect::<std::vec::Vec<_>>()
     }
 
-    #[test]
-    fn groth16_proof_encoding_matches_contracttype_xdr() {
+    fn groth16_proof_encoding_matches_contracttype_xdr<C: ProvingCurve>() {
         let env = Env::default();
-        let on_chain = mk_mock_groth16_proof(&env);
+        let on_chain = mk_mock_groth16_proof(&env, C::ID);
         let uncompressed = proof_uncompressed_from_contract(&on_chain);
+        assert_eq!(uncompressed.len(), C::ID.proof_bytes());
         let expected = on_chain.to_xdr(&env);
-        let ours = scval_xdr(&groth16_proof_to_scval(Curve::Bn254, &uncompressed).expect("encode"));
+        let ours = scval_xdr(&groth16_proof_to_scval(C::ID, &uncompressed).expect("encode"));
         assert_eq!(ours, soroban_xdr_to_vec(expected));
     }
 
-    #[test]
-    fn proof_of_the_wrong_length_is_refused() {
-        for len in [0, 255, 257] {
-            let err =
-                groth16_proof_to_scval(Curve::Bn254, &vec![0u8; len]).expect_err("not 256 bytes");
+    fn proof_of_the_wrong_length_is_refused<C: ProvingCurve>() {
+        let size = C::ID.proof_bytes();
+        let other = Curve::ALL
+            .into_iter()
+            .find(|curve| *curve != C::ID)
+            .expect("two curves")
+            .proof_bytes();
+        for len in [0, size.saturating_sub(1), size.saturating_add(1), other] {
+            let err = groth16_proof_to_scval(C::ID, &vec![0u8; len]).expect_err("wrong length");
             assert_eq!(
                 err.to_string(),
-                format!("proof_uncompressed must be 256 bytes on bn254, got {len}")
+                format!(
+                    "proof_uncompressed must be {size} bytes on {}, got {len}",
+                    C::ID
+                )
             );
         }
     }
@@ -360,8 +368,7 @@ mod tests {
     /// on-chain `hash_ext_data` does. Its payload no longer matches
     /// `pool_ext_data_to_scval`'s wire encoding, since the hash also covers
     /// `pool`/`token`, which `ExtData` does not carry.
-    #[test]
-    fn hash_ext_data_offchain_matches_on_chain_hash_ext_data() {
+    fn hash_ext_data_offchain_matches_on_chain_hash_ext_data<C: ProvingCurve>() {
         let env = Env::default();
         let pool_address = register_dummy_contract(&env);
         let token_address = register_dummy_contract(&env);
@@ -378,12 +385,7 @@ mod tests {
         // Run inside the pool's contract frame, as `internal_transact` does,
         // so `env.current_contract_address()` resolves to `pool_address`.
         let on_chain_hash = env.as_contract(&pool_address, || {
-            hash_ext_data(
-                &env,
-                contract_types::Curve::Bn254,
-                &on_chain_ext,
-                &token_address,
-            )
+            hash_ext_data(&env, contract_curve::<C>(), &on_chain_ext, &token_address)
         });
 
         let app = ExtData {
@@ -392,8 +394,8 @@ mod tests {
             encrypted_output0: vec![1, 2, 3],
             encrypted_output1: vec![4, 5],
         };
-        let off_chain_hash = hash_ext_data_offchain(Curve::Bn254, &app, &pool_str, &token_str)
-            .expect("offchain hash");
+        let off_chain_hash =
+            hash_ext_data_offchain(C::ID, &app, &pool_str, &token_str).expect("offchain hash");
 
         assert_eq!(
             on_chain_hash.to_array(),
@@ -404,8 +406,7 @@ mod tests {
 
     /// Same equivalence for a second `pool`/`token` pair, pinning that
     /// neither side ignores the domain binding.
-    #[test]
-    fn hash_ext_data_offchain_matches_on_chain_hash_ext_data_for_second_domain() {
+    fn hash_ext_data_offchain_matches_on_chain_hash_ext_data_for_second_domain<C: ProvingCurve>() {
         let env = Env::default();
         let pool_address = register_dummy_contract(&env);
         let token_address = register_dummy_contract(&env);
@@ -420,12 +421,7 @@ mod tests {
             encrypted_output1: Bytes::new(&env),
         };
         let on_chain_hash = env.as_contract(&pool_address, || {
-            hash_ext_data(
-                &env,
-                contract_types::Curve::Bn254,
-                &on_chain_ext,
-                &token_address,
-            )
+            hash_ext_data(&env, contract_curve::<C>(), &on_chain_ext, &token_address)
         });
 
         let app = ExtData {
@@ -434,8 +430,8 @@ mod tests {
             encrypted_output0: vec![9, 8, 7],
             encrypted_output1: vec![],
         };
-        let off_chain_hash = hash_ext_data_offchain(Curve::Bn254, &app, &pool_str, &token_str)
-            .expect("offchain hash");
+        let off_chain_hash =
+            hash_ext_data_offchain(C::ID, &app, &pool_str, &token_str).expect("offchain hash");
 
         assert_eq!(on_chain_hash.to_array(), off_chain_hash);
     }
@@ -464,10 +460,9 @@ mod tests {
         assert_eq!(ours, soroban_xdr_to_vec(expected));
     }
 
-    #[test]
-    fn registration_proof_encoding_matches_contracttype_xdr() {
+    fn registration_proof_encoding_matches_contracttype_xdr<C: ProvingCurve>() {
         let env = Env::default();
-        let note_key_proof = mk_mock_groth16_proof(&env);
+        let note_key_proof = mk_mock_groth16_proof(&env, C::ID);
         let on_chain = KeyOwnershipProof {
             note_key_proof: note_key_proof.clone(),
             owner_signature: BytesN::from_array(&env, &[0x03; 64]),
@@ -476,7 +471,7 @@ mod tests {
 
         let ours = scval_xdr(
             &registration_proof_to_scval(
-                Curve::Bn254,
+                C::ID,
                 &RegistrationProof {
                     note_key_proof: proof_uncompressed_from_contract(&note_key_proof),
                     owner_signature: [0x03; 64],
@@ -487,14 +482,13 @@ mod tests {
         assert_eq!(ours, soroban_xdr_to_vec(expected));
     }
 
-    #[test]
-    fn pool_proof_encoding_matches_contracttype_xdr() {
+    fn pool_proof_encoding_matches_contracttype_xdr<C: ProvingCurve>() {
         let env = Env::default();
         let mut nullifiers = Vec::new(&env);
         nullifiers.push_back(SorobanU256::from_u32(&env, 0xAA));
         nullifiers.push_back(SorobanU256::from_u32(&env, 0xBB));
 
-        let proof = mk_mock_groth16_proof(&env);
+        let proof = mk_mock_groth16_proof(&env, C::ID);
         let proof_uncompressed = proof_uncompressed_from_contract(&proof);
         let on_chain = Proof {
             proof,
@@ -510,7 +504,7 @@ mod tests {
         let expected = on_chain.to_xdr(&env);
         let ours = scval_xdr(
             &pool_proof_to_scval(
-                Curve::Bn254,
+                C::ID,
                 &proof_uncompressed,
                 field_from_u32(1),
                 &[field_from_u32(0xAA), field_from_u32(0xBB)],
@@ -526,11 +520,10 @@ mod tests {
         assert_eq!(ours, soroban_xdr_to_vec(expected));
     }
 
-    #[test]
-    fn pool_proof_map_keys_are_sorted() {
-        let proof_uncompressed = vec![0u8; 256];
+    fn pool_proof_map_keys_are_sorted<C: ProvingCurve>() {
+        let proof_uncompressed = vec![0u8; C::ID.proof_bytes()];
         let sc = pool_proof_to_scval(
-            Curve::Bn254,
+            C::ID,
             &proof_uncompressed,
             Field::ZERO,
             &[Field::ZERO, Field::ZERO],
@@ -579,14 +572,13 @@ mod tests {
         }
     }
 
-    #[test]
-    fn pool_gvk_proof_encoding_matches_contracttype_xdr() {
+    fn pool_gvk_proof_encoding_matches_contracttype_xdr<C: ProvingCurve>() {
         let env = Env::default();
         let mut nullifiers = Vec::new(&env);
         nullifiers.push_back(SorobanU256::from_u32(&env, 0xAA));
         nullifiers.push_back(SorobanU256::from_u32(&env, 0xBB));
 
-        let proof = mk_mock_groth16_proof(&env);
+        let proof = mk_mock_groth16_proof(&env, C::ID);
         let proof_uncompressed = proof_uncompressed_from_contract(&proof);
 
         let mut output_gvk_ciphertexts = Vec::new(&env);
@@ -619,7 +611,7 @@ mod tests {
 
         let ours = scval_xdr(
             &pool_gvk_proof_to_scval(
-                Curve::Bn254,
+                C::ID,
                 &proof_uncompressed,
                 field_from_u32(1),
                 &[field_from_u32(0xAA), field_from_u32(0xBB)],
@@ -636,4 +628,15 @@ mod tests {
         );
         assert_eq!(ours, soroban_xdr_to_vec(expected));
     }
+
+    zk_primitives::for_each_curve!(
+        groth16_proof_encoding_matches_contracttype_xdr,
+        proof_of_the_wrong_length_is_refused,
+        hash_ext_data_offchain_matches_on_chain_hash_ext_data,
+        hash_ext_data_offchain_matches_on_chain_hash_ext_data_for_second_domain,
+        registration_proof_encoding_matches_contracttype_xdr,
+        pool_proof_encoding_matches_contracttype_xdr,
+        pool_proof_map_keys_are_sorted,
+        pool_gvk_proof_encoding_matches_contracttype_xdr,
+    );
 }

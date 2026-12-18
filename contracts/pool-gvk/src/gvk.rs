@@ -7,7 +7,10 @@
 
 use contract_types::Curve;
 use core::ops::{Add, Mul};
-use soroban_sdk::{Bytes, Env, U256, contracttype, crypto::bn254::Bn254Fr};
+use soroban_sdk::{
+    Bytes, Env, U256, contracttype,
+    crypto::{bls12_381::Bls12381Fr, bn254::Bn254Fr},
+};
 use soroban_utils::constants::zk_curve;
 
 /// A curve's scalar field as the host computes in it.
@@ -39,7 +42,7 @@ pub fn requires_input_encryption(mode: u32) -> bool {
 }
 
 /// Affine coordinates of a point on the twisted Edwards curve embedded in the
-/// pool's curve: Baby JubJub on BN254.
+/// pool's curve: Baby JubJub on BN254, Jubjub on BLS12-381.
 ///
 /// The type itself carries no guarantee: ciphertext `R` points are circuit
 /// outputs and are stored as received, while the admin view key is checked
@@ -61,6 +64,7 @@ impl EdwardsPoint {
         let (a, d) = coefficients(self.x.env(), curve);
         match curve {
             Curve::Bn254 => self.is_on_curve_in::<Bn254Fr>(a, d),
+            Curve::Bls12_381 => self.is_on_curve_in::<Bls12381Fr>(a, d),
         }
     }
 
@@ -78,6 +82,7 @@ impl EdwardsPoint {
         let (a, _) = coefficients(env, curve);
         match curve {
             Curve::Bn254 => self.has_order_eight_in::<Bn254Fr>(a),
+            Curve::Bls12_381 => self.has_order_eight_in::<Bls12381Fr>(a),
         }
     }
 

@@ -6,12 +6,12 @@ use crate::{
     seed::seeded_user_public_keys,
 };
 use stellar_private_payments::types::NoteAmount;
+use zk_primitives::ProvingCurve;
 
 const POOL_CONTRACT_ID: &str = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
 
-#[test]
-fn portfolio_zero() {
-    let account = test_account(Some(&[])).expect("test account");
+fn portfolio_zero<C: ProvingCurve>() {
+    let account = test_account(C::ID, Some(&[])).expect("test account");
 
     let portfolio = account.portfolio().expect("portfolio");
     assert_eq!(portfolio.len(), 1);
@@ -20,9 +20,8 @@ fn portfolio_zero() {
     assert_eq!(portfolio[0].note_count, 0);
 }
 
-#[test]
-fn portfolio_some() {
-    let account = test_account(Some(&[2, 3, 5])).expect("test account");
+fn portfolio_some<C: ProvingCurve>() {
+    let account = test_account(C::ID, Some(&[2, 3, 5])).expect("test account");
 
     let portfolio = account.portfolio().expect("portfolio");
     assert_eq!(portfolio.len(), 1);
@@ -31,25 +30,22 @@ fn portfolio_some() {
     assert_eq!(portfolio[0].note_count, 3);
 }
 
-#[test]
-fn balance_zero() {
-    let pool = test_pool(Some(&[])).expect("test pool");
+fn balance_zero<C: ProvingCurve>() {
+    let pool = test_pool(C::ID, Some(&[])).expect("test pool");
 
     let balance = pool.balance().expect("balance");
     assert_eq!(balance, NoteAmount::from(0u128));
 }
 
-#[test]
-fn balance_some() {
-    let pool = test_pool(Some(&[2, 3, 5])).expect("test pool");
+fn balance_some<C: ProvingCurve>() {
+    let pool = test_pool(C::ID, Some(&[2, 3, 5])).expect("test pool");
 
     let balance = pool.balance().expect("balance");
     assert_eq!(balance, NoteAmount::from(10u128));
 }
 
-#[test]
-fn spendable_notes() {
-    let pool = test_pool(Some(&[2, 3, 5])).expect("test pool");
+fn spendable_notes<C: ProvingCurve>() {
+    let pool = test_pool(C::ID, Some(&[2, 3, 5])).expect("test pool");
 
     let notes = pool.spendable_notes().expect("spendable notes");
     assert_eq!(notes.len(), 3);
@@ -66,28 +62,25 @@ fn spendable_notes() {
     );
 }
 
-#[test]
-fn user_notes_some() {
-    let account = test_account(Some(&[2, 3, 5])).expect("test account");
+fn user_notes_some<C: ProvingCurve>() {
+    let account = test_account(C::ID, Some(&[2, 3, 5])).expect("test account");
 
     let notes = account.user_notes(10).expect("user notes");
     assert_eq!(notes.len(), 3);
 }
 
-#[test]
-fn privacy_keys_on_account() {
-    let account = test_account(Some(&[2, 3, 5])).expect("test account");
+fn privacy_keys_on_account<C: ProvingCurve>() {
+    let account = test_account(C::ID, Some(&[2, 3, 5])).expect("test account");
 
     let (note, enc) = account.privacy_keys().expect("user public keys");
-    let (expected_note, expected_enc) = seeded_user_public_keys().expect("seeded keys");
+    let (expected_note, expected_enc) = seeded_user_public_keys(C::ID).expect("seeded keys");
 
     assert_eq!(note.0, expected_note.0);
     assert_eq!(enc.0, expected_enc.0);
 }
 
-#[test]
-fn notes_some() {
-    let pool = test_pool(Some(&[2, 3, 5])).expect("test pool");
+fn notes_some<C: ProvingCurve>() {
+    let pool = test_pool(C::ID, Some(&[2, 3, 5])).expect("test pool");
 
     let notes = pool.notes().expect("notes");
     assert_eq!(notes.len(), 3);
@@ -106,3 +99,14 @@ fn notes_some() {
         ]
     );
 }
+
+zk_primitives::for_each_selected_curve!(
+    portfolio_zero,
+    portfolio_some,
+    balance_zero,
+    balance_some,
+    spendable_notes,
+    user_notes_some,
+    privacy_keys_on_account,
+    notes_some,
+);

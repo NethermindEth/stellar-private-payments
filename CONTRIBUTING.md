@@ -167,7 +167,7 @@ because it would pull in the Wasmer WASM runtime.
 
 The native SDK (`stellar-private-payments`) does not depend on Wasmer either; witness generation uses
 committed `circom-witness-rs` graphs (see `make circuits GRAPHS=1`). The per-circuit tests of the `circuits`
-crate (`make circuits TESTS=1`, then `cargo test -p circuits -- --ignored`) calculate witnesses with the
+crate (`make circuits CURVE=bls12-381 TESTS=1`, then `cargo test -p circuits -- --ignored`) calculate witnesses with the
 `generate_witness.js` that the Circom compiler writes next to each compiled circuit, so they need Node.js.
 
 ### Running WASM tests
@@ -198,11 +198,31 @@ For efficiency, the compilation of these circuits test is gatekeeped behind this
 - **`--regen-keys`** (`make circuits REGEN_KEYS=1`): Forces the generation of new verification keys. R1CS compilation uses Circom `--O2`.
 - **`--graphs`** (`make circuits GRAPHS=1`): Regenerates `*.graph.bin` witness graphs after compiling. Requires Circom CLI matching `circuits/circom.lock` and a C++ toolchain. Graphs land in `target/circuits-artifacts/<curve>/`; copy them into `deployments/testnet/circuit_keys/<curve>/` to update committed artifacts.
 
-Also, for efficiency reasons, some tests are ignored by default. To run them:
+Also, for efficiency reasons, some tests are ignored by default. They prove over the curves that
+`CURVES` names (a comma-separated list, or `all`; BLS12-381 when unset), against that curve's
+compiled circuits. To run them:
 ```bash
 # Compile test circuits first, then run ignored prove tests
-make circuits TESTS=1
+make circuits CURVE=bls12-381 TESTS=1
 cargo test -p circuits -- --ignored
+
+# The same tests over BN254
+make circuits CURVE=bn254 TESTS=1
+CURVES=bn254 cargo test -p circuits -- --ignored
+```
+
+The e2e and SDK tests that prove follow `CURVES` too. The contract and e2e tests deploy the verifier with the key
+`.cargo/config.toml` embeds through `VERIFIER_VK_JSON`, which is BLS12-381's, so the BN254 e2e tests also need
+BN254's key:
+```bash
+VERIFIER_VK_JSON="$PWD/testdata/bn254/policy_tx_2_2_AB_vk.json" CURVES=bn254 cargo test --workspace
+```
+
+The e2e and SDK tests that prove follow `CURVES` too. The contract and e2e tests deploy the verifier with the key
+`.cargo/config.toml` embeds through `VERIFIER_VK_JSON`, which is BLS12-381's, so the BN254 e2e tests also need
+BN254's key:
+```bash
+VERIFIER_VK_JSON="$PWD/testdata/bn254/policy_tx_2_2_AB_vk.json" CURVES=bn254 cargo test --workspace
 ```
 ### Building Contracts
 

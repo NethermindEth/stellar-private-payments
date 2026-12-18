@@ -79,41 +79,39 @@ mod tests {
         types::KeyDerivationSignature,
         zk::encryption::{derive_encryption_and_note_keypairs, derive_membership_blinding},
     };
+    use zk_primitives::ProvingCurve;
 
     const OWNER: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
     const REGISTRY: &str = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
     const KDF_DOMAIN: &str = "tests";
 
-    fn request() -> RegistrationRequest {
+    fn request(curve: Curve) -> RegistrationRequest {
         RegistrationRequest {
             user_address: OWNER.to_string(),
             kdf_domain: KDF_DOMAIN.to_string(),
-            curve: Curve::Bn254,
+            curve,
             public_key_registry: REGISTRY.to_string(),
         }
     }
 
-    #[test]
-    fn inputs_are_built_from_the_stored_keys() {
+    fn inputs_are_built_from_the_stored_keys<C: ProvingCurve>() {
         let mut storage = SqliteStorage::connect_in_memory().expect("storage");
         let signature = KeyDerivationSignature(vec![9; 64]);
         let (note, encryption) =
-            derive_encryption_and_note_keypairs(Curve::Bn254, signature.clone())
-                .expect("derive keys");
-        let blinding =
-            derive_membership_blinding(Curve::Bn254, &signature, "test").expect("blinding");
+            derive_encryption_and_note_keypairs(C::ID, signature.clone()).expect("derive keys");
+        let blinding = derive_membership_blinding(C::ID, &signature, "test").expect("blinding");
         storage
             .save_encryption_and_note_keypairs(
                 OWNER,
                 KDF_DOMAIN,
-                Curve::Bn254,
+                C::ID,
                 &note,
                 &encryption,
                 &blinding,
             )
             .expect("save keys");
 
-        let inputs = build_registration_inputs(&storage, &request()).expect("inputs");
+        let inputs = build_registration_inputs(&storage, &request(C::ID)).expect("inputs");
 
         assert_eq!(inputs.key_ownership.note_public_key.0, note.public.0);
         assert_eq!(inputs.key_ownership.note_private_key.0, note.private.0);
@@ -125,7 +123,7 @@ mod tests {
         let digest = registration_digest(&inputs.message);
         assert_eq!(
             inputs.key_ownership.registration_hash,
-            registration_hash(Curve::Bn254, &digest)
+            registration_hash(C::ID, &digest)
         );
     }
 
@@ -133,8 +131,10 @@ mod tests {
     fn inputs_need_stored_keys() {
         let storage = SqliteStorage::connect_in_memory().expect("storage");
 
-        let result = build_registration_inputs(&storage, &request());
+        let result = build_registration_inputs(&storage, &request(Curve::default()));
 
         assert!(matches!(result, Err(Error::PrivacyKeysNotFound { .. })));
     }
+
+    zk_primitives::for_each_curve!(inputs_are_built_from_the_stored_keys);
 }

@@ -231,6 +231,7 @@ CURVE="$(jq -r '.curve // "none"' "$MANIFEST")"
 # The contracts' `Curve` variant for the manifest's curve.
 case "$CURVE" in
   bn254) WANT_CURVE=Bn254 ;;
+  bls12-381) WANT_CURVE=Bls12_381 ;;
   *) WANT_CURVE="a known curve in the manifest, not $CURVE" ;;
 esac
 while read -r id <&3; do
