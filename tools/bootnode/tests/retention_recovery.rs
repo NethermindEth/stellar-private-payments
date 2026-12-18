@@ -13,7 +13,7 @@ use std::{
 use stellar_private_payments::{
     Client, LocalStorage, Storage, StorageHandle,
     chain::EventChain,
-    types::{ContractConfig, Curve, Field, KeyDerivationSignature, NoteAmount},
+    types::{ContractConfig, Field, KeyDerivationSignature, NoteAmount},
     zk::{crypto, encryption},
 };
 use stellar_xdr::{
@@ -104,14 +104,14 @@ async fn recover_deposit(extra_pools: bool, port: u16) {
     }
     let signature = KeyDerivationSignature(vec![1; 64]);
     let (note_keys, enc_keys) =
-        encryption::derive_encryption_and_note_keypairs(Curve::Bn254, signature.clone())
+        encryption::derive_encryption_and_note_keypairs(config.curve, signature.clone())
             .expect("keys");
-    let membership = encryption::derive_membership_blinding(Curve::Bn254, &signature, "testnet")
+    let membership = encryption::derive_membership_blinding(config.curve, &signature, "testnet")
         .expect("membership");
     let amount = NoteAmount::from(5);
     let blinding = Field::from(NoteAmount::from(7));
     let commitment = crypto::compute_commitment(
-        Curve::Bn254,
+        config.curve,
         &Field::from(amount).to_le_bytes(),
         note_keys.public.as_ref(),
         &blinding.to_le_bytes(),

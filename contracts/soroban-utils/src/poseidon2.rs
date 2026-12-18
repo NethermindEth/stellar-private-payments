@@ -120,11 +120,9 @@ pub fn zero_hash(env: &Env, curve: Curve, level: u32) -> Option<U256> {
 #[allow(clippy::arithmetic_side_effects)] // field arithmetic
 mod test {
     use super::*;
-    use crate::constants::zk_curve;
+    use crate::constants::contract_curve;
     use ark_ff::{BigInteger, PrimeField};
-    use zk_primitives::{ProvingCurve, with_curve};
-
-    const CURVES: [Curve; 2] = [Curve::Bn254, Curve::Bls12_381];
+    use zk_primitives::ProvingCurve;
 
     fn to_u256<F: PrimeField>(env: &Env, v: F) -> U256 {
         U256::from_be_bytes(env, &Bytes::from_slice(env, &v.into_bigint().to_bytes_be()))
@@ -134,16 +132,18 @@ mod test {
         [F::from(7u64), -F::from(3u64), F::from(u64::MAX).square()]
     }
 
-    fn compress_matches_the_reference<C: ProvingCurve>(curve: Curve) {
+    fn compress_matches_the_reference<C: ProvingCurve>() {
         let env = Env::default();
+        let curve = contract_curve(C::ID);
         let [l, r, _] = inputs::<C::Fr>();
         let expected = C::poseidon2_t2(&[l, r])[0] + l;
         let got = poseidon2_compress(&env, curve, to_u256(&env, l), to_u256(&env, r));
         assert_eq!(got, to_u256(&env, expected), "{curve:?}");
     }
 
-    fn hash2_matches_the_reference<C: ProvingCurve>(curve: Curve) {
+    fn hash2_matches_the_reference<C: ProvingCurve>() {
         let env = Env::default();
+        let curve = contract_curve(C::ID);
         let [a, b, sep] = inputs::<C::Fr>();
         let expected = C::poseidon2_t3(&[a, b, sep])[0];
         let got = poseidon2_hash2(
@@ -156,8 +156,9 @@ mod test {
         assert_eq!(got, to_u256(&env, expected), "{curve:?}");
     }
 
-    fn zero_leaf_is_poseidon2_of_xlm<C: ProvingCurve>(curve: Curve) {
+    fn zero_leaf_is_poseidon2_of_xlm<C: ProvingCurve>() {
         let env = Env::default();
+        let curve = contract_curve(C::ID);
         let xlm = [88u64, 76, 77, 0].map(C::Fr::from);
         let leaf = C::poseidon2_t4(&xlm)[0];
         assert_eq!(
@@ -167,42 +168,35 @@ mod test {
         );
     }
 
-    #[test]
-    fn hashes_match_the_reference_permutations() {
-        for curve in CURVES {
-            with_curve!(zk_curve(curve), C => {
-                compress_matches_the_reference::<C>(curve);
-                hash2_matches_the_reference::<C>(curve);
-                zero_leaf_is_poseidon2_of_xlm::<C>(curve);
-            });
-        }
-    }
-
-    #[test]
-    fn each_zero_hash_is_the_level_below_compressed_with_itself() {
+    fn each_zero_hash_is_the_level_below_compressed_with_itself<C: ProvingCurve>() {
         let env = Env::default();
+        let curve = contract_curve(C::ID);
+        for level in 1..ZERO_HASH_LEVELS {
+            let below = zero_hash(&env, curve, level.saturating_sub(1))
+                .unwrap_or_else(|| panic!("expected a zero hash below level {level}"));
+            let derived = poseidon2_compress(&env, curve, below.clone(), below);
 
-        for curve in CURVES {
-            for level in 1..ZERO_HASH_LEVELS {
-                let below = zero_hash(&env, curve, level.saturating_sub(1))
-                    .unwrap_or_else(|| panic!("expected a zero hash below level {level}"));
-                let derived = poseidon2_compress(&env, curve, below.clone(), below);
-
-                assert_eq!(
-                    zero_hash(&env, curve, level),
-                    Some(derived),
-                    "{curve:?} level {level}"
-                );
-            }
+            assert_eq!(
+                zero_hash(&env, curve, level),
+                Some(derived),
+                "{curve:?} level {level}"
+            );
         }
     }
 
-    #[test]
-    fn zero_hash_is_none_above_the_table() {
+    fn zero_hash_is_none_above_the_table<C: ProvingCurve>() {
         let env = Env::default();
-
-        for curve in CURVES {
-            assert_eq!(zero_hash(&env, curve, ZERO_HASH_LEVELS), None);
-        }
+        assert_eq!(
+            zero_hash(&env, contract_curve(C::ID), ZERO_HASH_LEVELS),
+            None
+        );
     }
+
+    zk_primitives::for_each_curve!(
+        compress_matches_the_reference,
+        hash2_matches_the_reference,
+        zero_leaf_is_poseidon2_of_xlm,
+        each_zero_hash_is_the_level_below_compressed_with_itself,
+        zero_hash_is_none_above_the_table,
+    );
 }

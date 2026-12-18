@@ -53,7 +53,7 @@ Changing either level is possible but requires changing the circuits' `component
 
 | Option | Meaning |
 |---|---|
-| `--curve <NAME>` | Proving curve of every contract: `bn254` (the default) or `bls12-381`. Every verification key, and the GVK public key's embedded curve, must match it |
+| `--curve <NAME>` | Proving curve: `bls12-381` (default) or `bn254`. Verification keys and the GVK public key must be made for it |
 | `--admin <ADDRESS>` | Admin address (`G...` or `C...`); defaults to the deployer's. For the multisig admin account a shared deployment needs, see the [governance runbook](https://github.com/NethermindEth/stellar-private-payments/blob/main/docs/src/governance.md) |
 | `--gvk-authority-pubkey <JSON>` / `--gvk-authority-pubkey-file <PATH>` | Admin Baby JubJub public key (`{"x":"0x..","y":"0x.."}`), required by any pool using `gvk-viewonly` or `gvk-traceable` |
 | `--vk-json <JSON>` / `--vk-file <PATH>` | Verification key for allowlist-blocklist (AB) ceremony builds only — other VKs load automatically from `deployments/<network>/circuit_keys/<curve>/` |
@@ -107,8 +107,8 @@ generated key is. To check a key from elsewhere:
 cargo run -p gvkey-gen -- validate --file admin-pub.json
 ```
 
-`gvkey-gen generate` and `validate` take `--curve` like `deploy.sh`, with the
-same default; a key made for one curve is not valid on another.
+`gvkey-gen generate` and `validate` take the same `--curve`. A key made for one
+curve does not work on another.
 
 **Back up `admin-d.json` — the private key cannot be recovered.** `gvkey-gen
 generate` can also save the key into an encrypted client SDK wallet database via
@@ -203,7 +203,7 @@ deployments/scripts/deploy.sh <network> \
 ## Examples
 
 Single native XLM pool, blocklist only (uses the committed key at
-`deployments/testnet/circuit_keys/bn254/policy_tx_2_2_B_vk.json`, no `--vk-file`
+`deployments/testnet/circuit_keys/bls12-381/policy_tx_2_2_B_vk.json`, no `--vk-file`
 needed):
 
 ```sh
@@ -361,7 +361,7 @@ A release holds verifiers only for the key files committed when it was made.
 Before a network with keys of its own, such as mainnet, can deploy from a
 release, commit its key files under `deployments/<network>/circuit_keys/<curve>/`,
 add a feature for each one to `contracts/circom-groth16-verifier/Cargo.toml`,
-named as the `vk-testnet-bn254-*` features are, and then bump the contracts version.
+named as the `vk-testnet-<curve>-*` features are, and then bump the contracts version.
 Off mainnet, a network whose key files are copies of testnet's deploys the
 release's testnet verifiers.
 

@@ -80,12 +80,6 @@ pub(crate) enum ProverWorkerResponse {
     ThreadsConfigured(u32),
 }
 
-fn parse_curve(curve: &str) -> Result<Curve, JsError> {
-    curve
-        .parse()
-        .map_err(|e| JsError::new(&format!("{e}: {curve:?}")))
-}
-
 fn to_hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().wrapping_mul(2));
     for b in bytes {
@@ -597,7 +591,7 @@ pub async fn circuits_to_prepare(
     Ok(missing)
 }
 
-const PROVE_TIMEOUT_MS: u32 = 30_000;
+const PROVE_TIMEOUT_MS: u32 = 60_000;
 const PREPARE_TIMEOUT_MS: u32 = 60_000;
 /// `ConfigureThreads` is the first request a threaded worker answers, so this
 /// also covers downloading and compiling its wasm, and starting its pool (up
@@ -657,7 +651,7 @@ impl ProverBridge {
         curve: String,
     ) -> Result<(), JsError> {
         let base_url = crate::deployment::require_circuits_base_url(base_url)?;
-        self.configure_circuits_base(base_url, lock_json, parse_curve(&curve)?)
+        self.configure_circuits_base(base_url, lock_json, crate::parse_curve(&curve)?)
             .await
             .map_err(|e| JsError::new(&e.to_string()))
     }
@@ -690,7 +684,7 @@ impl ProverBridge {
             worker_url,
             circuits_base_url,
             lock_json,
-            curve: parse_curve(&curve)?,
+            curve: crate::parse_curve(&curve)?,
         });
         Ok(())
     }

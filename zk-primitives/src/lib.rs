@@ -148,7 +148,7 @@ pub mod selected_test {
     /// every test.
     pub fn selects(curves: Option<&str>, curve: Curve) -> bool {
         match curves.map(str::trim) {
-            None | Some("") => curve == Curve::Bls12_381,
+            None | Some("") => curve == Curve::default(),
             Some("all") => true,
             Some(names) => names.split(',').any(|name| {
                 let name = name.trim();

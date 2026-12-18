@@ -204,10 +204,7 @@ pub struct DeployedContracts<C> {
 
 /// The contracts' name for `C`.
 pub fn contract_curve<C: ProvingCurve>() -> contract_types::Curve {
-    match C::ID {
-        zk_primitives::Curve::Bn254 => contract_types::Curve::Bn254,
-        zk_primitives::Curve::Bls12_381 => contract_types::Curve::Bls12_381,
-    }
+    soroban_utils::contract_curve(C::ID)
 }
 
 /// Returns the hash of the Wasm `contract` runs.

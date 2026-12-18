@@ -26,7 +26,7 @@ Key exchange of the connection to the RPC (and bootnode) can be hybrid post-quan
 
 ### 🚨 GVK pools
 
-In a pool with a Global View Key, each note comes with a memo that encrypts the note's `(pk, amount, blinding)` inside the circuit under the admin's Baby JubJub public key `D` (ECIES, see [Global View Key](./global_view_key.md)). The memo is public on-chain. Baby JubJub security rests on the elliptic-curve discrete logarithm, which a CRQC solves with Shor's algorithm. An attacker then recovers the admin's private scalar from `D` and decrypts every memo, past and future. Memos recorded today can be decrypted later (HNDL), so the hybrid note encryption above does not protect the notes of a GVK pool.
+In a pool with a Global View Key, each note comes with a memo that encrypts the note's `(pk, amount, blinding)` inside the circuit under the admin's public key `D` on the embedded curve, Baby JubJub or Jubjub (ECIES, see [Global View Key](./global_view_key.md)). The memo is public on-chain. Its security rests on the elliptic-curve discrete logarithm, which a CRQC solves with Shor's algorithm. An attacker then recovers the admin's private scalar from `D` and decrypts every memo, past and future. Memos recorded today can be decrypted later (HNDL), so the hybrid note encryption above does not protect the notes of a GVK pool.
 
 What stays safe: the memo holds the note's public key, not its private key, and GVK gives no spending authority, so funds are not exposed by this. What is lost is privacy: amounts, blindings and, in traceable mode, the link between inputs and outputs. Fixing it needs a post-quantum layer around the memo that the proof binds to the note, which is a circuit change.
 

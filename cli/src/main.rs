@@ -353,6 +353,9 @@ fn run() -> Result<()> {
             circuits_dir: cli.circuits_dir,
         },
     )?;
+    if let Some(warning) = config.deployment.curve.warning() {
+        tracing::warn!("{warning}");
+    }
 
     match cli.command {
         Commands::Onboard {
@@ -474,6 +477,19 @@ fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deploy_script_prints_the_curve_warning() {
+        let script = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../deployments/scripts/deploy.sh"
+        ))
+        .expect("read deploy.sh");
+        let warning = zk_primitives::Curve::Bn254
+            .warning()
+            .expect("BN254 warning");
+        assert!(script.contains(&format!("warn \"{warning}\"")));
+    }
 
     #[test]
     fn operator_groups_parse_their_reads() {

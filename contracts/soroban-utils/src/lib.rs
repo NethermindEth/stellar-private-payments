@@ -4,6 +4,9 @@
 //! This crate provides common functions and constants that can be reused
 //! across multiple Soroban contracts
 
+#[cfg(test)]
+extern crate std;
+
 pub mod constants;
 pub mod event_chain;
 pub mod poseidon2;

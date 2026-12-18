@@ -1,27 +1,27 @@
 {
   "network": "testnet",
   "kdf_domain": "Nethermind",
-  "curve": "bn254",
+  "curve": "bls12-381",
   "deployer": "GB6YT5SJEZZRYBCOXRKGK3KUGT6LFJHNUSLHZLSFLROMNEW3XNL4WJBP",
   "admin": "GDF4BXPQY5N4BEO24UIHM4NVB62MW7HDWH7SVHKLVZAMLP5IIHCFQORC",
-  "asp_membership": "CBJR3QZLFZPYZX3LAIAJ2Z4LVR4BIPXZFMBGC4GIEK3TFSS77HCI2RAJ",
+  "asp_membership": "CAFNXTEE524MFNLXYNNPEDFFYHHDQRRF6TUFTRICGI7XACJKGRSZKL6R",
   "added_asp_memberships": [],
-  "asp_non_membership": "CDTEILQV5XML63C5JUWNZSPSIRJBZ4WX5WPADQWTITUMQVINQPYNAELE",
-  "asp_membership_wasm_hash": "f93bf22b3fd12f0aeecaf473a14d55c6760fd51bf7eedd90a1fd40454c647be5",
-  "asp_non_membership_wasm_hash": "2c1db428baa4b458678b1c854d9b9ebb0262a904f4d96fb290f3d72cfaf8ff4a",
+  "asp_non_membership": "CBGWAJ7VALOGZD6BXJNO3OVHJYCDR3JMRCNKHWN4TNFLU24IZVU66MYL",
+  "asp_membership_wasm_hash": "4753f7d8fb19e3a3afdbfb797eb2c6d6b575fde6d6cb497c90b685eee36ee102",
+  "asp_non_membership_wasm_hash": "eb0f086a31ebf250cd27febf37da845cc35ee40c821045f99b7d15a4f20e0c4a",
   "verifiers": {
-    "B": "CCXCYPUZJJVNBKQPL2FRQ3SZ7FPA3ULYLWJTC74TCLYTDHCAJJAMDYRA",
-    "B_gvk_T": "CCYADB5GWDKJ6MK767LRB3IP3B7QDKLCTXRWE3GJR2YH4Y7PQGW6PDQJ",
-    "B_gvk_V": "CBC3WKX6MIQLVUJKZPA6A7NBTTJPNBCZ32A5F75JMALNUX625XUGBGRU"
+    "B": "CDDUTOJTKXQ3TKF3GD2VL636MYZKHEGZK22LGN5IJUS2MW3HK6446ZFF",
+    "B_gvk_T": "CBWVMGSFA4Y6NQBZPZG4UOV3EPFUTLUGD4VQ5HLSYG7UAIBVHSPEZGZ2",
+    "B_gvk_V": "CAROC5XLPEYRYL2IRYSPJMSAPT3NPMVEGWD4YG7OO7NDUTLJFBXXX2TA"
   },
-  "public_key_registry": "CD42POONWDCJUSV6LDU53Z4YF2Z44NRHOC7RZQOWJ4E6DQHJ3GVUNQX5",
-  "public_key_registry_verifier": "CDX3YD4ZG4UCSPJG5SEIMFCRKYRY45LAMETSY67I4OWAX2CLZA4B4OUT",
-  "public_key_registry_verifier_wasm_hash": "68949141d1374c443e30da3273ec849a720ef01ecfd3c88a6fb47986ae0a7786",
+  "public_key_registry": "CCRARBDS745C4G63VLKMBAOJFEZDLD5QRYKHGZQSJ3VX4HOJYTFJ4C2U",
+  "public_key_registry_verifier": "CCAKNZLMW34BDOUAUXXEEH2OWHHI766KNAYAL7WMGFOUGQLDEQLF3V5M",
+  "public_key_registry_verifier_wasm_hash": "ab97cc4f037a5af1497e72456d5d6fb057fb6da418644961a191b2eb10079d5e",
   "pools": [
     {
-      "poolContractId": "CAXFV2SPFRSSLSPG7Y7QR4CYBE74KPVWSM3BUNIITI6HXFLJJSV6Q6CG",
+      "poolContractId": "CBZXGPVJU53SWSCQ3ZI7JAFE7AGUBJ6DMRRVG4NSLGK7BL7PMNSRLKOY",
       "tokenContractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
-      "deploymentLedger": 6268501,
+      "deploymentLedger": 6300192,
       "enabled": true,
       "policyFlags": [
         "blocklist"
@@ -31,9 +31,9 @@
       }
     },
     {
-      "poolContractId": "CAJDJAV37Y2TFX5R5H6ADCJM5RCLUBN7SQBBXFGDCHRC2TIPSFRVUC7M",
+      "poolContractId": "CCZSAAFKFYWEBD3TRUVOSVL7S6T6ILZZUOHD7QFZKXTBWV3MWCE4O6QJ",
       "tokenContractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
-      "deploymentLedger": 6268503,
+      "deploymentLedger": 6300194,
       "enabled": true,
       "policyFlags": [
         "blocklist"
@@ -43,14 +43,14 @@
       },
       "gvkMode": "traceable",
       "gvkAuthorityPubKey": {
-        "x": "0x1d4bec5dd168994372d7ff9443c23c8ac3fda4deaf5397799ab2b22fb14d69bf",
-        "y": "0x1227c96e8d46d17a581035707fa89b0f695ff6f3d451ec57b3c223395996913f"
+        "x": "0x3b363dff95a28096e6bce33314f1a9202c01ae4f96568fbb1b067ae01664f2db",
+        "y": "0x634be06ace4c5cc965930c45c5e0020dfdc68dbda02b9aea5b2091d8da74b800"
       }
     },
     {
-      "poolContractId": "CBYJQMC5LAGFGCLYUIRQGJ2GEXZIS642ZGCEXF6RTLDAC3ZNOWBZSVXP",
+      "poolContractId": "CDRUQV6CSAU7LJKKBPSLTQISAVX6Z5HLF7ORG6KLNKQFN7EXTRIXLFTI",
       "tokenContractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
-      "deploymentLedger": 6268505,
+      "deploymentLedger": 6300198,
       "enabled": true,
       "policyFlags": [
         "blocklist"
@@ -60,14 +60,14 @@
       },
       "gvkMode": "viewOnly",
       "gvkAuthorityPubKey": {
-        "x": "0x1d4bec5dd168994372d7ff9443c23c8ac3fda4deaf5397799ab2b22fb14d69bf",
-        "y": "0x1227c96e8d46d17a581035707fa89b0f695ff6f3d451ec57b3c223395996913f"
+        "x": "0x3b363dff95a28096e6bce33314f1a9202c01ae4f96568fbb1b067ae01664f2db",
+        "y": "0x634be06ace4c5cc965930c45c5e0020dfdc68dbda02b9aea5b2091d8da74b800"
       }
     },
     {
-      "poolContractId": "CCJGOQ57A36HA5P4LMSSR5AFSRQL2H5NKE2AMELWUPE5CU3YIVGJELRF",
+      "poolContractId": "CCZV4KUV6BP4U4M4OPAQPKAZGHZBJUWZAYTAWNU4Q2443ULRKQDIBXSJ",
       "tokenContractId": "CCUUDM434BMZMYWYDITHFXHDMIVTGGD6T2I5UKNX5BSLXLW7HVR4MCGZ",
-      "deploymentLedger": 6268507,
+      "deploymentLedger": 6300200,
       "enabled": true,
       "policyFlags": [
         "blocklist"

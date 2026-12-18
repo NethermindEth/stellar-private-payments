@@ -169,10 +169,8 @@ fn reports_the_curve_of_its_key() {
         .split_once("\"curve\"")
         .expect("the key has a curve field");
     let prime = after.split('"').nth(1).expect("the curve is a string");
-    let expected = zk_primitives::Curve::ALL
-        .into_iter()
-        .find(|c| c.circom_prime() == prime)
-        .expect("the key names a known curve");
+    let expected =
+        zk_primitives::Curve::from_circom_prime(prime).expect("the key names a known curve");
     let env = test_env();
     let verifier = env.register(CircomGroth16Verifier, ());
     assert_eq!(

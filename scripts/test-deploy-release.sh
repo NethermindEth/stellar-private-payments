@@ -71,7 +71,7 @@ expect() {
   bash "$co/deployments/scripts/deploy.sh" "$NET" --deployer "$DEPLOYER" \
     --asp-levels "$CIRCUIT_ASP_LEVELS" --pool-levels "$CIRCUIT_POOL_LEVELS" --fee 1000000 \
     --min-deposit 10000000 --max-deposit 1000000000 \
-    --kdf-domain Nethermind \
+    --kdf-domain Nethermind --curve bn254 \
     --pool "blocklist:native:$(stellar contract id asset --asset native --network "$NET")" \
     "$@" >/dev/null 2>"$fixture/err" || status=$?
   if [ "$status" -ne "$code" ] || ! tail -n 1 "$fixture/err" | grep -qF -- "$message"; then

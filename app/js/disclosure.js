@@ -811,7 +811,7 @@ export function mountVerify(container) {
   // VK hash field (canonical default, editable override)
   const vkInput = el('input', 'field flex-1 font-mono text-xs');
   vkInput.type = 'text';
-  vkInput.value = CANONICAL_SELECTIVE_DISCLOSURE_VK_HASHES.bn254.selectiveDisclosure_1;
+  vkInput.value = CANONICAL_SELECTIVE_DISCLOSURE_VK_HASHES['bls12-381'].selectiveDisclosure_1;
   vkInput.readOnly = true;
 
   const vkOverrideBtn = el('button', 'btn-secondary', 'Override');

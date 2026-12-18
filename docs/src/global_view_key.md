@@ -1,14 +1,15 @@
 # Global View Key
 
 The Global View Key (GVK) lets a pool administrator audit notes on demand. The
-administrator publishes a Baby JubJub public key `D`, and each note is
+administrator publishes a public key `D` on the embedded curve (Baby JubJub on
+BN254, Jubjub on BLS12-381), and each note is
 accompanied by an in-circuit encryption of its secrets `(pk, amount, blinding)`
 under `D`. Only the holder of the administrator's private scalar `d` can decrypt
 the memo.
 
 Encryption is performed **inside the circuit** as an ECIES-style one-time pad
-over Baby JubJub (whose base field is BN254's scalar field, so point operations
-are cheap) with Poseidon2 as the KDF. This avoids the foreign-field arithmetic
+over that embedded curve (whose base field is the proving curve's scalar field,
+so point operations are cheap) with Poseidon2 as the KDF. This avoids the foreign-field arithmetic
 that verifying an off-circuit X25519 ciphertext would require.
 
 > **Scope**: This page documents the circuits, the cryptographic scheme, the
@@ -136,7 +137,7 @@ by the round-trip tests.
   tag and squeezes `out[0..2]` as the pads, keeping `out[3]` hidden. Other call
   sites read one lane because they hash, this one generates a stream. Getting
   `S` back from known pads means inverting the permutation with one lane
-  unknown, and the generic bound for a one-element (254-bit) capacity is about
+  unknown, and the generic bound for a one-element (254- or 255-bit) capacity is about
   2^127. Each note has its own `S`, since `r` binds the note, `salt`, `nonce`,
   and `idx`, so known pads for one note reveal nothing about another.
 
@@ -252,9 +253,11 @@ while let Some(tx) = audit.next_tx().await? {
 
 ## Key material provenance
 
-The testnet proving/verifying keys for the GVK circuits, committed under
+The BN254 testnet proving/verifying keys for the GVK circuits, committed under
 `deployments/testnet/circuit_keys/bn254/`, come from the small, best-effort trusted
-ceremony run on 30 November 2026. `make circuits REGEN_KEYS=1` generates local
-keys into the gitignored `testdata/bn254/`. As with the other circuits, a larger,
-more decentralized ceremony is required before any mainnet deployment. See
-`deployments/testnet/circuit_keys/bn254/README.md` for the ceremony record.
+ceremony run on 30 November 2026. The BLS12-381 keys under
+`deployments/testnet/circuit_keys/bls12-381/` are development keys from a
+single-party setup. `make circuits REGEN_KEYS=1` generates local keys into the
+gitignored `testdata/<curve>/`. As with the other circuits, a larger, more
+decentralized ceremony is required before any mainnet deployment. Each key
+directory's `README.md` records how its keys were made.

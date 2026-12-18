@@ -52,14 +52,14 @@ mod driver {
             lock_json: String,
         ) -> Result<(), JsError> {
             self.bridge
-                .configure_circuits_base_js(circuits_base, lock_json, Curve::Bn254.to_string())
+                .configure_circuits_base_js(circuits_base, lock_json, Curve::default().to_string())
                 .await
         }
 
         /// Proves the deposit-shaped `policy_tx_2_2` transaction of the CLI's
-        /// offline proof test and returns the 256-byte uncompressed proof. The
-        /// worker verifies every proof against the circuit's verifying key and
-        /// fails the request if it does not verify.
+        /// offline proof test on the default curve and returns the uncompressed
+        /// proof. The worker verifies every proof against the circuit's
+        /// verifying key and fails the request if it does not verify.
         #[wasm_bindgen(js_name = proveTransact)]
         pub async fn prove_transact(
             &self,
@@ -92,7 +92,7 @@ mod driver {
                 policy_flags: PolicyFlags::EMPTY,
                 gvk_mode: GvkMode::Off,
                 admin_view_key: None,
-                curve: Curve::Bn254,
+                curve: Curve::default(),
             };
             let prepared = self.bridge.prove_transact(params).await.map_err(js_error)?;
             Ok(prepared.proof_uncompressed)

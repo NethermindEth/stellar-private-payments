@@ -50,7 +50,7 @@ Options:
                         <TOKEN_CONTRACT_ID> must be the asset's own Stellar asset contract.
                         The script warns about each power a classic issuer's
                         flags give it over the pool's balance.
-  --curve NAME          Proving curve of every contract: bn254 or bls12-381 (default bn254). Each
+  --curve NAME          Proving curve of every contract: bls12-381 (the default) or bn254. Each
                         verification key must be over it
   --gvk-authority-pubkey JSON
                         Admin public key {"x":"0x..","y":"0x.."} on the curve embedded
@@ -175,7 +175,7 @@ FEE=""
 MIN_DEPOSIT=""
 MAX_DEPOSIT=""
 KDF_DOMAIN=""
-CURVE="bn254"
+CURVE="bls12-381"
 VK_JSON=""
 VK_FILE=""
 POLICY_FLAGS_SUFFIX=""
@@ -600,6 +600,9 @@ case "$CURVE" in
   bls12-381) CURVE_VARIANT=Bls12_381; CURVE_PRIME=bls12381 ;;
   *) die "unknown --curve '$CURVE' (use bn254 or bls12-381)" ;;
 esac
+# The text of zk_primitives::Curve::warning.
+[[ "$CURVE" != bn254 ]] \
+  || warn "BN254 is deprecated: tower number field sieve attacks put its security below 100 bits, short of the 128 it was designed for. Use BLS12-381 unless you need BN254."
 
 if [[ -n "$VK_JSON" && -n "$VK_FILE" ]]; then
   die "use only one of --vk-json or --vk-file"

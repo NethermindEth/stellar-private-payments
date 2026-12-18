@@ -15,6 +15,14 @@ pub fn zk_curve(curve: Curve) -> zk_primitives::Curve {
     }
 }
 
+/// The contracts' name for the `zk_primitives` curve `curve`.
+pub fn contract_curve(curve: zk_primitives::Curve) -> Curve {
+    match curve {
+        zk_primitives::Curve::Bn254 => Curve::Bn254,
+        zk_primitives::Curve::Bls12_381 => Curve::Bls12_381,
+    }
+}
+
 /// The scalar-field modulus of `curve`.
 pub fn scalar_modulus(env: &Env, curve: Curve) -> U256 {
     U256::from_be_bytes(
@@ -23,17 +31,22 @@ pub fn scalar_modulus(env: &Env, curve: Curve) -> U256 {
     )
 }
 
+/// Poseidon2 rounds: 8 full and 56 partial.
+pub(crate) const ROUNDS: usize = 64;
+
 /// Round constants in the layout the host's Poseidon2 permutation takes.
-pub(crate) fn round_constants(env: &Env, table: &[&[[u8; 32]]]) -> Vec<Vec<U256>> {
-    let mut rounds = Vec::new(env);
-    for row in table {
-        let mut lanes = Vec::new(env);
-        for value in *row {
-            lanes.push_back(U256::from_be_bytes(env, &Bytes::from_array(env, value)));
-        }
-        rounds.push_back(lanes);
+pub(crate) fn round_constants(env: &Env, table: &[&[[u8; 32]]; ROUNDS]) -> Vec<Vec<U256>> {
+    Vec::from_array(env, table.map(|row| round_row(env, row)))
+}
+
+fn round_row(env: &Env, row: &[[u8; 32]]) -> Vec<U256> {
+    let u256 = |v| U256::from_be_bytes(env, &Bytes::from_array(env, v));
+    match row {
+        [a] => Vec::from_array(env, [u256(a)]),
+        [a, b] => Vec::from_array(env, [u256(a), u256(b)]),
+        [a, b, c] => Vec::from_array(env, [u256(a), u256(b), u256(c)]),
+        _ => panic!("Poseidon2 round rows have one to three lanes"),
     }
-    rounds
 }
 
 #[cfg(test)]
@@ -43,11 +56,7 @@ mod test {
     #[test]
     fn curve_mirrors_zk_primitives() {
         for zk in zk_primitives::Curve::ALL {
-            let curve = match zk {
-                zk_primitives::Curve::Bn254 => Curve::Bn254,
-                zk_primitives::Curve::Bls12_381 => Curve::Bls12_381,
-            };
-            assert_eq!(zk_curve(curve), zk);
+            assert_eq!(zk_curve(contract_curve(zk)), zk);
         }
     }
 

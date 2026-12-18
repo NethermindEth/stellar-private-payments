@@ -20,7 +20,7 @@ env:
 
 jobs:
   integration-tests:
-    timeout-minutes: 30
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source code
@@ -73,8 +73,8 @@ jobs:
 
       - name: Provide canonical graphs and proving keys
         run: |
-          cp deployments/testnet/circuit_keys/bn254/*.graph.bin target/circuits-artifacts/bn254/
-          cp deployments/testnet/circuit_keys/bn254/*_proving_key.bin target/circuits-artifacts/bn254/
+          cp deployments/testnet/circuit_keys/bls12-381/*.graph.bin target/circuits-artifacts/bls12-381/
+          cp deployments/testnet/circuit_keys/bls12-381/*_proving_key.bin target/circuits-artifacts/bls12-381/
 
       - name: Run integration tests
         run: make integration-tests

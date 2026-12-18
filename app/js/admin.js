@@ -6,6 +6,7 @@ import { explorerPreference } from './public-settings.js';
 import { connectWallet, getWalletNetwork, signWalletAuthEntry, signWalletTransaction } from './wallet.js';
 import { isDbLockedError, showDbLockedModal } from './db-locked.js';
 import { App, Utils } from './ui/core.js';
+import { showCurveWarning } from './curve-warning.js';
 import { confirmAction } from './ui/confirm.js';
 import { el, elc } from './ui/dom.js';
 import { showToast } from './ui/toast.js';
@@ -1594,6 +1595,7 @@ nonMembershipContractInput?.addEventListener('input', () => {
 
 async function init() {
   setStatus('Initializing...', 'info');
+  void showCurveWarning();
   await loadExplorerSetting();
   if (storageWasLocked() && !isStorageUnlocked()) {
     await refreshPools();

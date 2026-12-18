@@ -150,9 +150,7 @@ fn backend(curve: Curve) -> &'static str {
 fn vk_rs_from_json(json: &str, expected: Option<Curve>) -> String {
     let v: Value = serde_json::from_str(json).expect("VK file is not valid JSON");
     let prime = v["curve"].as_str().expect("VK has no `curve`");
-    let curve = Curve::ALL
-        .into_iter()
-        .find(|c| c.circom_prime() == prime)
+    let curve = Curve::from_circom_prime(prime)
         .unwrap_or_else(|| panic!("VK is over `{prime}`, which is not a supported curve"));
     if let Some(expected) = expected {
         assert_eq!(

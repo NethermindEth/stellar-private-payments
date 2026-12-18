@@ -385,8 +385,8 @@ Once the transfer completes, update `admin` in the manifest and sign pause files
 A pool reads one allowlist and one blocklist. `update_asp_membership` and
 `update_asp_non_membership` switch it to another tree at once, which is called a re-point. The
 pool refuses a tree whose code differs from the code fixed at its construction with
-`TreeCodeMismatch` (#21), so a new tree comes from the same release as the pools, and a tree on
-another curve with `CurveMismatch` (#26). The pool checks the code again before every tree call,
+`TreeCodeMismatch` (#21), so a new tree comes from the same release as the pools. It refuses a tree
+on another curve with `CurveMismatch` (#26). The pool checks the code again before every tree call,
 in `transact` and in its two root getters.
 
 That check does not make a tree deployed as an executable reference safe, and the pool cannot tell
@@ -425,7 +425,7 @@ than the RPC's event retention, about seven days on the public testnet RPC:
    - `HASH`: the first hash `get_asp_wasm_hashes` prints for an allowlist, or the second for a
      blocklist.
    - `DEPLOYER_ADDRESS`: the deployer's address.
-   - `CURVE`: the curve `get_curve` prints, such as `Bn254`.
+   - `CURVE`: the curve `get_curve` prints, such as `Bls12_381`.
    - `LEVELS`: the levels of the allowlist the pool reads, the value given to
      `deploy.sh --asp-levels`.
 

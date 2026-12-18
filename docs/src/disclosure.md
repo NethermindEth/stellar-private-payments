@@ -17,10 +17,10 @@ A receipt is a JSON object with the following schema:
   "version": 1,
   "circuit": {
     "name": "selectiveDisclosure_2",
-    "curve": "bn254",
+    "curve": "bls12-381",
     "levels": 20,
     "nNotes": 2,
-    "vkHash": "0x937c4ee647d7747f90ec6eff0dcc67f4b00772e8239a87a973267ff15f2dd327"
+    "vkHash": "0x8478a33026deedab2c6e6e877cdee84cef9f8c51bf902624b13fe8c8d53f7ee2"
   },
   "context": {
     "network": "testnet",
@@ -46,13 +46,13 @@ A receipt is a JSON object with the following schema:
 
 | Field | Meaning |
 |---|---|
-| `circuit` | Metadata binding the proof to a specific registered circuit, its curve (`bn254` or `bls12-381`) and verifying key. A receipt over another curve than the deployment's is refused before its proof is read. |
+| `circuit` | Metadata binding the proof to a specific registered circuit, its curve (`bn254` or `bls12-381`) and verifying key. Receipts on another curve than the deployment's are rejected. |
 | `context` | Human-readable authority, purpose, and nonce bound into `extContextHash`. |
 | `publicInputs` | Values the proof commits to: the Merkle roots, the note commitments, the hashed context, note nullifiers, and disclosed amounts. |
 | `proofCompressedHex` | A compressed Groth16 proof encoded as `0x`-prefixed hex: 128 bytes on BN254, 192 bytes on BLS12-381. |
 | `issuedAt` | ISO-8601 timestamp the generating client wrote. No check covers it, so anyone can edit it: rely on the nonce for freshness. Informational only. |
 
-The `extContextHash` is a SHA-256 hash of all context fields (network, pool address, authority label, identity payload, purpose, nonce) reduced modulo the scalar field modulus of the receipt's curve. Any change to any context field invalidates the context check while leaving the cryptographic proof intact.
+The `extContextHash` is a SHA-256 hash of all context fields (network, pool address, authority label, identity payload, purpose, nonce) reduced modulo the scalar field of the receipt's curve. Any change to any context field invalidates the context check while leaving the cryptographic proof intact.
 
 ---
 
@@ -126,7 +126,7 @@ Anyone with the receipt JSON can verify it in the **Disclosure** view's Verify s
 1. Scroll to the **Verify Disclosure Receipt** section (or open `/#disclosure?verify=1`).
 2. Upload the receipt JSON via the file picker, or paste it into the textarea and click **Load Receipt**.
 3. Review the receipt context summary to confirm *what* is being attested and *for whom*: the pool address, authority identity payload, purpose, and nonce must match your request.
-4. Confirm the **Expected VK hash** field. It defaults to the canonical hash published in this documentation and in `deployments/testnet/circuit_keys/<curve>/README.md`, for the receipt's curve. Authorities who pin a different key can click **Override** and paste their own hash.
+4. Confirm the **Expected VK hash** field. It defaults to the canonical hash for the receipt's curve, published in this documentation and in `deployments/testnet/circuit_keys/<curve>/README.md`. Authorities who pin a different key can click **Override** and paste their own hash.
 5. Click **Verify Receipt**.
 
 ### Verifying from the CLI
